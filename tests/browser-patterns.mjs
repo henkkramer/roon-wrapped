@@ -92,12 +92,24 @@ export async function testPatterns(browser, local, year) {
     assert.ok(line && line.height > 20 && line.height < 90);
     await evidence(".pa-ink .pa-proof");
     await panel("lasting");
+    const summary = area.locator(".pa-sessions");
+    await summary.getByText("60+ minutes", { exact: true }).waitFor();
+    await summary.getByText("Longest session", { exact: true }).waitFor();
+    await summary.getByText("180+ min", { exact: true }).waitFor();
+    const widths = await summary
+      .locator(".pa-meter")
+      .evaluateAll((bars) => bars.map((bar) => bar.clientWidth));
+    assert.ok(
+      widths.length === 7 && widths.every((n) => n > 0 && n === widths[0]),
+    );
+    await evidence(".pa-sessions small + .pa-proof");
+    await evidence(".pa-milestones .pa-proof:enabled");
     await choose("Group by", "genre");
     assert.equal(
       await area.locator(".pa-spark").first().locator("circle").count(),
-      4,
+      7,
     );
-    await evidence();
+    await evidence(".pa-card .pa-proof:enabled");
     await panel("gaps");
     await choose("Group by", "profile");
     assert.equal(await area.locator(".pa-detail").count(), 4);

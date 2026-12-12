@@ -198,7 +198,9 @@ export function query(data, f = {}) {
     }
     stories.quiet = best;
   }
-  if (!stories.continuous && sessionScope && rows.length) {
+  // Live observations may cover only the last few minutes of a long history.
+  // Keep the longer result and mark it as an estimate when history wins.
+  if (sessionScope && rows.length) {
     const selected = new Set(rows.map((r) => r.id));
     const best = maxBy(
       buildSessions(data.rows).filter(
@@ -206,7 +208,7 @@ export function query(data, f = {}) {
       ),
       (s) => s.seconds,
     );
-    if (best)
+    if (best && best.seconds > (stories.continuous?.value ?? 0))
       stories.continuous = {
         value: best.seconds,
         ids: best.rows.map((r) => r.id),

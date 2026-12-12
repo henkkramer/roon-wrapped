@@ -105,10 +105,10 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 ## How listening is counted
 
-- **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Local start time determines the calendar date, with Monday-first weeks. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
+- **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Loom records the end of each play, so Wrapped subtracts its measured duration to estimate the start. Local start time determines the calendar date, with Monday-first weeks. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
 - **Music age.** Add 16 to the difference between the period-end year and the median release year. Each eligible play gets one vote. Even-sized samples use the lower middle. Invalid years and releases later than the play are excluded.
 - **Sessions.** The default long-session threshold is three plays and 30 measured minutes, with up to 60 seconds between tracks. Estimates group by profile and room when known. They exclude transition gaps, count overlap once and break on an unknown duration. Filters apply to the opener. A session can cross a period boundary.
-- **Album journeys.** A complete ordered run requires measured, consecutive plays in the same estimated session and a verified tracklist for the exact edition. History establishes the play sequence. It cannot prove that every second was heard.
+- **Album journeys.** In **Record Room → Explore records → Album journeys**, choose **Completed albums only** to list full runs of multi-track editions. A complete ordered run requires measured, consecutive plays in the same estimated session and a verified tracklist for the exact edition. History establishes the play sequence. It cannot prove that every second was heard.
 - **Lookbacks.** Forgotten favorites have at least three recorded plays and default to six calendar months away. Discoveries track a later listening day within 30 or 90 days. First plays mean the earliest recorded play available.
 - **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play. A fresh installation can show many plays under Unknown while album tags arrive. Follow **Genre lookup** in Listening Console to see how many albums have been checked and how many have tags.
 

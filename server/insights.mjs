@@ -33,6 +33,7 @@ const plugins = new Map([
         "cohort",
         "recordPage",
         "recordSearch",
+        "completedOnly",
       ],
     },
   ],

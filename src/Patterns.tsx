@@ -65,6 +65,7 @@ type Side = {
 type Totals = { listener: number; union: number };
 type Interval = { start: number; end: number; evidence: Key };
 type Sample = { n: number; evidence: Key };
+type Milestone = Sample & { minutes: number };
 type Repeats = {
   label: string;
   n: number;
@@ -117,9 +118,17 @@ type Reports = {
       bars: Interval[];
     }[];
   };
-  lasting: Page<{ label: string; curve: Sample[] }> & {
+  lasting: Page<{ label: string; curve: Milestone[] }> & {
     dimension: string;
     tied: number;
+    overall: Milestone[];
+    longest: {
+      start: string;
+      profile: string;
+      seconds: number;
+      plays: number;
+      evidence: Key;
+    } | null;
   };
   gaps: Page<Repeats> & { dimension: string; overall: Repeats };
   rotation: {
@@ -205,7 +214,7 @@ const topics = {
   lasting: [
     "Session starters",
     "What keeps a session going?",
-    "Follow sessions by their opening artist, album or genre. See the share that reached each listening milestone. The curves show associations only.",
+    "See how long you kept listening, then compare the artists, albums or genres that opened each session. Every session counts at each milestone it reached.",
   ],
   gaps: [
     "Repeat gaps",
@@ -1279,9 +1288,78 @@ function Parallel({
   );
 }
 
+const milestone = (minutes: number) => (minutes ? minutes + "+ min" : "Starts");
+const sessions = (n: number) =>
+  number(n) + (n === 1 ? " session" : " sessions");
+
 function Lasting(data: Reports["lasting"]) {
+  const { overall, longest } = data;
+  if (!longest)
+    return <Empty>No measured sessions opened in this selection.</Empty>;
+  const total = overall[0].n;
+  const hourCount = overall.find((s) => s.minutes === 60)!.n;
+  const x = (minutes: number) => 6 + (258 * minutes) / overall.at(-1)!.minutes;
+  // Avoid rounding a 59m 59s session up to the one-hour milestone.
+  const minutes = Math.floor(longest.seconds / 60);
+  const seconds = Math.floor(longest.seconds % 60);
   return (
     <>
+      <section
+        className="pa-ink pa-sessions"
+        aria-label="All sessions in this selection"
+      >
+        <div>
+          <div className="eyebrow">60+ minutes</div>
+          <h3>
+            {number(hourCount)} of {sessions(total)}
+          </h3>
+          <small>
+            {percent(hourCount / total)} reached an hour of listening.
+          </small>
+          <div className="eyebrow">Longest session</div>
+          <h3>
+            {minutes > 0 && time(minutes * 60)}
+            {(seconds > 0 || !minutes) && " " + seconds + "s"}
+          </h3>
+          <small>
+            <time dateTime={longest.start}>
+              {formatDate(longest.start, true)}
+            </time>
+            {" · "}
+            {longest.profile}
+          </small>
+          <Proof id={longest.evidence}>See {plays(longest.plays)}</Proof>
+        </div>
+        <div className="pa-milestones">
+          {overall.map(({ minutes, evidence, n }) => (
+            <Proof
+              key={minutes}
+              id={evidence}
+              title={
+                milestone(minutes) +
+                " · " +
+                sessions(n) +
+                " · " +
+                percent(n / total)
+              }
+            >
+              <span>{milestone(minutes)}</span>
+              <Meter share={n / total} tone={minutes === 60 ? 0 : 1} />
+              <b>
+                {number(n)} · {percent(n / total)}
+              </b>
+            </Proof>
+          ))}
+        </div>
+      </section>
+      <small>
+        Listening time excludes gaps and counts overlaps once within each
+        session.
+        {data.tied > 0 &&
+          " The totals include " +
+            sessions(data.tied) +
+            " with simultaneous starts. Only sessions with a unique opener appear below."}
+      </small>
       <Dimension
         value={data.dimension}
         choices={[
@@ -1293,7 +1371,9 @@ function Lasting(data: Reports["lasting"]) {
       <PageBar info={data} filter="Find a session opener" />
       {!data.total && (
         <Empty>
-          No measured sessions with a unique opener in this selection.
+          {data.search
+            ? "No openers match this search."
+            : "No sessions with a unique opener in this selection."}
         </Empty>
       )}
       <div className="pa-grid">
@@ -1304,7 +1384,14 @@ function Lasting(data: Reports["lasting"]) {
               <strong>{label}</strong>
               <svg
                 role="img"
-                aria-label="Share still listening at 15, 30 and 60 minutes"
+                aria-label={
+                  "Share still listening at " +
+                  curve
+                    .slice(1)
+                    .map((s) => s.minutes)
+                    .join(", ") +
+                  " minutes"
+                }
                 className="pa-spark"
                 viewBox="0 0 270 94"
               >
@@ -1322,29 +1409,37 @@ function Lasting(data: Reports["lasting"]) {
                   fill="none"
                   points={curve
                     .map(
-                      (v, k) =>
-                        6 +
-                        [0, 64, 129, 258][k] +
-                        "," +
-                        (89 - (84 * v.n) / denominator),
+                      (v) =>
+                        x(v.minutes) + "," + (89 - (84 * v.n) / denominator),
                     )
                     .join(" ")}
                 />
-                {curve.map((v, k) => (
+                {curve.map((v) => (
                   <circle
-                    key={k}
-                    cx={6 + [0, 64, 129, 258][k]}
+                    key={v.minutes}
+                    cx={x(v.minutes)}
                     cy={89 - (84 * v.n) / denominator}
                     r={4}
                     fill={color(i)}
                   />
                 ))}
               </svg>
-              {curve.map((s, k) => (
-                <div className="pa-between" key={k}>
-                  <span>{k ? [0, 15, 30, 60][k] + " min" : "Starts"}</span>
-                  <Proof id={s.evidence}>
-                    {number(s.n)} sessions · {percent(s.n / denominator)}
+              {curve.map((s) => (
+                <div className="pa-between" key={s.minutes}>
+                  <span>{milestone(s.minutes)}</span>
+                  <Proof
+                    id={s.evidence}
+                    title={
+                      label +
+                      " · " +
+                      milestone(s.minutes) +
+                      " · " +
+                      sessions(s.n) +
+                      " · " +
+                      percent(s.n / denominator)
+                    }
+                  >
+                    {sessions(s.n)} · {percent(s.n / denominator)}
                   </Proof>
                 </div>
               ))}
@@ -1353,8 +1448,7 @@ function Lasting(data: Reports["lasting"]) {
         })}
       </div>
       <small>
-        Uses measured time with gaps removed. Excludes {data.tied} sessions with
-        tied starts. A small sample can easily reach 100%.
+        Small samples can easily reach 100%. The curves show associations only.
       </small>
     </>
   );

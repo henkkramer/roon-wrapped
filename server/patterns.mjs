@@ -1,4 +1,11 @@
-import { albumKey, dayMs, hasRelease, matches, measures } from "./core.mjs";
+import {
+  albumKey,
+  dayMs,
+  hasRelease,
+  matches,
+  maxBy,
+  measures,
+} from "./core.mjs";
 import { calendarDay, primaryGenre } from "./atlas.mjs";
 import { timeZone } from "./timezone.mjs";
 
@@ -608,6 +615,20 @@ function lasting(ctx, o) {
     ? o.dimension
     : "artist";
   const scoped = started(ctx);
+  const longest = maxBy(scoped, (s) => s.seconds);
+  const curve = (label, sessions) =>
+    [0, 15, 30, 60, 90, 120, 180].map((minutes) => {
+      const hits = sessions.filter((s) => s.seconds >= minutes * 60);
+      return {
+        minutes,
+        n: hits.length,
+        evidence: proof(
+          ctx,
+          label + " · " + (minutes ? minutes + "+ min" : "All starts"),
+          hits.flatMap((s) => s.rows),
+        ),
+      };
+    });
   const groups = group(
     scoped.filter((s) => !s.tied),
     (s) => {
@@ -629,20 +650,20 @@ function lasting(ctx, o) {
     .sort((a, b) => b.sessions.length - a.sessions.length);
   return {
     dimension,
+    // The full selection includes tied starts. Only comparisons by opener
+    // require a unique first track, and only those groups are paginated.
+    overall: curve("All sessions", scoped),
+    longest: longest && {
+      start: new Date(longest.start).toISOString(),
+      profile: longest.rows[0].profile,
+      seconds: longest.seconds,
+      plays: longest.rows.length,
+      evidence: proof(ctx, "Longest session", longest.rows),
+    },
     tied: scoped.filter((s) => s.tied).length,
     ...page(groups, o, ({ label, sessions }) => ({
       label,
-      curve: [0, 15, 30, 60].map((minutes) => {
-        const hits = sessions.filter((s) => s.seconds >= minutes * 60);
-        return {
-          n: hits.length,
-          evidence: proof(
-            ctx,
-            label + " · " + minutes + "+ min",
-            hits.flatMap((s) => s.rows),
-          ),
-        };
-      }),
+      curve: curve(label, sessions),
     })),
   };
 }

@@ -88,7 +88,14 @@ export async function testRecords(browser, local, year) {
     await proof(page.locator(".rr-cohorts .rr-row").first());
     await panel("Album journeys", ".rr-tracklist");
     assert.equal(await page.locator(".rr-tracklist li").count(), 2);
+    const completed = page.getByLabel("Completed albums only");
+    await completed.tap();
+    await ready(".rr-completed input:checked");
+    assert.equal(param("completedOnly"), "1");
+    await fits();
     await proof(page.locator(".rr-runs button").first(), 2);
+    await completed.tap();
+    await ready(".rr-completed input:not(:checked)");
     await proof(page.locator(".rr-tracklist li button").first());
     await page
       .locator(".rr-catalog .rr-row")

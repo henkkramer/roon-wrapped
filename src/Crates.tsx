@@ -209,7 +209,7 @@ const panels: Record<Panel, [string, string, string]> = {
   ],
   lending: [
     "Family lending shelf",
-    "You’ve sampled just one or two tracks. Someone else has played the edition in order at least twice. We check listening through the end of your selection.",
+    "Borrow a record you’ve only sampled. By the selected end date, you’ve played one or two tracks and another listener has played the edition in order at least twice. For all completed albums, open Record Room → Explore records → Album journeys.",
     "Needs two listeners, a verified tracklist and two measured runs in estimated sessions by the lender.",
   ],
   sealed: [

@@ -64,7 +64,7 @@ Compilation matches are suggestions. The reader lacks a shared recording identif
 | 74 · Unusual days | Compare one date with the previous twelve matching weekdays by listening hour, genre and session length. |
 | 75 · Time breakdown | Change active days, sessions per active day and duration per session in order. The three contributions add up to the change in measured session time. |
 | 76 · Simultaneous plays | Compare the sum of profile listening times with time covered by at least one profile. Overlaps within a profile count once. |
-| 77 · Session starters | Compare the share of sessions reaching 15, 30 and 60 minutes by opening artist, album or genre. These are associations. |
+| 77 · Session starters | Compare the share of sessions reaching 15, 30, 60, 90, 120 and 180 minutes by opening artist, album or genre. These are associations. |
 | 78 · Repeat gaps | Compare the time between successive starts of the same song by the same listener. A previous play can precede the selected period. |
 | 79 · Artist rotation | Move the share slider to see how many artists account for that much of a month's listening. Inspect the artists behind each month. |
 | 80 · Session shape | Split longer sessions into five equal parts of measured time and compare genres, release decades and familiarity. A track can span several parts. |
