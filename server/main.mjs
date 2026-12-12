@@ -1,0 +1,105 @@
+import http from "node:http";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { demoData } from "./demo.mjs";
+import { prepare, query } from "./analytics.mjs";
+import { insights, InvalidSelection } from "./insights.mjs";
+import { dataset, pool, schema } from "./db.mjs";
+import { configureHtml } from "./timezone.mjs";
+const root = fileURLToPath(new URL("../dist/", import.meta.url));
+const demo = process.env.DATA_MODE === "demo";
+if (!demo) await schema();
+let cached,
+  until = 0,
+  pending;
+async function report() {
+  if (cached && Date.now() < until) return cached;
+  pending ??= (async () => {
+    cached = prepare(demo ? demoData() : await dataset());
+    until = Date.now() + 15000;
+    return cached;
+  })().finally(() => (pending = null));
+  return pending;
+}
+const mime = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+http
+  .createServer(async (req, res) => {
+    try {
+      if (req.method !== "GET") {
+        res.writeHead(405, { Allow: "GET" });
+        return res.end();
+      }
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/report" || url.pathname === "/api/insights") {
+        const run = url.pathname === "/api/report" ? query : insights;
+        const value = run(await report(), Object.fromEntries(url.searchParams));
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+        });
+        return res.end(JSON.stringify(value));
+      }
+      if (url.pathname.startsWith("/api/art/")) {
+        const a =
+          !demo &&
+          (
+            await pool.query("SELECT bytes,mime FROM art WHERE key=$1", [
+              decodeURIComponent(url.pathname.slice(9)),
+            ])
+          ).rows[0];
+        if (!a) {
+          res.writeHead(404);
+          return res.end();
+        }
+        res.setHeader("content-type", a.mime);
+        return res.end(a.bytes);
+      }
+      const file = path.resolve(
+        root,
+        "." +
+          decodeURIComponent(
+            url.pathname === "/" ? "/index.html" : url.pathname,
+          ),
+      );
+      if (!file.startsWith(path.resolve(root) + path.sep)) {
+        res.writeHead(404);
+        return res.end();
+      }
+      const bytes = await fs.readFile(file);
+      res.setHeader(
+        "content-type",
+        mime[path.extname(file)] || "application/octet-stream",
+      );
+      if (file === path.join(root, "index.html")) {
+        res.setHeader("cache-control", "no-cache");
+        return res.end(configureHtml(bytes.toString("utf8")));
+      }
+      res.end(bytes);
+    } catch (e) {
+      if (e instanceof InvalidSelection) {
+        res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+        return res.end(e.message);
+      }
+      const missing = e.code === "ENOENT";
+      res.writeHead(missing ? 404 : 503);
+      res.end(missing ? "Not found" : "Listening data unavailable");
+      if (!missing) console.error(e.message);
+    }
+  })
+  .listen(Number(process.env.PORT || 3120), process.env.BIND || "0.0.0.0", () =>
+    console.log(
+      "Roon Wrapped on port " +
+        (process.env.PORT || 3120) +
+        " (" +
+        (demo ? "demo" : "live") +
+        ")",
+    ),
+  );

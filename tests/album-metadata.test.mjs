@@ -1,0 +1,171 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { Duplex } from "node:stream";
+import { readLoom } from "../collector/loom.mjs";
+import { orderedTracks, enrichAlbums } from "../collector/album-metadata.mjs";
+
+const row = (key, number, disc = null) => ({
+  key,
+  number,
+  albumKey: "12",
+  title: "Track " + key,
+  disc,
+  length: 120,
+  oid: "wrong-id",
+});
+const album = {
+  key: "12",
+  status: "Loaded",
+  missingTracks: false,
+  discs: 1,
+  lengthSeconds: 241,
+  tracks: [row("101", 1), row("102", 2)],
+  genres: ["Soul"],
+};
+const listed = (override = {}) =>
+  orderedTracks("core", "12", { ...album, ...override });
+
+test("the verified tracklist uses edition-specific history keys and disc/track order", () => {
+  assert.deepEqual(listed(), [
+    { trackId: "core/101", title: "Track 101", disc: 1, number: 1 },
+    { trackId: "core/102", title: "Track 102", disc: 1, number: 2 },
+  ]);
+  const multi = listed({
+    discs: 2,
+    lengthSeconds: 479,
+    tracks: [
+      row("104", 2, 2),
+      row("102", 2, 1),
+      row("101", 1, 1),
+      row("103", 1, 2),
+    ],
+  });
+  assert.deepEqual(
+    multi.map((t) => [t.disc, t.number, t.trackId]),
+    [
+      [1, 1, "core/101"],
+      [1, 2, "core/102"],
+      [2, 1, "core/103"],
+      [2, 2, "core/104"],
+    ],
+  );
+});
+
+test("the verifier rejects partial, ambiguous and mismatched editions", () => {
+  for (const override of [
+    { status: "InProgress" },
+    { status: "Error" },
+    { _incomplete: true },
+    { key: "13" },
+    { missingTracks: undefined },
+    { missingTracks: true },
+    { tracks: [] },
+    { tracks: [null, row("101", 2)] },
+    { discs: 2 },
+    { trackCount: 3 },
+    { lengthSeconds: 480 },
+    { tracks: [row("101", 1), row("101", 2)] },
+    { tracks: [row("101", 1), row("102", 1)] },
+    { tracks: [row("101", 1), row("102", 3)] },
+    { tracks: [row("101", 1), { ...row("102", 2), albumKey: "13" }] },
+    { tracks: [row("101", 1), { ...row("102", 2), _incomplete: true }] },
+    { tracks: [row("101", 1), { ...row("102", 2), key: null }] },
+    { tracks: [row("101", 1), { ...row("102", 2), title: "" }] },
+    { discs: 2, tracks: [row("101", 1, 1), row("102", 2, 2)] },
+    { discs: 3, tracks: [row("101", 1, 1), row("102", 1, 3)] },
+  ])
+    assert.equal(listed(override), null, JSON.stringify(override));
+});
+
+test("a private album reader issues only hello and openAlbum and waits for the matching loaded edition", async (t) => {
+  const commands = [];
+  t.mock.method(
+    net,
+    "createConnection",
+    () =>
+      new Duplex({
+        read() {},
+        write(raw, _, done) {
+          const request = JSON.parse(raw);
+          commands.push(request);
+          const send = (m) => this.push(JSON.stringify(m) + "\n");
+          if (request.cmd === "hello") {
+            send({
+              event: "snapshot",
+              props: {
+                coreId: "core",
+                profileId: "1",
+                profiles: [{ id: "1", name: "Listener" }],
+                internalLink: "connected",
+              },
+              models: {
+                "library:history": { total: 4, count: 4, loading: false },
+              },
+            });
+          } else {
+            send({
+              event: "props",
+              changes: { album: { ...album, key: "13" } },
+            });
+            send({
+              event: "props",
+              changes: {
+                album: { key: "12", status: "InProgress", genres: [] },
+              },
+            });
+            send({ event: "props", changes: { album } });
+          }
+          done();
+        },
+      }),
+  );
+  await readLoom("private-test", async (reader) => {
+    for (const key of ["12?", "0", "12/123", 12, null])
+      await assert.rejects(reader.albumDetails(key, true), /Invalid album/);
+    assert.deepEqual(await reader.albumDetails("12", true), album);
+  });
+  assert.deepEqual(commands, [
+    {
+      v: 1,
+      cmd: "hello",
+      client: "roon-wrapped",
+      role: "cli",
+      subscribe: "full",
+    },
+    { cmd: "call", method: "openAlbum", args: { key: "12" } },
+  ]);
+});
+
+test("backfill deduplicates reads, skips other cores and caps new work after slow responses", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const queries = [],
+    calls = [];
+  await enrichAlbums(
+    { query: async (sql, params) => queries.push(params) },
+    {
+      core: "core",
+      albumDetails: async (key, tracks) => {
+        calls.push([key, tracks]);
+        now += 10000;
+        return key === "12" ? album : null;
+      },
+    },
+    [
+      { key: "different/12", genres: true, tracks: true },
+      { key: "core/12", genres: true, tracks: true },
+      ...["13", "14", "15"].map((k) => ({ key: "core/" + k, tracks: true })),
+      { key: "core/16", genres: true, tracks: false },
+    ],
+  );
+  assert.deepEqual(calls, [
+    ["12", true],
+    ["13", true],
+    ["14", true],
+    ["16", false],
+  ]);
+  assert.deepEqual(queries[0].slice(0, 3), ["core/12", "verified", 2]);
+  assert.deepEqual(queries[1], ["core/12", '["Soul"]']);
+  assert.deepEqual(queries[2], ["core/13", "unavailable", null, null]);
+});

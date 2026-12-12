@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+!index.html
+!scripts
+!scripts/install-loom.sh
+!collector
+!collector/*.mjs
+!server
+!server/*.mjs
+!src
+!src/*.tsx
+!src/*.ts
+!src/*.css

@@ -1,0 +1,87 @@
+# Roon Wrapped
+
+Turn a Roon Server’s listening history into an interactive, self-hosted dashboard. Look back at a year of music, compare listeners, follow an album from the first song to the last and open the plays behind a result.
+
+[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [How listening is counted](#how-listening-is-counted)
+
+![Wrapped dashboard with fictional listening data, music age and five most-played tracks](docs/wrapped-demo.png)
+
+## Try the demo
+
+Clone the repository using **Code → HTTPS** and open the `roon-wrapped` directory. Docker Compose can start a separate preview with fictional profiles, records and listening history. You can try it without authorizing an extension or configuring a database.
+
+```sh
+docker compose -f compose.demo.yaml up -d --build
+```
+
+Open [the demo on this computer](http://127.0.0.1:3121/). Stop it with `docker compose -f compose.demo.yaml down`.
+
+## Connect your Roon Server
+
+Use a 64-bit Linux host with Docker Compose v2, an x86-64 or ARM64 processor, and network access to Roon Server. The setup script needs OpenSSL.
+
+```sh
+sh scripts/setup.sh
+docker compose config --quiet
+docker compose up -d --build
+```
+
+1. Enter your server’s network hostname or IPv4 address and the time zone for listening statistics when setup prompts you.
+2. In Roon, open **Settings → Extensions** and enable **Roon Wrapped**.
+3. Open [the dashboard on this computer](http://127.0.0.1:3120/). Select **All time** to see the full imported history. Check **Listening Console** for import progress.
+
+**Keep the dashboard private.** It has no built-in sign-in. Anyone who can reach the web port can view all profiles. The default configuration binds to the host’s loopback interface. The [installation guide](INSTALL.md) covers phone and remote access, settings, backups, upgrades, restores and troubleshooting.
+
+## Explore your library
+
+| Tab | What to try |
+| --- | --- |
+| Wrapped | Swipe through a ten-card recap. Find your music age, first songs, favorite openers, milestones and comeback tracks. Play the household quiz, explore Sunday recaps or export a poster. |
+| Record Room | Open a date’s soundtrack on the cover calendar. Follow an artist’s history, look up forgotten favorites and see which discoveries stuck. |
+| Rhythm Atlas | Drill from year to month, week, day and hour. Compare two periods or profiles, follow an artist ranking race and see changes in genre shares. |
+| Listening Console | Choose a custom date range, inspect individual plays and reconcile your filtered count with the full import. |
+
+![Two synchronized listening wheels comparing hours with fictional data](docs/wheels-demo.png)
+
+The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. Evidence opens in chronological order. If an import changes the history, close the expired result and select it again.
+
+## How listening is counted
+
+- **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Local start time determines the calendar date, with Monday-first weeks. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
+- **Music age.** Add 16 to the difference between the period-end year and the median release year. Each eligible play gets one vote. Even-sized samples use the lower middle. Invalid years and releases later than the play are excluded.
+- **Sessions.** The default long-session threshold is three plays and 30 measured minutes, with up to 60 seconds between tracks. Estimates group by profile and room when known. They exclude transition gaps, count overlap once and break on an unknown duration. Filters apply to the opener. A session can cross a period boundary.
+- **Album journeys.** A complete ordered run requires measured, consecutive plays in the same estimated session and a verified tracklist for the exact edition. History establishes the play sequence. It cannot prove that every second was heard.
+- **Lookbacks.** Forgotten favorites have at least three recorded plays and default to six calendar months away. Discoveries track a later listening day within 30 or 90 days. First plays mean the earliest recorded play available.
+- **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play.
+
+## Data and privacy
+
+The collector reads Roon’s Browse, Image and Transport services through the [Roon SDK](https://github.com/RoonLabs/node-roon-api). Its request allowlist excludes playback controls, queue edits and library changes. Live observations are separate from the history play count.
+
+When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. History imports run at startup and every five minutes. Artwork, genre tags and tracklists fill in over time.
+
+The browser reads from the dashboard’s own web service and PostgreSQL database. The database and pairing state live in separate Docker volumes. Back up these volumes and `.env` privately. Posters are generated locally in the browser with profile names hidden by default.
+
+## Development
+
+Use Node.js 24 and npm. The development server starts with sample data. Leave ports 3120 and 3121 free when running it.
+
+```sh
+npm ci --allow-remote=root
+npm run dev
+```
+
+For validation, use a separate terminal.
+
+```sh
+npm test
+npm run build
+# Set CHROMIUM_BIN to an installed Chromium executable if needed.
+npm run test:browser
+```
+
+- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check the tracklist cache in a temporary database.
+- With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
+- The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported insight views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio` and `capsules`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1.
+
+Roon Wrapped is an independent community project. It is not affiliated with Roon Labs.

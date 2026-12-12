@@ -1,0 +1,201 @@
+# Install Roon Wrapped
+
+Run these commands in a terminal on the computer that will host the dashboard. Roon Server can run on a different computer. The dashboard keeps its own copy of listening history and artwork. It never needs a mount of the Roon database or your music folders.
+
+## 1. Prepare the host
+
+- Use a 64-bit Linux host with an x86-64 or ARM64 processor for the live collector. Leave it on to capture live listening intervals.
+- Install Git, Docker Engine and the Docker Compose v2 plugin. The setup script uses a POSIX shell and OpenSSL. The containers include Node.js, PostgreSQL and the history reader.
+- Allow the host to download images, packages and the history reader during the build. For live use, the collector needs network access to Roon Server and you need access to its extension settings.
+
+Check that the tools work and Docker is running.
+
+```sh
+git --version
+openssl version
+docker info
+docker compose version
+```
+
+On the GitHub repository page, choose **Code → HTTPS** and copy the clone URL. Paste it when prompted.
+
+```sh
+printf 'Repository URL: '
+read -r repository
+git clone "$repository" roon-wrapped
+cd roon-wrapped
+```
+
+Run the rest of the commands from this directory.
+
+### Optional preview with fictional listening history
+
+```sh
+docker compose -f compose.demo.yaml up -d --build
+```
+
+Open [the demo](http://127.0.0.1:3121/) on the host. This separate configuration serves sample data without an `.env` file or a connection to Roon Server. If the demo port is busy, prefix the start command with `DEMO_PORT=3122` and use that port in the URL. Stop the demo with the same Compose file.
+
+```sh
+docker compose -f compose.demo.yaml down
+```
+
+## 2. Configure a live installation
+
+Find the network address of **Roon Server**. Use a hostname that resolves from the Docker network or the server’s LAN IPv4 address. A stable address helps the collector reconnect. Even if both programs run on the same host, `localhost` inside the collector points to the collector itself. Leave off the protocol, path and port.
+
+```sh
+sh scripts/setup.sh
+```
+
+Enter the Roon Server address and a time zone when prompted. Setup generates a database password and creates `.env`. It leaves an existing file untouched. Keep that file private and retain it across updates. For unattended setup, supply `ROON_HOST` and `LISTENING_TIMEZONE` as environment variables before running the script.
+
+<details>
+<summary>Manual configuration and optional settings</summary>
+
+For a fresh installation you can create `.env` manually instead of running setup. Skip this step if you already have an `.env` file.
+
+```sh
+umask 077
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` in a text editor. Set `ROON_HOST` and `DB_PASSWORD`. Generate a unique password of at least 24 characters with a password manager using letters, digits, underscores and hyphens. The password becomes part of a database connection URL. If OpenSSL is installed, `openssl rand -hex 32` produces a suitable value.
+
+| Setting | How to choose a value |
+| --- | --- |
+| `ROON_HOST` | Roon Server’s hostname or LAN IPv4 address. |
+| `ROON_PORT` | Extension connection port. Leave the default `9330` unless your server uses another port. |
+| `LISTENING_TIMEZONE` | An IANA time zone such as `America/Toronto` or `Asia/Tokyo`. The default is `UTC`. This determines day boundaries and listening hours for all viewers. |
+| `WEB_BIND` | Defaults to `127.0.0.1`, which limits the published port to the dashboard host. |
+| `WEB_PORT` | Host port for the live dashboard. Default `3120`. |
+| `DB_PASSWORD` | Required for live use. The initial value belongs to the PostgreSQL volume. Keep the same password when reusing that volume. |
+| `ROON_CORE_ID` | Optional check on the history reader’s server identity before the extension connects. Usually leave blank. |
+| `ROON_EXTENSION_ID` | Defaults to `org.roon-wrapped.dashboard`. Keep this stable once authorized. Existing installations can retain a previous ID to preserve pairing. |
+
+</details>
+
+## 3. Start and authorize
+
+```sh
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+The first build can take several minutes. Expect the `db` service to become healthy and both `web` and `collector` to be running.
+
+1. In a Roon app connected to the intended server, open **Settings → Extensions**. Enable **Roon Wrapped**. This authorizes the official extension to browse, read artwork and observe zones.
+2. Open [the live dashboard](http://127.0.0.1:3120/) on the dashboard host. If you changed `WEB_PORT`, substitute that port.
+3. Choose **All time** and **All profiles**. Open **Listening Console → Overview**. Look below the listening history for connection status and check the **Source** column. Select a listener to check their latest plays.
+
+The collector checks whether Roon’s Browse API exposes complete, timestamped per-profile events. When it cannot use that source, it runs the bundled third-party Loom reader in isolated dry-run mode. Extension authorization and historical import are separate, so history may appear before live observation is authorized.
+
+History sync runs at startup and every five minutes. Profiles can appear one at a time. Artwork, genre tags and verified album tracklists arrive in the background. A large catalog can take hours to fill. Historical session times are estimates.
+
+## 4. Open the dashboard from another device
+
+**The dashboard has no login.** Anyone who can reach the web port can view all profiles. The database password does not control browser access. Keep the default loopback binding and use a private, access-controlled connection. Avoid publishing this port to the internet.
+
+### Another computer
+
+If the host accepts SSH, run the following command on the viewing computer, replacing `USER` and `HOST` with your SSH account and dashboard host. Leave the terminal open and browse to [the forwarded port](http://127.0.0.1:3120/).
+
+```sh
+ssh -N -L 127.0.0.1:3120:127.0.0.1:3120 USER@HOST
+```
+
+### Phone or tablet
+
+Configure an authenticated reverse proxy or a private VPN service with a host-side proxy to `http://127.0.0.1:3120`. Connect the phone to that private network and open the proxy’s URL. On a phone, `127.0.0.1` refers to the phone itself.
+
+## 5. Maintain the installation
+
+### Stop or change settings
+
+```sh
+docker compose stop
+docker compose up -d
+```
+
+Use `docker compose up -d` again after editing `.env` so Compose applies the changes. Keep the same Compose project name. The named volumes `database` and `pairing` hold the dashboard data and extension credentials. **Avoid `docker compose down -v`** because it removes these volumes.
+
+### Back up before upgrading
+
+With all services running, save a PostgreSQL snapshot, pairing data and your settings outside the repository. These files contain private listening records and credentials. Store a protected copy off the host.
+
+```sh
+(
+  set -eu
+  umask 077
+  backup="$HOME/roon-wrapped-backup-$(date +%Y%m%d-%H%M%S)"
+  mkdir "$backup"
+  cp .env "$backup/settings.env"
+  git rev-parse HEAD > "$backup/revision"
+  docker compose exec -T db pg_dump -U wrapped -d wrapped -Fc > "$backup/history.dump"
+  docker compose exec -T collector tar -C /state -cf - . > "$backup/pairing.tar"
+  docker compose exec -T db pg_restore --list < "$backup/history.dump" > /dev/null
+  tar -tf "$backup/pairing.tar" > /dev/null
+  printf 'Backup saved in %s\n' "$backup"
+)
+```
+
+The last checks read the archive indexes. A test restore on a separate host gives stronger confirmation.
+
+### Upgrade
+
+```sh
+git pull --ff-only
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Check the Listening Console again. If an updated configuration template adds settings, copy only the relevant entries to your existing `.env`.
+
+### Restore on a fresh host
+
+Use a fresh installation with **empty volumes**. Keep the old collector stopped during the move. Clone the repository as in step 1 and copy the protected backup to the new host. Substitute its path below. The saved revision lets you restore with the same code and database version first.
+
+```sh
+backup=/path/to/your/backup
+git checkout --detach "$(cat "$backup/revision")"
+cp "$backup/settings.env" .env
+chmod 600 .env
+docker compose config --quiet
+docker compose build
+docker compose up -d db
+docker compose ps
+```
+
+Wait until `db` is healthy. Run the following in the same terminal. Stop if either restore command fails.
+
+```sh
+docker compose exec -T db pg_restore -U wrapped -d wrapped --exit-on-error --single-transaction --no-owner < "$backup/history.dump"
+docker compose run --rm --no-deps -T --entrypoint tar collector -C /state -xf - < "$backup/pairing.tar"
+docker compose up -d
+docker compose ps
+```
+
+Check the selected Roon Server address, extension authorization and listening history. When you are ready to upgrade, return to the repository’s default branch with `git switch -` before following the upgrade steps.
+
+## Troubleshooting
+
+Start with service status and recent logs. Redact personal data, server identifiers and credentials before sharing any output.
+
+```sh
+docker compose ps
+docker compose logs --tail=80 web collector db
+```
+
+| Symptom | What to check |
+| --- | --- |
+| Build fails | Confirm the host architecture and outbound access to package, image and release downloads. If a reader checksum fails, stop and investigate the download. |
+| Dashboard will not open | Check `WEB_BIND` and `WEB_PORT`. If the port is occupied, choose a free port, run `docker compose up -d` and use the new URL. |
+| Extension missing | Check the selected Roon Server, its network address and extension port. Confirm the Docker host can reach that server. Reapply changed settings with `docker compose up -d`. |
+| Extension authorized but Browse has no history list | Check the separate Loom status in Listening Console. An unavailable Browse history list can be normal when Loom supplies the plays. |
+| Profile missing or count seems low | Select **All time**, clear filters and open **Listening Console → Where did my plays go?**. Check for pending profiles and allow the next sync to finish. |
+| Wrong day or hour | Check `LISTENING_TIMEZONE` and apply the configuration again. |
+| Database password error after an edit | Recover the original `DB_PASSWORD` from your protected backup. Editing `.env` alone does not rotate a password in an existing database. |
+| Tracklist unavailable | The collector may still be filling its cache, or the edition lacks reliable track order. Listening history remains available. |

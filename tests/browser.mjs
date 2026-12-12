@@ -1,0 +1,246 @@
+import { chromium } from "playwright-core";
+import { testInsights } from "./browser-insights.mjs";
+import { testTrends } from "./browser-trends.mjs";
+import { testCapsules } from "./browser-capsules.mjs";
+import { testRecords } from "./browser-records.mjs";
+import { testStudio } from "./browser-studio.mjs";
+import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+const local = "http://127.0.0.1:14328";
+const server = spawn(process.execPath, ["server/main.mjs"], {
+  env: { ...process.env, BIND: "127.0.0.1", PORT: "14328", DATA_MODE: "demo" },
+  stdio: "ignore",
+});
+let browser;
+try {
+  let ready = false;
+  for (let i = 0; i < 60 && !ready; i++) {
+    try {
+      ready = (await fetch(local)).ok;
+    } catch {}
+    if (!ready) await delay(150);
+  }
+  assert.ok(ready);
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_BIN || undefined,
+    headless: true,
+    args: ["--no-sandbox"],
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 1000 },
+  });
+  const faults = [];
+  page.on("pageerror", (e) => faults.push(e.message));
+  // Use last year's complete demo calendar even on January 1.
+  const overview = await (
+    await fetch(local + "/api/report?tab=Wrapped&format=dashboard", {
+      redirect: "error",
+    })
+  ).json();
+  assert.equal(overview.mode, "demo");
+  const year = String(Number(overview.asOf.slice(0, 4)) - 1);
+  await page.goto(local + "/?year=" + year);
+  assert.equal(
+    await page.locator("html").getAttribute("data-listening-timezone"),
+    overview.timeZone,
+  );
+  await page.getByRole("button", { name: "See the tracks" }).click();
+  await page.getByText("Listening history", { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("evidence"), "age");
+  await page.getByRole("button", { name: "Rhythm Atlas", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Listener profile" })
+    .selectOption("Taylor");
+  const wheel = page.locator("main[aria-busy=false] .listening-wheel");
+  const atLevel = async (level) =>
+    page
+      .locator(`main[aria-busy=false] .listening-wheel[data-level="${level}"]`)
+      .waitFor();
+  assert.equal(await page.getByLabel("Listening year").inputValue(), year);
+  await atLevel("year");
+  assert.equal(await wheel.locator(".wheel-slice").count(), 12);
+  await page.locator(".trend-option summary").click();
+  await page.locator(".chart canvas").waitFor();
+  await page.getByLabel("Time grouping").selectOption("hour");
+  await page.locator(".chart[aria-label='Listening plays by hour']").waitFor();
+  await page.locator(".trend-option summary").click();
+  const genre = wheel.locator(".genre-row").first();
+  const name = await genre.locator(".genre-name").innerText();
+  const duration = await genre.locator(".genre-value").innerText();
+  await genre.click();
+  await atLevel("year");
+  assert.equal(
+    await wheel.locator(".wheel-summary strong").innerText(),
+    duration,
+  );
+  const populated = wheel.locator(".wheel-slice:has(.wheel-bar)").first();
+  await populated.locator(".wheel-label-bg").click();
+  await atLevel("month");
+  await populated.press("Enter");
+  await atLevel("week");
+  await populated.press("Space");
+  await atLevel("day");
+  assert.equal(await wheel.locator(".wheel-slice").count(), 24);
+  assert.equal(new URL(page.url()).searchParams.get("primaryGenre"), name);
+  await page.setViewportSize({ width: 375, height: 720 });
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await populated.locator(".wheel-label-bg").click();
+  await page.locator("main[aria-busy=false] tbody tr").first().waitFor();
+  const state = new URL(page.url()).searchParams;
+  for (const key of ["month", "atlasWeek", "atlasDay", "hour"])
+    assert.ok(state.has(key));
+  assert.equal(state.get("primaryGenre"), name);
+  assert.equal(state.get("profile"), "Taylor");
+  await page.goBack();
+  await atLevel("day");
+  await wheel.getByRole("button", { name: year, exact: true }).click();
+  await atLevel("year");
+  assert.ok(!new URL(page.url()).searchParams.has("month"));
+  await wheel.getByRole("button", { name: /All genres/ }).click();
+  await atLevel("year");
+  assert.ok(!new URL(page.url()).searchParams.has("primaryGenre"));
+  await page.getByLabel("Choose month").selectOption("1");
+  await atLevel("month");
+  await page.getByRole("button", { name: "Wrapped", exact: true }).click();
+  const top = page.locator("main[aria-busy=false] .repeat .rankrow");
+  await top.first().waitFor();
+  const filtered = await (
+    await fetch(local + "/api/report?profile=Taylor&month=1&year=" + year)
+  ).json();
+  const expected = filtered.ranked.trackId.slice(0, 5);
+  assert.equal(await top.count(), 5);
+  assert.deepEqual(
+    await top.locator("b").allTextContents(),
+    expected.map((track) => track.label),
+  );
+  assert.deepEqual(
+    await top.locator("strong").allTextContents(),
+    expected.map(
+      (track) => track.count + (track.count === 1 ? " play" : " plays"),
+    ),
+  );
+  await top.nth(4).click();
+  await page.locator("main[aria-busy=false] tbody tr").first().waitFor();
+  const song = new URL(page.url()).searchParams;
+  assert.equal(song.get("profile"), "Taylor");
+  assert.equal(song.get("year"), year);
+  assert.equal(song.get("month"), "1");
+  assert.equal(song.get("trackId"), expected[4].value);
+  const details = await (await fetch(local + "/api/report?" + song)).json();
+  assert.equal(details.total, expected[4].count);
+  await page.goBack();
+  await top.first().waitFor();
+  const miniatures = page.locator(".cart-preview");
+  assert.equal(await miniatures.count(), 3);
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.evaluate(() => document.fonts.ready);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  for (const [i, id] of ["genres", "over-time", "tune-in"].entries()) {
+    await miniatures.nth(i).click();
+    await atLevel("month");
+    await page.locator("#" + id + ":focus").waitFor();
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    );
+    assert.equal(new URL(page.url()).searchParams.get("profile"), "Taylor");
+    assert.equal(new URL(page.url()).searchParams.get("month"), "1");
+    if (i < 2) {
+      await page.goBack();
+      await top.first().waitFor();
+    }
+  }
+  await atLevel("month");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const panel = page.locator(".cart-panel");
+  assert.equal(await panel.locator("#tune-in .cart-label").count(), 24);
+  assert.deepEqual(await panel.locator("h2").allTextContents(), [
+    "Listening over time",
+    "When you tune in",
+  ]);
+  const peakIndex = (values, field) =>
+    values.reduce(
+      (best, v, i) => (v[field] > values[best][field] ? i : best),
+      0,
+    );
+  const clockLabel = (i) => String(i).padStart(2, "0") + ":00";
+  const clockPeak = panel.locator("#tune-in .cart-center strong");
+  await page.mouse.move(1, 1);
+  assert.equal(
+    await clockPeak.innerText(),
+    clockLabel(peakIndex(filtered.periods.hour, "seconds")),
+  );
+  await panel.getByRole("button", { name: "Plays", exact: true }).click();
+  assert.equal(
+    await clockPeak.innerText(),
+    clockLabel(peakIndex(filtered.periods.hour, "plays")),
+  );
+  const { weekday, hour, count } = filtered.peak;
+  await panel
+    .locator(".cart-days button")
+    .nth(weekday + 1)
+    .click();
+  assert.equal(
+    await clockPeak.innerText(),
+    clockLabel(peakIndex(filtered.weekly[weekday], "plays")),
+  );
+  await panel.locator(".cart-days button").first().click();
+  const shortDay = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][weekday];
+  await page
+    .getByRole("button", {
+      name: new RegExp("^" + shortDay + " " + clockLabel(hour) + ","),
+    })
+    .click();
+  await page.locator("main[aria-busy=false] tbody tr").first().waitFor();
+  await page.getByText("Listening history", { exact: true }).waitFor();
+  assert.equal(
+    new URL(page.url()).searchParams.get("weekday"),
+    String(weekday),
+  );
+  assert.equal(new URL(page.url()).searchParams.get("hour"), String(hour));
+  assert.equal(
+    (
+      await (
+        await fetch(local + "/api/report" + new URL(page.url()).search)
+      ).json()
+    ).count,
+    count,
+  );
+  assert.equal(new URL(page.url()).searchParams.get("profile"), "Taylor");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: "Record Room", exact: true }).click();
+  await page.locator(".shelf button").first().click();
+  await page.locator("tbody tr").first().waitFor();
+  assert.ok(new URL(page.url()).searchParams.has("album"));
+  await page.goto(local);
+  await page.getByRole("button", { name: "See the tracks" }).waitFor();
+  await page.setViewportSize({ width: 375, height: 720 });
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  assert.deepEqual(faults, []);
+  await testInsights(browser, local, year);
+  await testTrends(browser, local, year);
+  await testCapsules(browser, local, year);
+  await testRecords(browser, local, year);
+  await testStudio(browser, local, year);
+  console.log(
+    "Passed cart-wheel drilldowns, home previews, genre and weekday filters, On repeat top five, profile persistence, album details and 375px layout.",
+  );
+} finally {
+  await browser?.close();
+  server.kill();
+}

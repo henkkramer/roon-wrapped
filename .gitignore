@@ -1,0 +1,27 @@
+# Local configuration, credentials, data and private release notes
+.env
+.env.*
+!.env.example
+.state/
+/planning/
+/AGENTS.md
+/backups/
+/data/
+*.sql
+*.dump
+*.bak
+*.tar
+*.tar.gz
+*.key
+*.pem
+*.log
+extension.json
+compose.override.y*ml
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+.DS_Store
+.idea/
+.vscode/

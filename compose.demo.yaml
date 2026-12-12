@@ -1,0 +1,11 @@
+name: roon-wrapped-demo
+services:
+  demo:
+    build:
+      context: .
+      target: web
+    environment:
+      DATA_MODE: demo
+      LISTENING_TIMEZONE: ${LISTENING_TIMEZONE:-UTC}
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-3121}:3120"

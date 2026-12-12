@@ -1,0 +1,78 @@
+import { calendar } from "./core.mjs";
+
+// A repeatable household library used only when explicitly running in demo mode.
+const records = [
+  ["Blue Hour", "Mira Vale", "Glass Houses", "Indie", 1995],
+  ["Daydream", "Mira Vale", "Glass Houses", "Indie", 1995],
+  ["Side Streets", "Harbor Atlas", "Low Tide", "Electronic", 1998],
+  ["Afterglow", "Harbor Atlas", "Low Tide", "Electronic", 1998],
+  ["Soft Focus", "Alma Reed", "Sunday Papers", "Jazz", 1974],
+  ["Summer Static", "Night Arcade", "Signals", "Electronic", 1986],
+  ["Wildflower", "June Rivers", "Out of Season", "Folk", 1971],
+  ["Vertigo", "The Satellites", "Orbit", "Rock", 2003],
+  ["Slow Motion", "Studio North", "Parallel Lines", "Ambient", 2017],
+  ["Velvet Morning", "Aster Lane", "Pink Noise", "Soul", 2022],
+  ["Open Water", "Cedar Field", "Landmarks", "Folk", 2012],
+  ["Lost in Stereo", "Echo Park", "Late Checkout", "Indie", 1995],
+];
+export function demoData(now = new Date()) {
+  let seed = 8123;
+  const rand = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
+  const rows = [],
+    start = Date.UTC(calendar(now).year - 1, 0, 1);
+  for (let day = start; day < now.getTime(); day += 86400000) {
+    for (const [index, profile] of ["Taylor", "Alex", "Sam"].entries()) {
+      if (rand() < 0.42) continue;
+      let at =
+        day +
+        ((index === 0 ? 17 : index === 1 ? 8 : 13) + Math.floor(rand() * 5)) *
+          3600000;
+      let song = Math.floor(rand() * records.length);
+      const n = 2 + Math.floor(rand() * 10);
+      for (let j = 0; j < n && at <= now.getTime(); j++) {
+        if (j && rand() > 0.29)
+          song = Math.floor(rand() ** 1.5 * records.length);
+        const [track, artist, album, genre, release] = records[song],
+          seconds = 156 + Math.floor(rand() * 110);
+        rows.push({
+          id: "demo-" + rows.length,
+          trackId: "demo-track-" + song,
+          track,
+          artist,
+          album,
+          albumId:
+            album === "Glass Houses" ? JSON.stringify([album, artist]) : null,
+          genre,
+          release,
+          profile,
+          at: new Date(at).toISOString(),
+          seconds,
+          zone: profile + " room",
+          interval: true,
+          source: "Demo",
+        });
+        at += seconds * 1000;
+      }
+    }
+  }
+  return {
+    rows,
+    tracklists: new Map([
+      [
+        JSON.stringify(["Glass Houses", "Mira Vale"]),
+        {
+          verified: now.toISOString(),
+          expected: 2,
+          source: "Demo",
+          tracks: [
+            { disc: 1, number: 1, trackId: "demo-track-0", title: "Blue Hour" },
+            { disc: 1, number: 2, trackId: "demo-track-1", title: "Daydream" },
+          ],
+        },
+      ],
+    ]),
+    coverage: [{ start, end: now.getTime(), profile: null }],
+    status: "Demo library",
+    mode: "demo",
+  };
+}

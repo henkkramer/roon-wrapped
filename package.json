@@ -1,0 +1,38 @@
+{
+  "name": "roon-wrapped",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "node --watch server/dev.mjs",
+    "start": "node server/main.mjs",
+    "collector": "node collector/main.mjs",
+    "test": "LISTENING_TIMEZONE=Europe/Berlin node --test tests/*.test.mjs",
+    "test:browser": "LISTENING_TIMEZONE=Europe/Berlin node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@fontsource/bricolage-grotesque": "^5.3.1",
+    "@fontsource/dm-sans": "^5.3.1",
+    "echarts": "^6.0.0",
+    "node-roon-api": "https://codeload.github.com/RoonLabs/node-roon-api/tar.gz/055dae6c2ac45b6c738aa3b9e5ac1fd722ed60e8",
+    "node-roon-api-browse": "https://codeload.github.com/RoonLabs/node-roon-api-browse/tar.gz/98adcbaba3a30fd6ce109c1f04cd361536143222",
+    "node-roon-api-image": "https://codeload.github.com/RoonLabs/node-roon-api-image/tar.gz/a5f0efaf2dfb5457e91abe326c3a40d865131d32",
+    "node-roon-api-transport": "https://codeload.github.com/RoonLabs/node-roon-api-transport/tar.gz/2ee60008a4cdb90c34ff3de58bb4b949067f1d20",
+    "pg": "^8.16.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.8.0",
+    "vite": "^7.0.0"
+  },
+  "description": "A self-hosted, read-only listening dashboard for Roon",
+  "engines": {
+    "node": ">=24"
+  }
+}
