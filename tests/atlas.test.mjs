@@ -33,6 +33,39 @@ const history = library([
   ["2026-01-31T23:30:00Z", 60],
 ]);
 
+test("genre progress counts distinct eligible editions in the visible period, including untagged checks", () => {
+  const data = library([
+    ["2026-03-01T10:00:00Z", 120, { albumId: "c/1" }],
+    ["2026-03-01T11:00:00Z", 120, { albumId: "c/1" }],
+    ["2026-03-01T12:00:00Z", 120, { albumId: "c/2", genre: "Unknown" }],
+    ["2026-03-01T13:00:00Z", 120, { albumId: "c/3", genre: "Unknown" }],
+    ["2026-03-01T14:00:00Z", 120, { albumId: "c/4", profile: "Sam" }],
+    ["2025-03-01T11:00:00Z", 120, { albumId: "c/5" }],
+    ["2026-03-01T15:00:00Z", 120],
+  ]);
+  assert.equal(query(data, atlas).genreCoverage, undefined);
+  data.genreChecks = new Map([
+    ["c/1", 2],
+    ["c/2", 0],
+    ["c/3", null],
+    ["c/4", 1],
+    ["c/5", 1],
+  ]);
+  const filter = { ...atlas, profile: "Pat", primaryGenre: "Unknown" };
+  const lookup = query(data, filter);
+  assert.equal(lookup.count, 2);
+  assert.deepEqual(lookup.genreCoverage, { total: 3, checked: 2, tagged: 1 });
+  assert.deepEqual(
+    query(data, { ...filter, tab: "Listening Console" }).genreCoverage,
+    { total: 2, checked: 1, tagged: 0 },
+  );
+  assert.deepEqual(query(data, atlas).genreCoverage, {
+    total: 4,
+    checked: 3,
+    tagged: 2,
+  });
+});
+
 test("the default year drills into January using the actual week start", () => {
   const year = Number(atlas.year);
   const instant = year + "-01-01T10:00:00Z";

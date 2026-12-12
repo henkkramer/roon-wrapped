@@ -111,14 +111,23 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     { ...rows[0], id: "12", source: "Other", albumId: "core/11" },
   ]);
   await pool.query(
-    "INSERT INTO album_info(key,genres) VALUES('core/1','[\"Jazz\"]')",
+    "INSERT INTO album_info(key,genres) VALUES('core/1','[\"Jazz\"]'),('core/2','[]')",
   );
   const first = await albumWork(pool);
+  const { genreChecks } = await dataset();
+  assert.equal(genreChecks.size, 10);
+  assert.equal(genreChecks.get("core/1"), 1);
+  assert.equal(genreChecks.get("core/2"), 0);
+  assert.equal(genreChecks.get("core/3"), null);
   assert.equal(first.length, 10);
   assert.equal(first.filter((t) => t.tracks).length, 8);
   assert.deepEqual(
     first.find((t) => t.key === "core/1"),
     { key: "core/1", tracks: true, genres: false },
+  );
+  assert.deepEqual(
+    first.find((t) => t.key === "core/2"),
+    { key: "core/2", tracks: true, genres: false },
   );
   const reader = {
     core: "core",
@@ -136,6 +145,11 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     }),
   };
   await enrichAlbums(pool, reader, first);
+  const genres = async (key) =>
+    (await pool.query("SELECT genres FROM album_info WHERE key=$1", [key]))
+      .rows[0]?.genres;
+  assert.deepEqual(await genres("core/1"), ["Jazz"]);
+  assert.deepEqual(await genres("core/2"), ["Soul"]);
   const get = async (key) =>
     (await pool.query("SELECT * FROM album_tracklists WHERE key=$1", [key]))
       .rows[0];
@@ -224,6 +238,7 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     }),
   };
   await enrichAlbums(pool, indexed, [owned]);
+  assert.deepEqual(await genres("core/81"), ["Soul"]);
   await saveBatch("plays", [
     {
       id: "fixture",
@@ -239,6 +254,7 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   assert.equal(snapshot.catalog.get("core/81").credits[0].role, "Drums");
   await putMeta("historyProvider", "Roon History");
   const official = await dataset();
+  assert.equal(official.genreChecks.size, 0);
   assert.equal(official.catalog.has("core/81"), false);
   assert.match(official.libraryNotice, /edition IDs/);
   await putMeta("historyProvider", "Loom");

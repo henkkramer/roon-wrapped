@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { days, months } from "./labels";
 import { currentYear, timeZone } from "./timezone";
-import { ListeningWheel } from "./ListeningWheel";
+import { GenreProgress, ListeningWheel } from "./ListeningWheel";
 import { CartWheels, ChartPreviews } from "./CartWheels";
 import type { Filters, Summary, Grain, Rank } from "./model";
 import "@fontsource/dm-sans/latin-400.css";
@@ -714,6 +714,7 @@ function App() {
                   <ListeningWheel
                     key={new URLSearchParams(report.filters).toString()}
                     atlas={data.atlas}
+                    coverage={data.genreCoverage}
                     filters={report.filters}
                     loading={loading}
                     change={change}
@@ -750,6 +751,7 @@ function App() {
                       {fmt(data.count)} plays · {duration(data.seconds)}{" "}
                       measured · {data.known} with duration
                     </p>
+                    <GenreProgress coverage={data.genreCoverage} />
                   </div>
                   <div className="tools">
                     {(["artist", "genre"] as Rank[]).map((k) => (

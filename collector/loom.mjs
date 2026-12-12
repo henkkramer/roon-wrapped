@@ -198,10 +198,11 @@ export async function readLoom(socketPath, consume) {
           const album = m.changes?.album;
           if (album?.key !== key) continue;
           if (album.status === "Error") return null;
-          if (needTracks) {
-            if (album.status === "Loaded" && Array.isArray(album.tracks))
-              return album;
-          } else if (Array.isArray(album.genres)) return album;
+          // InProgress frames can carry a placeholder empty genre array.
+          // Caching it would keep a tagged album unknown until tomorrow.
+          if (album.status !== "Loaded" || album._incomplete) continue;
+          if (Array.isArray(needTracks ? album.tracks : album.genres))
+            return album;
         }
         return null;
       } finally {

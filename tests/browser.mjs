@@ -235,6 +235,29 @@ try {
     ),
   );
   assert.deepEqual(faults, []);
+  // Simulate a fresh local cache without altering the demo's history.
+  await page.route("**/api/report?*", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.genreCoverage = { total: 240, checked: 72, tagged: 68 };
+    await route.fulfill({ response, json });
+  });
+  await page.goto(local + "/?tab=Rhythm+Atlas&year=" + year);
+  await page
+    .getByText("72 of 240 albums checked · 68 tagged", { exact: false })
+    .waitFor();
+  await page.getByText(/More albums are waiting/).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+  await page
+    .getByRole("button", { name: "Listening Console", exact: true })
+    .click();
+  await page.locator(".filters .genre-progress").waitFor();
+  await page.unrouteAll({ behavior: "wait" });
+  assert.deepEqual(faults, []);
   await testInsights(browser, local, year);
   await testTrends(browser, local, year);
   await testCapsules(browser, local, year);

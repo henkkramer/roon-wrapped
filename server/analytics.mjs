@@ -11,6 +11,21 @@ import {
   selection,
 } from "./core.mjs";
 export { calendar, prepare } from "./core.mjs";
+function genreCoverage(checks, rows) {
+  if (!checks?.size) return;
+  const seen = new Set();
+  let checked = 0,
+    tagged = 0;
+  for (const { albumId } of rows) {
+    if (!checks.has(albumId) || seen.has(albumId)) continue;
+    seen.add(albumId);
+    const tags = checks.get(albumId);
+    if (tags != null) checked++;
+    if (tags > 0) tagged++;
+  }
+  if (seen.size) return { total: seen.size, checked, tagged };
+}
+
 function streak(rows) {
   const days = [...new Set(rows.map((r) => r.day))];
   let current = [],
@@ -220,6 +235,10 @@ export function query(data, f = {}) {
     revision: data.revision,
     asOf: data.asOf,
     allTime: data.rows.length,
+    genreCoverage: genreCoverage(
+      data.genreChecks,
+      showAtlas ? periodRows : rows,
+    ),
     ...(showAtlas && { atlas: buildAtlas(f, data.rows, periodRows, rows) }),
     status: data.status,
     profiles: [...new Set(data.rows.map((r) => r.profile))].sort(),

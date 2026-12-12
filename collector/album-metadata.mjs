@@ -157,12 +157,22 @@ export async function enrichAlbums(db, reader, work) {
     }
     if (tracks)
       await saveTracks(db, key, result, orderedTracks(core, album, result));
-    if (genres) {
-      const tags = Array.isArray(result?.genres)
-        ? result.genres.filter((g) => typeof g === "string" && g)
+    // Tracklist lookups can also fill missing tags without another request.
+    // Preserve the established primary genre on subsequent reads.
+    const tags =
+      result?.key === album &&
+      result.status === "Loaded" &&
+      !result._incomplete &&
+      Array.isArray(result.genres)
+        ? result.genres
+            .filter((g) => typeof g === "string" && g.trim())
+            .map((g) => g.trim())
         : [];
+    if (genres || tags.length) {
       await db.query(
-        "INSERT INTO album_info(key,genres) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET genres=excluded.genres,checked=now()",
+        `INSERT INTO album_info(key,genres) VALUES($1,$2)
+         ON CONFLICT(key) DO UPDATE SET genres=excluded.genres,checked=now()
+         WHERE album_info.genres='[]'`,
         [key, JSON.stringify(tags)],
       );
     }

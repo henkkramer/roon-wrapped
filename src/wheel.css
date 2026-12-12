@@ -253,6 +253,23 @@
   scrollbar-color: #777389 transparent;
   padding: 4px 8px;
 }
+.genre-progress {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+.genre-progress span {
+  display: block;
+}
+.listening-wheel .genre-progress {
+  margin-top: 16px;
+  padding-left: 12px;
+  border-left: 3px solid #ffb194;
+  color: var(--faint);
+}
+.listening-wheel .genre-progress strong {
+  color: var(--pale);
+}
 .wheel-note,
 .wheel-key > p,
 .missing-hours {

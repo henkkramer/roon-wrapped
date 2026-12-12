@@ -92,12 +92,22 @@ export async function dataset() {
     // Browse history lacks comparable Loom edition keys. Never classify the
     // whole library as untouched just because a provider changed.
     const compatible = historyProvider === "Loom";
+    // Distinguish an album that has never been requested (NULL from the
+    // left join) from one already checked but still without tags ([]).
+    const genreChecks = new Map();
+    if (compatible) {
+      for (const { body, genres } of p.rows) {
+        if (/^[^/]+\/[1-9]\d*$/.test(body.albumId))
+          genreChecks.set(body.albumId, genres?.length ?? null);
+      }
+    }
     const owned = new Set(compatible ? libraryIndex?.albums || [] : []);
     const relevant = new Set([...owned, ...history.map((r) => r.albumId)]);
     const known = editions.rows.filter((e) => relevant.has(e.key));
     // Roon owns the play count. Transport segments provide independent continuity evidence.
     return {
       rows: history,
+      genreChecks,
       artKeys: new Set(art.rows.map((r) => r.key)),
       catalog: catalogFor(known, owned),
       libraryNotice: !compatible

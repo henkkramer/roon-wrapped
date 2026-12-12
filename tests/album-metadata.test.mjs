@@ -123,6 +123,8 @@ test("a private album reader issues only hello and openAlbum and waits for the m
   await readLoom("private-test", async (reader) => {
     for (const key of ["12?", "0", "12/123", 12, null])
       await assert.rejects(reader.albumDetails(key, true), /Invalid album/);
+    // Both paths must ignore the placeholder empty genre list.
+    assert.deepEqual(await reader.albumDetails("12", false), album);
     assert.deepEqual(await reader.albumDetails("12", true), album);
   });
   assert.deepEqual(commands, [
@@ -133,6 +135,7 @@ test("a private album reader issues only hello and openAlbum and waits for the m
       role: "cli",
       subscribe: "full",
     },
+    { cmd: "call", method: "openAlbum", args: { key: "12" } },
     { cmd: "call", method: "openAlbum", args: { key: "12" } },
   ]);
 });
@@ -168,4 +171,29 @@ test("backfill deduplicates reads, skips other cores and caps new work after slo
   assert.deepEqual(queries[0].slice(0, 3), ["core/12", "verified", 2]);
   assert.deepEqual(queries[1], ["core/12", '["Soul"]']);
   assert.deepEqual(queries[2], ["core/13", "unavailable", null, null]);
+});
+
+test("tracklist reads can fill genres only from the matching loaded album", async () => {
+  const queries = [];
+  const results = [
+    { ...album, key: "12", genres: [" Soul ", null, 2, " "] },
+    { ...album, key: "13", genres: [] },
+    { ...album, key: "14", status: "InProgress" },
+    { ...album, key: "16" },
+  ];
+  await enrichAlbums(
+    { query: async (sql, params) => queries.push({ sql, params }) },
+    { core: "core", albumDetails: async () => results.shift() },
+    ["12", "13", "14", "15"].map((id) => ({
+      key: "core/" + id,
+      genres: false,
+      tracks: true,
+    })),
+  );
+  assert.deepEqual(
+    queries
+      .filter(({ sql }) => sql.includes("album_info"))
+      .map(({ params }) => params),
+    [["core/12", '["Soul"]']],
+  );
 });
