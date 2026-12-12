@@ -16,6 +16,8 @@ docker compose -f compose.demo.yaml up -d --build
 
 Open [the demo on this computer](http://127.0.0.1:3121/). Stop it with `docker compose -f compose.demo.yaml down`.
 
+To check the running demo from a terminal, use `sh scripts/check-install.sh --demo`.
+
 ## Connect your Roon Server
 
 Use a 64-bit Linux host with Docker Compose v2, an x86-64 or ARM64 processor, and network access to Roon Server. The setup script needs OpenSSL.
@@ -29,6 +31,8 @@ docker compose up -d --build
 1. Enter your server’s network hostname or IPv4 address and the time zone for listening statistics when setup prompts you.
 2. In Roon, open **Settings → Extensions** and enable **Roon Wrapped**.
 3. Open [the dashboard on this computer](http://127.0.0.1:3120/). Select **All time** to see the full imported history. Check **Listening Console** for import progress.
+
+Run `sh scripts/check-install.sh` to verify the running services and dashboard calculations without installing Node.js on the host. A new database can pass this check before the first sync.
 
 **Keep the dashboard private.** It has no built-in sign-in. Anyone who can reach the web port can view all profiles. The default configuration binds to the host’s loopback interface. The [installation guide](INSTALL.md) covers phone and remote access, settings, backups, upgrades, restores and troubleshooting.
 
