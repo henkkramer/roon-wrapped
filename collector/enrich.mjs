@@ -1,17 +1,45 @@
-import { pool, getMeta } from "../server/db.mjs";
+import { pool, getMeta, putMeta } from "../server/db.mjs";
 import { withReader } from "./managed.mjs";
 import { readLoom } from "./loom.mjs";
 import { albumWork, enrichAlbums } from "./album-metadata.mjs";
 let busy = false;
+let nextIndex = 0;
+async function updateLibrary(reader) {
+  if (Date.now() < nextIndex) return;
+  nextIndex = Date.now() + 15 * 60000;
+  const old = await getMeta("libraryIndex");
+  if (old?.core === reader.core && old.checked > Date.now() - 86400000) {
+    nextIndex = old.checked + 86400000;
+    return;
+  }
+  const expected = process.env.ROON_CORE_ID;
+  if (expected && expected !== reader.core) return;
+  const prior = await pool.query(
+    "SELECT DISTINCT split_part(body->>'albumId','/',1) AS core FROM plays WHERE body->>'source'='Loom' AND body->>'albumId' IS NOT NULL",
+  );
+  if (prior.rows.some((r) => r.core !== reader.core)) return;
+  const albums = await reader.libraryKeys();
+  await putMeta("libraryIndex", {
+    core: reader.core,
+    checked: Date.now(),
+    albums,
+  });
+  nextIndex = Date.now() + 86400000;
+}
 export async function enrich() {
   if (busy || !process.env.LOOM_BIN) return;
   busy = true;
   try {
-    const rows = await albumWork(pool);
-    if (rows.length)
-      await withReader(null, (p) =>
-        readLoom(p, (s) => enrichAlbums(pool, s, rows)),
-      );
+    const work = Date.now() < nextIndex ? await albumWork(pool) : null;
+    if (work && !work.length) return;
+    await withReader(null, (p) =>
+      readLoom(p, async (reader) => {
+        await updateLibrary(reader).catch(() =>
+          console.warn("Album index pending. Keeping previous snapshot."),
+        );
+        await enrichAlbums(pool, reader, work || (await albumWork(pool)));
+      }),
+    );
   } finally {
     busy = false;
   }
@@ -22,7 +50,13 @@ export async function cacheArt() {
   artBusy = true;
   try {
     const { rows } = await pool.query(
-      "SELECT body->>'image' AS key,count(*) FROM plays p LEFT JOIN art a ON a.key=p.body->>'image' WHERE a.key IS NULL AND body->>'image' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM art_misses m WHERE m.key=p.body->>'image' AND m.checked>now()-interval '1 day') GROUP BY 1 ORDER BY count(*) DESC LIMIT 60",
+      `WITH covers AS (
+         SELECT body->>'image' AS key FROM plays
+         UNION ALL SELECT details->>'image' FROM album_tracklists
+       ) SELECT key FROM covers c WHERE key IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM art a WHERE a.key=c.key)
+          AND NOT EXISTS (SELECT 1 FROM art_misses m WHERE m.key=c.key AND m.checked>now()-interval '1 day')
+         GROUP BY key ORDER BY count(*) DESC LIMIT 60`,
     );
     const port =
       (await getMeta("artPort")) || Number(process.env.ROON_PORT || 9330);

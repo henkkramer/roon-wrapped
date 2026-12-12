@@ -2,7 +2,7 @@
 
 Turn a Roon Server’s listening history into an interactive, self-hosted dashboard. Look back at a year of music, compare listeners, follow an album from the first song to the last and open the plays behind a result.
 
-[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [How listening is counted](#how-listening-is-counted)
+[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [37 new things to try](docs/ROUND-TWO.md) · [How listening is counted](#how-listening-is-counted)
 
 ![Wrapped dashboard with fictional listening data, music age and five most-played tracks](docs/wrapped-demo.png)
 
@@ -47,6 +47,10 @@ Run `sh scripts/check-install.sh` to verify the running services and dashboard c
 
 ![Two synchronized listening wheels comparing hours with fictional data](docs/wheels-demo.png)
 
+**Family night, Rediscover and Deep dives** add games, a family Top 40 countdown, a musical scrapbook, 15 ways to rediscover records and 15 listening analyses. Select a spoke on the weekly wheel to see when a habit became a ritual. [Open the guide](docs/ROUND-TWO.md) for voting rules, album matches and chart definitions.
+
+![A 168-hour cart-wheel showing listening time and active weeks from fictional profiles](docs/weekly-wheel-demo.png)
+
 The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. Evidence opens in chronological order. If an import changes the history, close the expired result and select it again.
 
 ## How listening is counted
@@ -65,6 +69,8 @@ The collector reads Roon’s Browse, Image and Transport services through the [R
 When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. History imports run at startup and every five minutes. Artwork, genre tags and tracklists fill in over time.
 
 The browser reads from the dashboard’s own web service and PostgreSQL database. The database and pairing state live in separate Docker volumes. Back up these volumes and `.env` privately. Posters are generated locally in the browser with profile names hidden by default.
+
+Votes, scrapbook memories and five-record challenges are saved in Wrapped’s database. Anyone with dashboard access can contribute as any profile. Use a trusted private network. The demo keeps contributions in memory until its service restarts.
 
 ## Development
 
@@ -86,6 +92,7 @@ npm run test:browser
 
 - With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check the tracklist cache in a temporary database.
 - With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
-- The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported insight views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio` and `capsules`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1.
+- Run `node tests/round-two.mjs` to exercise the 37 new panels against a running dashboard. This read-only check accepts the same `DASHBOARD_URL`.
+- The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. Only `/api/household` accepts POST requests, limited to Wrapped’s own contributions.
 
 Roon Wrapped is an independent community project. It is not affiliated with Roon Labs.

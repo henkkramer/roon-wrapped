@@ -143,6 +143,10 @@ function App() {
       delete next["opt.aProfile"];
       delete next["opt.bProfile"];
     }
+    if ("profile" in updates || "year" in updates) {
+      for (const name of ["page", "cratePage", "date", "scrapDay", "chartYear"])
+        delete next["opt." + name];
+    }
     if (
       ["year", "month", "from", "to", "atlasWeek", "atlasDay"].some(
         (k) => k in updates,

@@ -9,18 +9,27 @@ const Studio = React.lazy(() => import("./Studio"));
 const Records = React.lazy(() => import("./Records"));
 const Capsules = React.lazy(() => import("./Capsules"));
 const Trends = React.lazy(() => import("./Trends"));
+const Family = React.lazy(() => import("./Family"));
+const Crates = React.lazy(() => import("./Crates"));
+const Patterns = React.lazy(() => import("./Patterns"));
 
 export const views = [
   { tab: "Wrapped", key: "stories", title: "Stories & quiz" },
+  { tab: "Wrapped", key: "family", title: "Family night" },
   { tab: "Wrapped", key: "age", title: "Music age" },
   { tab: "Wrapped", key: "firsts", title: "First songs & milestones" },
   { tab: "Wrapped", key: "studio", title: "Poster & gallery" },
   { tab: "Record Room", key: "records", title: "Explore records" },
+  { tab: "Record Room", key: "crates", title: "Rediscover" },
   { tab: "Wrapped", key: "capsules", title: "Time capsules" },
   { tab: "Rhythm Atlas", key: "trends", title: "Compare & explore" },
+  { tab: "Rhythm Atlas", key: "patterns", title: "Deep dives" },
   { tab: "Listening Console", key: "counts", title: "Where did my plays go?" },
 ];
 type Results = {
+  family: React.ComponentProps<typeof Family>["data"];
+  crates: React.ComponentProps<typeof Crates>["data"];
+  patterns: React.ComponentProps<typeof Patterns>["data"];
   age: React.ComponentProps<typeof Age>["data"];
   studio: React.ComponentProps<typeof Studio>["data"];
   records: React.ComponentProps<typeof Records>["data"];
@@ -227,6 +236,11 @@ export function Insight({
       </div>
       <React.Suspense fallback={<p role="status">Loading this view…</p>}>
         {info.plugin === "stories" && <Stories data={info.result} {...props} />}
+        {info.plugin === "family" && <Family data={info.result} {...props} />}
+        {info.plugin === "crates" && <Crates data={info.result} {...props} />}
+        {info.plugin === "patterns" && (
+          <Patterns data={info.result} {...props} />
+        )}
         {info.plugin === "age" && <Age data={info.result} {...props} />}
         {info.plugin === "studio" && <Studio data={info.result} {...props} />}
         {info.plugin === "records" && <Records data={info.result} {...props} />}

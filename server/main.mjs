@@ -2,11 +2,12 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { demoData } from "./demo.mjs";
+import { demoArt, demoData } from "./demo.mjs";
 import { prepare, query } from "./analytics.mjs";
 import { insights, InvalidSelection } from "./insights.mjs";
 import { dataset, pool, schema } from "./db.mjs";
 import { configureHtml } from "./timezone.mjs";
+import { householdStore, handleHousehold } from "./household.mjs";
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
 const demo = process.env.DATA_MODE === "demo";
 if (!demo) await schema();
@@ -22,6 +23,10 @@ async function report() {
   })().finally(() => (pending = null));
   return pending;
 }
+const contributions = handleHousehold(
+  householdStore(demo ? null : pool),
+  report,
+);
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -33,11 +38,13 @@ const mime = {
 http
   .createServer(async (req, res) => {
     try {
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/household")
+        return await contributions(req, res, url);
       if (req.method !== "GET") {
         res.writeHead(405, { Allow: "GET" });
         return res.end();
       }
-      const url = new URL(req.url, "http://localhost");
       if (url.pathname === "/api/report" || url.pathname === "/api/insights") {
         const run = url.pathname === "/api/report" ? query : insights;
         const value = run(await report(), Object.fromEntries(url.searchParams));
@@ -48,13 +55,13 @@ http
         return res.end(JSON.stringify(value));
       }
       if (url.pathname.startsWith("/api/art/")) {
-        const a =
-          !demo &&
-          (
-            await pool.query("SELECT bytes,mime FROM art WHERE key=$1", [
-              decodeURIComponent(url.pathname.slice(9)),
-            ])
-          ).rows[0];
+        const a = demo
+          ? demoArt(decodeURIComponent(url.pathname.slice(9)))
+          : (
+              await pool.query("SELECT bytes,mime FROM art WHERE key=$1", [
+                decodeURIComponent(url.pathname.slice(9)),
+              ])
+            ).rows[0];
         if (!a) {
           res.writeHead(404);
           return res.end();

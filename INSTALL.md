@@ -107,6 +107,8 @@ The collector checks whether Roon’s Browse API exposes complete, timestamped p
 
 History sync runs at startup and every five minutes. Profiles can appear one at a time. Artwork, genre tags and verified album tracklists arrive in the background. A large catalog can take hours to fill. Historical session times are estimates.
 
+Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader indexes library album IDs once a day. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
+
 ## 4. Open the dashboard from another device
 
 **The dashboard has no login.** Anyone who can reach the web port can view all profiles. The database password does not control browser access. Keep the default loopback binding and use a private, access-controlled connection. Avoid publishing this port to the internet.
@@ -122,6 +124,8 @@ ssh -N -L 127.0.0.1:3120:127.0.0.1:3120 USER@HOST
 ### Phone or tablet
 
 Configure an authenticated reverse proxy or a private VPN service with a host-side proxy to `http://127.0.0.1:3120`. Connect the phone to that private network and open the proxy’s URL. On a phone, `127.0.0.1` refers to the phone itself.
+
+The family chart, scrapbook and monthly challenge use the shared Wrapped database. Everyone with dashboard access can submit votes and edit memories. Only grant access to trusted household members. Configure a reverse proxy to preserve the incoming Host header including any port, Origin and the `X-Wrapped` request header. Allow same-origin JSON POST requests to `/api/household`. Roon access stays read-only.
 
 ## 5. Maintain the installation
 
@@ -167,6 +171,8 @@ sh scripts/check-install.sh
 ```
 
 Check the Listening Console again. If an updated configuration template adds settings, copy only the relevant entries to your existing `.env`.
+
+The upgrade for Family night adds the `household` table and a details column on the dashboard’s cached album editions. Startup applies these additions automatically. Upgrade the collector and web services together. Your regular PostgreSQL backup includes household submissions and pending votes, so keep it private.
 
 ### Restore on a fresh host
 

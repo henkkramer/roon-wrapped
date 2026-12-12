@@ -1,0 +1,652 @@
+.fn {
+  --night: #332539;
+  --apricot: #ffc89b;
+  --mint: #b6e0cb;
+  --flame: #903c45;
+  --space: clamp(20px, 3vw, 42px);
+  font-size: 15px;
+  line-height: 1.45;
+}
+.fn button {
+  text-align: inherit;
+}
+.fn button:focus-visible,
+.fn input:focus-visible,
+.fn select:focus-visible,
+.fn textarea:focus-visible {
+  outline: 3px solid #d78355;
+  outline-offset: 3px;
+}
+.fn button:not(:disabled):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fn-menu,
+.fn-controls,
+.fn-topline,
+.fn-scores,
+.fn-checks,
+.fn-holder,
+.fn-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fn-menu,
+.fn-controls,
+.fn-topline,
+.fn-scores,
+.fn-checks,
+.fn-holder {
+  flex-wrap: wrap;
+}
+.fn-menu {
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  padding: 6px;
+  gap: 4px;
+  margin-bottom: 16px;
+  background: var(--paper);
+}
+.fn-menu button {
+  flex: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  text-align: center;
+  font-weight: 600;
+}
+.fn-menu button[aria-pressed="true"] {
+  background: #ebdfe9;
+  color: #633052;
+}
+.fn-controls,
+.fn-topline {
+  font-size: 14px;
+}
+.fn-topline,
+.fn-line,
+.fn-scores {
+  justify-content: space-between;
+}
+.fn-primary,
+.fn-subtle,
+.fn-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 16px;
+  min-height: 42px;
+  border-radius: 24px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.fn-primary {
+  background: var(--night);
+  color: var(--paper);
+}
+.fn-subtle {
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  padding: 8px 13px;
+}
+.fn-link {
+  border-radius: 0;
+  padding: 7px 0;
+  color: #7a344d;
+}
+.fn
+  :is(p, label, button, span, select, input, textarea, fieldset, div, article) {
+  min-width: 0;
+}
+.fn :is(select, input, textarea) {
+  font: inherit;
+  font-size: 15px;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  max-width: 100%;
+}
+.fn textarea {
+  resize: vertical;
+}
+.fn label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 100%;
+}
+.fn label :is(input[type="search"], input[type="text"], textarea),
+.fn fieldset label select {
+  display: block;
+  margin-top: 5px;
+  width: 100%;
+  font-weight: 400;
+}
+.fn h3 {
+  margin: 0;
+  font:
+    700 23px/1.1 "Bricolage Grotesque",
+    sans-serif;
+  letter-spacing: -0.7px;
+}
+.fn select {
+  margin-left: 3px;
+}
+.fn p {
+  max-width: 76ch;
+  line-height: 1.55;
+}
+.fn [role="alert"] {
+  background: #ffe5d9;
+  color: #8a352e;
+  border-radius: 12px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.fn [role="status"]:empty {
+  display: none;
+}
+
+/* Game table */
+.fn-stage,
+.fn-countdown {
+  background:
+    radial-gradient(ellipse at 2% 25%, #54344a, transparent 58%), var(--night);
+  color: #fff9f3;
+  border-radius: 22px;
+  padding: var(--space);
+}
+.fn-stage:fullscreen {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  border-radius: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-content: center;
+}
+.fn-stage:fullscreen .fn-tiles {
+  width: min(48vw, 55vh);
+}
+.fn-stage:fullscreen .fn-option {
+  font-size: clamp(17px, 2vw, 40px);
+}
+.fn-stage:fullscreen .fn-clues {
+  font-size: clamp(15px, 1.8vw, 30px);
+}
+.fn-stage .fn-primary,
+.fn-countdown .fn-primary {
+  background: var(--apricot);
+  color: var(--night);
+}
+.fn-stage .fn-link,
+.fn-stage .eyebrow,
+.fn-countdown .eyebrow {
+  color: var(--apricot);
+}
+.fn-stage :is(.fn-link, .fn-primary, .fn-subtle, .fn-option) {
+  font-size: clamp(14px, 1.25vw, 18px);
+}
+.fn-stage .fn-option {
+  font-size: clamp(17px, 1.5vw, 25px);
+}
+.fn-game-body {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: var(--space);
+  align-items: center;
+  margin: var(--space) auto;
+}
+.fn-question h2,
+.fn-finish h2 {
+  font-size: clamp(30px, 4vw, 70px);
+  letter-spacing: -0.05em;
+  line-height: 1.03;
+  text-wrap: balance;
+}
+.fn-question p {
+  margin-top: 12px;
+  color: #eddae6;
+  max-width: 44ch;
+  font-size: clamp(15px, 1.3vw, 21px);
+}
+.fn-truths .fn-question:after {
+  content: "";
+  display: block;
+  width: min(95%, 360px);
+  height: 92px;
+  margin-top: 24px;
+  background:
+    radial-gradient(circle at 50% 50%, var(--night) 5%, transparent 6%),
+    repeating-radial-gradient(
+      circle at center,
+      transparent 0 16%,
+      #321c2f 16.5% 17.5%
+    ),
+    linear-gradient(
+      110deg,
+      var(--apricot) 0 33%,
+      var(--mint) 33% 66%,
+      #c9b3ec 66%
+    );
+  background-size:
+    33.33% 100%,
+    33.33% 100%,
+    100% 100%;
+  border-radius: 0 40px 0 40px;
+}
+.fn-answers,
+.fn-station,
+.fn-finish {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fn-option,
+.fn-result {
+  background: #fff8ef;
+  color: var(--ink);
+  border-radius: 14px;
+  padding: clamp(13px, 1.5vw, 22px);
+  font-size: clamp(15px, 1.25vw, 20px);
+  line-height: 1.35;
+}
+.fn-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-weight: 600;
+}
+.fn-option span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #efdae4;
+  font-weight: 600;
+}
+.fn-option:hover {
+  background: #fae3c9;
+}
+.fn-result small,
+.fn-result b,
+.fn-line small,
+.fn-note small,
+.fn-pair small {
+  display: block;
+}
+.fn-result small {
+  min-height: 1.3em;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.fn-result.fn-right {
+  background: var(--mint);
+}
+.fn-stage .fn-result .fn-link {
+  color: inherit;
+  text-decoration: underline;
+  padding: 4px 0;
+}
+.fn-scores {
+  font-size: 15px;
+  justify-content: flex-start;
+  border-top: 1px solid #ffffff3b;
+  padding-top: 20px;
+  gap: 10px 22px;
+}
+.fn-scores b {
+  color: var(--apricot);
+  margin-right: 5px;
+}
+.fn-finish {
+  justify-items: start;
+  gap: 22px;
+  margin: 10% auto;
+}
+.fn-clues {
+  padding-left: 22px;
+  margin: 16px 0 0;
+  line-height: 1.35;
+}
+.fn-clues li {
+  padding: 8px 0 8px 6px;
+}
+.fn-clues li::marker {
+  font-size: 0.85em;
+  font-weight: 600;
+}
+.fn-stage .fn-clues li::marker {
+  color: var(--apricot);
+}
+.fn-sleeve .fn-game-body,
+.fn-higher .fn-game-body {
+  grid-template-columns: 1.15fr 1fr;
+}
+.fn-sleeve-wrap {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.fn-tiles {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 410px);
+  aspect-ratio: 1;
+  display: grid;
+  grid-template: repeat(4, 1fr) / repeat(4, 1fr);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.fn-tiles img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  inset: 0;
+  z-index: -1;
+  background: var(--night);
+}
+.fn .fn-tiles button {
+  background: #e8cdda;
+  color: #5a3650;
+  border: 1px solid #68455c;
+  display: grid;
+  place-items: center;
+  font-size: clamp(16px, 1.45vw, 24px);
+}
+.fn .fn-tiles button:focus-visible {
+  outline-offset: -5px;
+}
+.fn .fn-tiles button:hover {
+  background: var(--apricot);
+}
+.fn-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 20px;
+}
+.fn-pair > div {
+  padding: 14px;
+  border: 1px solid #ffffff4d;
+  border-radius: 14px;
+}
+.fn-pair strong {
+  font:
+    700 clamp(25px, 3vw, 42px)/1.2 "Bricolage Grotesque",
+    sans-serif;
+}
+.fn-vinyl {
+  position: relative;
+  width: min(100%, 160px);
+  aspect-ratio: 1;
+  margin-bottom: 12px;
+  background:
+    radial-gradient(
+      circle,
+      #241729 0 3%,
+      var(--apricot) 3.5% 22%,
+      transparent 22.5%
+    ),
+    repeating-radial-gradient(circle, #26192f 0 2%, #533d59 2.5% 3%);
+  border-radius: 50%;
+}
+.fn-vinyl img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+/* Family records, ballot and shared notes */
+.fn-empty,
+.fn-intro,
+.fn-trophies article,
+.fn-station,
+.fn-note {
+  padding: var(--space);
+  border-radius: 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.fn-intro {
+  background: #f9e6d3;
+  margin-bottom: 16px;
+}
+.fn :is(.fn-empty, .fn-intro, .fn-trophies article, .fn-note, fieldset) > p {
+  margin-top: 10px;
+}
+.fn-trophies,
+.fn-voting,
+.fn-papers {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.fn-trophies article:nth-child(1) {
+  background: #f0e5f4;
+}
+.fn-trophies article:nth-child(2) {
+  background: #e2eee6;
+}
+.fn-trophies article:nth-child(3) {
+  background: #e3e7f2;
+}
+.fn-trophies article:nth-child(4) {
+  background: #f6e5df;
+}
+.fn-holder {
+  margin: 20px 0;
+}
+.fn-holder strong,
+.fn-countdown strong {
+  font:
+    700 clamp(56px, 6vw, 92px)/1 "Bricolage Grotesque",
+    sans-serif;
+  letter-spacing: -0.06em;
+}
+.fn-holder b {
+  line-height: 1.16;
+}
+.fn-holder .fn-link {
+  margin-left: auto;
+}
+.fn-trophies details {
+  border-top: 1px solid #0002;
+  padding-top: 16px;
+}
+.fn-trophies summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.fn-trophies ol {
+  list-style: none;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.fn-trophies ol button {
+  width: 100%;
+  padding: 12px 0;
+  display: grid;
+  gap: 5px;
+  grid-template-columns: 1fr auto;
+  border-bottom: 1px solid #0002;
+}
+.fn-trophies ol small {
+  grid-column: 1/-1;
+}
+.fn-station,
+.fn-station fieldset {
+  align-content: start;
+}
+.fn-station fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.fn-station legend {
+  font-size: 19px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+.fn-checks {
+  margin: 14px 0;
+}
+.fn-checks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f2e7ec;
+  padding: 9px 13px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.fn-checks input {
+  width: 18px;
+  height: 18px;
+  accent-color: #753654;
+}
+.fn-countdown {
+  display: grid;
+  gap: 24px;
+}
+.fn-countdown strong {
+  display: block;
+  margin: 20px 0;
+  color: var(--apricot);
+}
+.fn-list {
+  padding-left: 24px;
+  margin: 0;
+}
+.fn-chart > .fn-list {
+  margin-top: 14px;
+}
+.fn-list li::marker {
+  font-weight: 600;
+  color: #805268;
+}
+.fn-line {
+  width: 100%;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.fn-line b,
+.fn-move {
+  flex: none;
+}
+.fn-move {
+  display: flex;
+  align-items: center;
+}
+.fn-move button {
+  font-size: 18px;
+  width: 36px;
+  height: 40px;
+}
+.fn-line small {
+  color: var(--muted);
+}
+.fn-candidates {
+  max-height: 55vh;
+  overflow: auto;
+}
+.fn-voting > .fn-station:only-child {
+  grid-column: 1/-1;
+}
+.fn-note {
+  background: #fcf1d9;
+  padding: 18px;
+  font-size: 14px;
+}
+.fn-note h3,
+.fn-note .fn-controls {
+  margin-top: 10px;
+}
+.fn-note p {
+  white-space: pre-wrap;
+}
+.fn-station form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.fn-station form fieldset {
+  width: 100%;
+}
+.fn-station form label {
+  margin-bottom: 14px;
+}
+.fn-station form .fn-subtle {
+  margin-top: 8px;
+}
+@media (max-width: 780px) {
+  .fn {
+    --space: 17px;
+  }
+  .fn-game-body,
+  .fn-sleeve .fn-game-body,
+  .fn-higher .fn-game-body,
+  .fn-voting,
+  .fn-papers,
+  .fn-trophies {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fn-truths .fn-question:after {
+    display: none;
+  }
+  .fn-menu button {
+    font-size: 13px;
+    padding: 10px 7px;
+  }
+  .fn-controls {
+    gap: 7px;
+  }
+  .fn-stage :is(.fn-primary, .fn-subtle),
+  .fn-subtle {
+    font-size: 13px;
+    padding: 8px 11px;
+  }
+  .fn-answers {
+    gap: 10px;
+  }
+  .fn-tiles {
+    width: min(100%, 290px);
+  }
+  .fn-sleeve-wrap {
+    justify-items: center;
+  }
+  .fn-option,
+  .fn-stage .fn-option {
+    font-size: 15px;
+    padding: 10px;
+  }
+  .fn-option span {
+    width: 30px;
+    height: 30px;
+  }
+  .fn-trophies .fn-holder .fn-link {
+    margin-left: 0;
+  }
+  .fn-voting .fn-line {
+    flex-wrap: wrap;
+  }
+  .fn-move {
+    margin-left: auto;
+  }
+  .fn-countdown strong {
+    margin: 10px 0;
+  }
+  .fn :is(select, input, textarea) {
+    font-size: 16px;
+  }
+}

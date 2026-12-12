@@ -1,3 +1,4 @@
+import { catalogDetail } from "./catalog.mjs";
 // Loom exposes the album edition's track keys, not the history row's play IDs
 // or the internal track OIDs. Never infer the missing end of a record from plays.
 const validKey = (key) => typeof key === "string" && /^[1-9]\d*$/.test(key);
@@ -81,6 +82,9 @@ export async function albumWork(db) {
       WHERE body->>'source'='Loom' AND body->>'albumId' ~ '^[^/]+/[1-9][0-9]*$'
         AND coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
       GROUP BY 1
+    ), library AS (
+      SELECT jsonb_array_elements_text(body->'albums') AS key
+      FROM metadata WHERE key='libraryIndex'
     ), pending_genres AS (
       SELECT e.key FROM editions e LEFT JOIN album_info a USING (key)
       WHERE a.key IS NULL OR (a.genres='[]' AND a.checked < now()-interval '1 day')
@@ -90,24 +94,36 @@ export async function albumWork(db) {
       WHERE t.key IS NULL OR t.checked < now() - CASE WHEN t.status='verified'
         THEN interval '30 days' ELSE interval '1 day' END
       ORDER BY t.checked NULLS FIRST,e.heard DESC,e.plays DESC,e.key LIMIT 8
-    )
+    ), catalog_work AS (
+      SELECT key FROM (
+        SELECT key FROM library UNION SELECT key FROM editions
+      ) candidates LEFT JOIN album_tracklists t USING(key)
+      WHERE (t.key IS NULL OR (t.details IS NULL AND t.status='verified') OR
+        t.checked < now() - CASE WHEN t.status='verified' THEN interval '30 days' ELSE interval '1 day' END)
+      AND EXISTS (SELECT 1 FROM library)
+      ORDER BY (key IN (SELECT key FROM library)) DESC, (t.verified IS NOT NULL) DESC, t.checked NULLS FIRST, key LIMIT 8
+    ), all_tracks AS (SELECT key FROM pending_tracks UNION SELECT key FROM catalog_work)
     SELECT key,g.key IS NOT NULL AS genres,t.key IS NOT NULL AS tracks
-    FROM pending_genres g FULL JOIN pending_tracks t USING (key)
+    FROM pending_genres g FULL JOIN all_tracks t USING (key)
     ORDER BY tracks DESC,key`);
   return rows;
 }
 
 async function saveTracks(db, key, album, tracks) {
   const status = tracks ? "verified" : album ? "incomplete" : "unavailable";
+  const [core, edition] = key.split("/");
+  const details = catalogDetail(core, edition, album, tracks);
   // Status and checked describe the last attempt. A failed refresh leaves
   // the last verified edition intact, including its original verified time.
   await db.query(
     `
-    INSERT INTO album_tracklists AS old(key, source, status, expected, tracks, verified)
-    VALUES ($1,'Loom',$2,$3,$4,CASE WHEN $2='verified' THEN now() END)
+    INSERT INTO album_tracklists AS old(key, source, status, expected, tracks, verified,details)
+    VALUES ($1,'Loom',$2,$3,$4,CASE WHEN $2='verified' THEN now() END,${details ? "$5" : "NULL"})
     ON CONFLICT(key) DO UPDATE SET
       checked=excluded.checked, status=excluded.status,
       tracks=coalesce(excluded.tracks,old.tracks),
+      details=CASE WHEN old.verified IS NOT NULL AND excluded.tracks IS NULL AND old.details IS NOT NULL
+                   THEN old.details ELSE coalesce(excluded.details,old.details) END,
       expected=coalesce(excluded.expected,old.expected),
       verified=coalesce(excluded.verified,old.verified)`,
     [
@@ -115,6 +131,7 @@ async function saveTracks(db, key, album, tracks) {
       status,
       tracks?.length ?? null,
       tracks ? JSON.stringify(tracks) : null,
+      ...(details ? [JSON.stringify(details)] : []),
     ],
   );
 }
