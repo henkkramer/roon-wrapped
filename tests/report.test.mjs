@@ -221,6 +221,7 @@ test("observation coverage stops at disconnects and history reconciles overlappi
 });
 test("official read boundary excludes playback, queue, settings and library mutations", () => {
   for (const method of [
+    "get_zones",
     "play",
     "control",
     "change_settings",

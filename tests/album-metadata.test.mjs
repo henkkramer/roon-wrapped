@@ -205,7 +205,7 @@ test("mixed metadata batches share one limit and yield before the next request",
   const calls = [];
   const run = async (options) => {
     calls.length = 0;
-    await enrichAlbums(
+    const processed = await enrichAlbums(
       { query: async () => {} },
       {
         core: "core",
@@ -217,6 +217,7 @@ test("mixed metadata batches share one limit and yield before the next request",
       work,
       options,
     );
+    assert.equal(processed, calls.length);
     return calls;
   };
   assert.deepEqual(await run(), ["1", "2", "3", "4", "5", "6"]);
@@ -224,6 +225,24 @@ test("mixed metadata batches share one limit and yield before the next request",
   assert.deepEqual(await run({ limit: 0 }), []);
   assert.deepEqual(await run({ shouldYield: () => true }), []);
   assert.deepEqual(await run({ shouldYield: () => calls.length >= 1 }), ["1"]);
+});
+
+test("a playback interruption does not mark the album as missing", async () => {
+  const queries = [];
+  await assert.rejects(
+    enrichAlbums(
+      { query: async (sql) => queries.push(sql) },
+      {
+        core: "core",
+        async albumDetails() {
+          throw Object.assign(Error("Paused"), { code: "SYNC_PAUSED" });
+        },
+      },
+      [{ key: "core/1", genres: true, tracks: true }],
+    ),
+    { code: "SYNC_PAUSED" },
+  );
+  assert.deepEqual(queries, []);
 });
 
 test("a failed album lookup stops the batch and records both missing fields for backoff", async () => {

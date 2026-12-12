@@ -1,0 +1,167 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import {
+  updateViews,
+  visibleDemand,
+  handleSync,
+  syncStatus,
+} from "../server/sync.mjs";
+const tab = { id: "0123456789abcdef".repeat(2), seq: 1, action: "open" };
+test("views share a single request, keep it alive without re-opening and close in sequence", () => {
+  const a = updateViews(
+    {},
+    { ...tab, need: "albums", artwork: ["a", "a"] },
+    1000,
+  );
+  const b = updateViews(
+    a,
+    { ...tab, id: "b".repeat(32), need: "genres", artwork: ["a", "b"] },
+    3000,
+  );
+  const active = updateViews(
+    b,
+    { ...tab, seq: 2, action: "refresh", need: "albums", artwork: ["a"] },
+    4000,
+  );
+  assert.deepEqual(visibleDemand(active, 4100), {
+    visible: true,
+    albums: true,
+    genres: true,
+    manual: 4000,
+    opened: 3000,
+    artwork: ["a", "b"],
+  });
+  const h = updateViews(active, { ...tab, seq: 3, action: "heartbeat" }, 31000);
+  assert.equal(visibleDemand(h, 39000).opened, 1000);
+  const close = updateViews(h, { ...tab, seq: 5, action: "close" }, 41000);
+  assert.deepEqual(updateViews(close, { ...tab, seq: 4 }, 42000), close);
+  assert.deepEqual(
+    updateViews(close, { ...tab, seq: 6, action: "heartbeat" }, 42000),
+    close,
+  );
+  assert.equal(visibleDemand(close, 42000).visible, false);
+  assert.equal(visibleDemand(h, 66000).visible, false);
+  assert.equal(
+    visibleDemand(updateViews(close, { ...tab, seq: 7 }, 42000), 43000).opened,
+    42000,
+  );
+});
+test("reject malformed tab data, unbounded payloads and non-keys before admitting any view", () => {
+  for (const bad of [
+    { id: "__proto__" },
+    { seq: 0 },
+    { seq: "1" },
+    { need: "all" },
+    { action: "play" },
+    { artwork: ["/image/a"] },
+    { artwork: ["../a"] },
+    { artwork: Array(33).fill("a") },
+  ]) {
+    assert.throws(
+      () => updateViews({}, { ...tab, ...bad }, 1000),
+      (e) => e.status === 400,
+    );
+  }
+  let views = {};
+  for (let i = 0; i < 64; i++)
+    views = updateViews(
+      views,
+      { ...tab, id: String(i).padStart(32, "0") },
+      1000,
+    );
+  assert.throws(
+    () => updateViews(views, tab, 1000),
+    (e) => e.status === 429,
+  );
+  assert.equal(Object.keys(updateViews(views, tab, 36000)).length, 1);
+});
+test("status exposes no tab info and retains the last sync when the collector heartbeat expires", () => {
+  const recent = {
+    seenAt: 1000,
+    connected: true,
+    state: "idle",
+    lastSyncedAt: 750,
+    updatedAt: 800,
+    secret: "private",
+  };
+  assert.equal(syncStatus(recent, 2000).state, "idle");
+  assert.deepEqual(syncStatus(recent, 36000), {
+    state: "offline",
+    connected: false,
+    lastSyncedAt: 750,
+    updatedAt: 800,
+  });
+});
+test("reading sync status never schedules work, demo is inert and invalid requests never register", async () => {
+  let updates = 0,
+    queries = 0;
+  const db = {
+    async query() {
+      queries++;
+      return {
+        rows: [
+          {
+            body: {
+              seenAt: Date.now(),
+              state: "idle",
+              connected: true,
+              updatedAt: 10,
+            },
+          },
+        ],
+      };
+    },
+  };
+  const handler = handleSync(db, () => updates++);
+  async function send(method, headers = {}, value = tab, run = handler) {
+    const req = Object.assign(
+      Readable.from([Buffer.from(JSON.stringify(value))]),
+      {
+        method,
+        headers: {
+          host: "home.test:123",
+          origin: "https://home.test:123",
+          "content-type": "application/json",
+          "x-wrapped": "1",
+          ...headers,
+        },
+      },
+    );
+    const res = {
+      setHeader() {},
+      end(s) {
+        this.body = JSON.parse(s);
+      },
+      statusCode: 200,
+    };
+    await run(req, res);
+    return res;
+  }
+  assert.equal((await send("GET")).body.connected, true);
+  assert.equal((await send("GET")).statusCode, 200);
+  assert.equal(updates, 1);
+  assert.equal(
+    (await send("POST", { origin: "https://other.test:123" })).statusCode,
+    403,
+  );
+  assert.equal((await send("POST", { "x-wrapped": "" })).statusCode, 403);
+  assert.equal(
+    (await send("POST", { "sec-fetch-site": "cross-site" })).statusCode,
+    403,
+  );
+  assert.equal((await send("POST", {}, "a".repeat(13000))).statusCode, 413);
+  assert.equal((await send("DELETE")).statusCode, 405);
+  assert.equal(
+    (
+      await send(
+        "POST",
+        {},
+        tab,
+        handleSync(null, () => {}),
+      )
+    ).statusCode,
+    404,
+  );
+  assert.equal(queries, 2);
+});

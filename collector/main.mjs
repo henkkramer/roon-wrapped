@@ -1,6 +1,6 @@
 import { pool, schema, saveBatch, getMeta, putMeta } from "../server/db.mjs";
 import { official, inspectBrowse } from "./official.mjs";
-import { syncLoom } from "./import.mjs";
+import { syncLoom, checkSync } from "./import.mjs";
 import { managedHistory } from "./managed.mjs";
 import { observer } from "./observe.mjs";
 import { digest } from "./loom.mjs";
@@ -13,7 +13,7 @@ const leader = await lock.query("SELECT pg_try_advisory_lock(28476212) AS ok");
 if (!leader.rows[0].ok)
   throw Error("A collector is already active for this database");
 let core = null,
-  poll = null,
+  subscribed = false,
   generation = 0;
 const seen = observer(),
   zones = new Map();
@@ -24,13 +24,41 @@ const setStatus = (msg) => {
 };
 let coverage = (await getMeta("coverage")) || [];
 const reads = scheduleReads(settings, {
+  initial: await getMeta("syncState"),
+  save: (snapshot) => putMeta("syncState", snapshot),
   history: updateHistory,
-  async metadata(options) {
-    await enrich(options).catch((e) => console.error("Metadata:", e.message));
-    if (!options.shouldYield())
-      await cacheArt(core?.services.RoonApiImage, options);
-  },
+  metadata: enrich,
+  artwork: (options) => cacheArt(core?.services.RoonApiImage, options),
 });
+
+// Keep the database listener responsive while a reader is between pages
+// or profiles. A close notification must be able to interrupt the active job.
+let readingViews = false,
+  queued = false;
+async function pollDemand() {
+  queued = true;
+  if (readingViews) return;
+  readingViews = true;
+  try {
+    do {
+      queued = false;
+      reads.setViews(await getMeta("syncViews"));
+      void reads.tick().catch((e) => console.error("Sync:", e.message));
+    } while (queued);
+  } catch (e) {
+    reads.setViews({});
+    console.error("Dashboard status:", e.message);
+  } finally {
+    readingViews = false;
+  }
+}
+lock.on("error", () => {
+  console.error("Lost collector database lock");
+  process.exit(1);
+});
+lock.on("notification", () => void pollDemand());
+await lock.query("LISTEN wrapped_sync");
+
 function persist() {
   reads.observe([...zones.values()].some((z) => z.state === "playing"));
   const value = seen.update(zones);
@@ -47,15 +75,21 @@ function persist() {
     })
     .catch((e) => console.error("Observation store:", e.message));
 }
-async function updateHistory() {
+async function updateHistory(options) {
+  const check = () => checkSync(options.shouldYield);
+  check();
   let officialHistory = false;
   try {
     if (core) {
       const browse = core.services.RoonApiBrowse,
-        verdict = await inspectBrowse(browse).catch((error) => ({
-          supported: false,
-          reason: "Browse history unavailable: " + error.message,
-        }));
+        verdict = await inspectBrowse(browse, check).catch((error) => {
+          if (error.code === "SYNC_PAUSED") throw error;
+          return {
+            supported: false,
+            reason: "Browse history unavailable: " + error.message,
+          };
+        });
+      check();
       officialHistory = verdict.supported;
       await setStatus(
         core.display_name +
@@ -75,6 +109,7 @@ async function updateHistory() {
           if (!Number.isInteger(total) || total < 1)
             throw Error("Missing official history total");
           while (offset < total) {
+            check();
             if (
               !page.items.length ||
               page.list.count !== total ||
@@ -103,6 +138,7 @@ async function updateHistory() {
               [JSON.stringify(batch)],
             );
             offset += batch.length;
+            check();
             if (offset < total)
               page = await new Promise((ok, fail) =>
                 browse.load(
@@ -122,9 +158,11 @@ async function updateHistory() {
           await client.query(
             "INSERT INTO metadata VALUES('historyProvider',to_jsonb('Roon History'::text)) ON CONFLICT(key) DO UPDATE SET body=excluded.body",
           );
+          check();
           await client.query("COMMIT");
         } catch (e) {
           await client.query("ROLLBACK");
+          if (e.code === "SYNC_PAUSED") throw e;
           officialHistory = false;
           await setStatus("Using Loom history: " + e.message);
         } finally {
@@ -143,22 +181,31 @@ async function updateHistory() {
       ) {
         const status = await managedHistory(
           core?.core_id || process.env.ROON_CORE_ID,
+          options,
         );
         await putMeta("loom", status);
         return !!status && !status.includes("history pending:");
       }
-      await syncLoom();
+      return await syncLoom(options);
     }
   } catch (e) {
+    if (e.code === "SYNC_PAUSED") throw e;
     await putMeta("loom", "History sync: " + e.message);
     console.error(e.message);
+    return false;
   }
+}
+function resetSubscription() {
+  subscribed = false;
+  reads.disconnect();
+  seen.reset();
+  zones.clear();
+  void pollDemand();
 }
 function start(c) {
   core = c;
   const session = ++generation;
-  seen.reset();
-  zones.clear();
+  resetSubscription();
   const t = c.services.RoonApiTransport;
   const merge = (arr) => {
     for (const z of arr || []) zones.set(z.zone_id, z);
@@ -168,7 +215,9 @@ function start(c) {
     if (kind === "Subscribed") {
       zones.clear();
       merge(msg.zones);
-    } else if (kind === "Changed") {
+      subscribed = true;
+      void setStatus(c.display_name + " · Listening for zone changes");
+    } else if (kind === "Changed" && subscribed) {
       merge(msg.zones_added);
       merge(msg.zones_changed);
       for (const id of msg.zones_removed || []) zones.delete(id);
@@ -177,29 +226,12 @@ function start(c) {
         if (old?.now_playing) old.now_playing.seek_position = z.seek_position;
       }
     } else {
-      seen.reset();
-      zones.clear();
+      resetSubscription();
       return;
     }
     persist();
+    if (kind === "Subscribed") void pollDemand();
   });
-  clearInterval(poll);
-  let polling = false;
-  poll = setInterval(() => {
-    if (polling) return;
-    polling = true;
-    t.get_zones((e, msg) => {
-      polling = false;
-      if (session !== generation) return;
-      if (e) {
-        seen.reset();
-        return;
-      }
-      zones.clear();
-      merge(msg.zones);
-      persist();
-    });
-  }, 10000);
 }
 await setStatus("Waiting for Roon extension authorization.");
 official({
@@ -209,18 +241,19 @@ official({
   disconnected: () => {
     core = null;
     generation++;
-    clearInterval(poll);
-    seen.reset();
-    zones.clear();
+    resetSubscription();
     void setStatus("Disconnected from Roon Server. Reconnecting…");
   },
 });
 console.log(
-  `Read schedule: history after activity at ${settings.historyMs / 60000} min intervals, ` +
-    (settings.metadataMs
-      ? `up to ${settings.limit} albums per ${settings.metadataMs / 60000} min while idle.`
-      : "metadata and artwork paused."),
+  "Read-only zone subscription. History on dashboard demand. " +
+    (settings.nightMinutes
+      ? "Nightly reconciliation enabled."
+      : "Nightly reconciliation disabled."),
 );
+// Sample the subscribed state locally. No zone polling requests go to Roon.
 setInterval(() => {
-  void reads.tick().catch((e) => console.error("Background read:", e.message));
+  if (subscribed) persist();
 }, 10000);
+setInterval(() => void pollDemand(), 5000);
+await pollDemand();

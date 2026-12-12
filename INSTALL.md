@@ -72,7 +72,7 @@ Edit `.env` in a text editor. Set `ROON_HOST` and `DB_PASSWORD`. Generate a uniq
 | `WEB_BIND` | Defaults to `127.0.0.1`, which limits the published port to the dashboard host. |
 | `WEB_PORT` | Host port for the live dashboard. Default `3120`. |
 | `DB_PASSWORD` | Required for live use. The initial value belongs to the PostgreSQL volume. Keep the same password when reusing that volume. |
-| `ROON_CORE_ID` | Optional check on the history reader’s server identity before the extension connects. Usually leave blank. |
+| `ROON_CORE_ID` | Optional check on the history reader’s server identity. Usually leave blank. |
 | `ROON_EXTENSION_ID` | Defaults to `org.roon-wrapped.dashboard`. Keep this stable once authorized. Existing installations can retain a previous ID to preserve pairing. |
 
 </details>
@@ -103,11 +103,13 @@ The installation check can pass before Roon authorization or the first history i
 2. Open [the live dashboard](http://127.0.0.1:3120/) on the dashboard host. If you changed `WEB_PORT`, substitute that port.
 3. Choose **All time** and **All profiles**. Open **Listening Console → Overview**. Look below the listening history for connection status and check the **Source** column. Select a listener to check their latest plays.
 
-The collector checks whether Roon’s Browse API exposes complete, timestamped per-profile events. When it cannot use that source, it runs the bundled third-party Loom reader in isolated dry-run mode. Extension authorization and historical import are separate, so history may appear before live observation is authorized.
+The collector checks whether Roon’s Browse API exposes complete, timestamped per-profile events. When it cannot use that source, it runs the bundled third-party Loom reader in isolated dry-run mode. The collector waits for the authorized zone subscription before starting either reader. This lets it defer expensive work during playback.
 
-History sync is due shortly after startup and then at 30-minute intervals after activity by default. When zone observations show uninterrupted silence after a successful import, the collector skips redundant checks until the six-hour catch-up. A gap in observations or a failed import restores the regular schedule. Profiles can appear one at a time. Artwork, genre tags and verified album tracklists arrive in the background. A large catalog can take days or weeks to fill. Historical session times are estimates.
+The dashboard displays cached reports straight away. Keep it visible during the first import. The status shows when a sync is running, waiting for quiet or finished. **Last synced** marks the most recent successful history pass across all profiles. Select **Refresh** to request a new check. The collector combines simultaneous requests and spaces history passes at least a minute apart. Profiles can appear one at a time.
 
-Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader indexes library album IDs once a day. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
+On later visits, the collector checks history when the cache is stale or there has been playback since the last sync. With Loom, it compares the latest page and count. When new plays appear, it verifies the boundary against the old page before appending them. If this fails it stages a fresh copy. A full reconciliation in the nightly window also picks up changes to older entries. Play IDs and saved Roon data stay intact when Wrapped recalculates estimated start times from Loom completion timestamps and measured durations.
+
+Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader checks the library album index at most once a day while an album view is open. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
 
 ## 4. Open the dashboard from another device
 
@@ -125,7 +127,7 @@ ssh -N -L 127.0.0.1:3120:127.0.0.1:3120 USER@HOST
 
 Configure an authenticated reverse proxy or a private VPN service with a host-side proxy to `http://127.0.0.1:3120`. Connect the phone to that private network and open the proxy’s URL. On a phone, `127.0.0.1` refers to the phone itself.
 
-The family chart, scrapbook and monthly challenge use the shared Wrapped database. Everyone with dashboard access can submit votes and edit memories. Only grant access to trusted household members. Configure a reverse proxy to preserve the incoming Host header including any port, Origin and the `X-Wrapped` request header. Allow same-origin JSON POST requests to `/api/household`. Roon access stays read-only.
+The family chart, scrapbook and monthly challenge use the shared Wrapped database. Everyone with dashboard access can submit votes and edit memories. Only grant access to trusted household members. Configure a reverse proxy to preserve the incoming Host header including any port, Origin and the `X-Wrapped` request header. Allow same-origin JSON POST requests to `/api/household` and `/api/sync`. Roon access stays read-only.
 
 ## 5. Maintain the installation
 
@@ -133,13 +135,17 @@ The family chart, scrapbook and monthly challenge use the shared Wrapped databas
 
 Run **one collector per Roon Server**. Separate Wrapped installations each have their own cache and can repeat the same work. To pause a duplicate, run `docker compose stop collector` in its project directory. Its dashboard will continue to show saved history. A later `docker compose up -d` can start it again. Live observations are unavailable during a pause. The next sync can import plays retained in Roon history.
 
-The collector runs one background job at a time and leaves at least a minute between jobs. The managed history reader also leaves 15 seconds between profiles, so a household import can take several minutes. After detecting playback it waits for two minutes of quiet before the next album or artwork request. History can wait one extra interval during continuous playback. These deferrals depend on the authorized extension reporting zone activity. Live observation continues independently.
+The collector subscribes to zone changes so it can observe playback without polling Roon. It runs one read job at a time, waits 15 seconds between profile readers and pauses heavy work during playback and for two minutes afterwards. A household import can take several minutes. Only visible dashboards request history, genre or album updates and visible cover images. Hiding or closing the last dashboard releases its request. If the browser drops offline the request expires after 35 seconds. Work pauses between requests, so a call already in progress may finish.
+
+By default, the collector can also start one full history check during **03:00–04:00** in `LISTENING_TIMEZONE`, even when the dashboard is closed. It skips a busy night and stops at the end of the window. Set `NIGHTLY_DURATION_MINUTES=0` for on-demand checks only. The live subscription continues in both modes. Keep a relevant view visible to fill a new catalog. Large libraries can take many visits.
 
 | Optional setting in `.env` | Default | Effect |
 | --- | --- | --- |
-| `HISTORY_INTERVAL_MINUTES` | 30 | Minutes between history checks, from 5 to 1440. |
-| `METADATA_INTERVAL_MINUTES` | 15 | Minutes between batches, from 5 to 1440. Use 0 to pause library, album and cover lookups while history continues. |
-| `METADATA_BATCH_SIZE` | 4 | Maximum albums per batch, from 1 to 8. The same batch can fetch up to twice that many covers. |
+| `HISTORY_INTERVAL_MINUTES` | 30 | Cache lifetime on opening, from 5 to 1440 minutes. Leaving a tab open does not start repeated history imports. |
+| `METADATA_INTERVAL_MINUTES` | 15 | Minutes between batches for each visible category, from 5 to 1440. Use 0 to pause library, album and cover lookups while history continues. |
+| `METADATA_BATCH_SIZE` | 4 | Maximum albums per batch, from 1 to 8. A cover batch can fetch up to twice that many images. |
+| `NIGHTLY_START` | 03:00 | Local start in 24-hour HH:MM format. |
+| `NIGHTLY_DURATION_MINUTES` | 60 | Maintenance window from 5 to 1440 minutes, or 0 to disable. |
 
 After changing these settings, run `docker compose up -d --no-deps collector` and check the schedule with `docker compose logs --tail=20 collector`. To test the effect, compare the Roon Server process over several minutes with and without album lookups. Docker CPU usage on the dashboard host does not include work done inside Roon.
 
@@ -230,7 +236,7 @@ docker compose logs --tail=80 web collector db
 | Extension missing | Check the selected Roon Server, its network address and extension port. Confirm the Docker host can reach that server. Reapply changed settings with `docker compose up -d`. |
 | Extension authorized but Browse has no history list | Check the separate Loom status in Listening Console. An unavailable Browse history list can be normal when Loom supplies the plays. |
 | Profile missing or count seems low | Select **All time**, clear filters and open **Listening Console → Where did my plays go?**. Check for pending profiles and allow the next sync to finish. |
-| Same plays, more Unknown genres | Check **Genre lookup** in Listening Console with the same profile and dates. Rhythm Atlas shows progress above the wheel while albums are waiting. Genre and tracklist lookups share the metadata budget. Allow several idle batches before checking progress. Missing tags are eligible for retry after a day. Some editions never supply tags, and plays without a matching album ID cannot be looked up. |
+| Same plays, more Unknown genres | Check **Genre lookup** in Listening Console with the same profile and dates. Rhythm Atlas shows progress above the wheel while albums are waiting. Genre and tracklist lookups share the metadata budget. Leave Rhythm Atlas visible during a quiet period to allow several batches. Missing tags are eligible for retry after a day. Some editions never supply tags, and plays without a matching album ID cannot be looked up. |
 | Wrong day or hour | Check `LISTENING_TIMEZONE` and apply the configuration again. |
 | Database password error after an edit | Recover the original `DB_PASSWORD` from your protected backup. Editing `.env` alone does not rotate a password in an existing database. |
-| Tracklist unavailable | The collector may still be filling its cache, or the edition lacks reliable track order. Listening history remains available. |
+| Tracklist unavailable | Open Album journeys during a quiet period to let the collector fill its cache. Some editions lack reliable track order. Listening history remains available. |

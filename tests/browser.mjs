@@ -7,6 +7,7 @@ import { testStudio } from "./browser-studio.mjs";
 import { testPatterns } from "./browser-patterns.mjs";
 import { testCrates } from "./browser-crates.mjs";
 import { testFamily } from "./browser-family.mjs";
+import { testSync } from "./browser-sync.mjs";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -266,6 +267,7 @@ try {
   await testPatterns(browser, local, year);
   await testCrates(browser, local, year);
   await testFamily(browser, local, year);
+  await testSync(browser, local, year);
   console.log(
     "Passed cart-wheel drilldowns, home previews, genre and weekday filters, On repeat top five, profile persistence, album details and 375px layout.",
   );
