@@ -4,16 +4,16 @@ import { syncLoom } from "./import.mjs";
 import { managedHistory } from "./managed.mjs";
 import { observer } from "./observe.mjs";
 import { digest } from "./loom.mjs";
+import { collectorSettings, scheduleReads } from "./schedule.mjs";
+import { enrich, cacheArt } from "./enrich.mjs";
+const settings = collectorSettings();
 await schema();
 const lock = await pool.connect();
 const leader = await lock.query("SELECT pg_try_advisory_lock(28476212) AS ok");
 if (!leader.rows[0].ok)
   throw Error("A collector is already active for this database");
 let core = null,
-  officialHistory = false,
-  historyBusy = false,
   poll = null,
-  historyTimer = null,
   generation = 0;
 const seen = observer(),
   zones = new Map();
@@ -23,7 +23,16 @@ const setStatus = (msg) => {
   return putMeta("official", msg).catch((e) => console.error(e.message));
 };
 let coverage = (await getMeta("coverage")) || [];
+const reads = scheduleReads(settings, {
+  history: updateHistory,
+  async metadata(options) {
+    await enrich(options).catch((e) => console.error("Metadata:", e.message));
+    if (!options.shouldYield())
+      await cacheArt(core?.services.RoonApiImage, options);
+  },
+});
 function persist() {
+  reads.observe([...zones.values()].some((z) => z.state === "playing"));
   const value = seen.update(zones);
   writes = writes
     .then(async () => {
@@ -39,8 +48,7 @@ function persist() {
     .catch((e) => console.error("Observation store:", e.message));
 }
 async function updateHistory() {
-  if (historyBusy) return;
-  historyBusy = true;
+  let officialHistory = false;
   try {
     if (core) {
       const browse = core.services.RoonApiBrowse,
@@ -124,7 +132,7 @@ async function updateHistory() {
         }
         if (officialHistory) {
           await putMeta("loom", "Official history imported");
-          return;
+          return true;
         }
       }
     }
@@ -132,18 +140,18 @@ async function updateHistory() {
       if (
         process.env.LOOM_BIN &&
         !JSON.parse(process.env.LOOM_SOCKETS || "[]").length
-      )
-        await putMeta(
-          "loom",
-          await managedHistory(core?.core_id || process.env.ROON_CORE_ID),
+      ) {
+        const status = await managedHistory(
+          core?.core_id || process.env.ROON_CORE_ID,
         );
-      else await syncLoom();
+        await putMeta("loom", status);
+        return !!status && !status.includes("history pending:");
+      }
+      await syncLoom();
     }
   } catch (e) {
     await putMeta("loom", "History sync: " + e.message);
     console.error(e.message);
-  } finally {
-    historyBusy = false;
   }
 }
 function start(c) {
@@ -192,34 +200,6 @@ function start(c) {
       persist();
     });
   }, 10000);
-  void updateHistory();
-  void fetchArt().catch((e) => console.error(e.message));
-}
-async function fetchArt() {
-  if (!core) return;
-  const imgs = await pool.query(
-    "SELECT DISTINCT body->>'image' AS key FROM (SELECT body FROM plays UNION ALL SELECT body FROM segments) all_rows WHERE body->>'image' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM art WHERE key=body->>'image') LIMIT 80",
-  );
-  for (const { key } of imgs.rows) {
-    if (!core) break;
-    const svc = core.services.RoonApiImage;
-    await new Promise((resolve) =>
-      svc.get_image(
-        key,
-        { scale: "fit", width: 320, height: 320, format: "image/jpeg" },
-        (e, mime, buf) => {
-          if (e) return resolve();
-          pool
-            .query("INSERT INTO art VALUES($1,$2,$3) ON CONFLICT DO NOTHING", [
-              key,
-              buf,
-              mime,
-            ])
-            .then(resolve, resolve);
-        },
-      ),
-    );
-  }
 }
 await setStatus("Waiting for Roon extension authorization.");
 official({
@@ -235,19 +215,12 @@ official({
     void setStatus("Disconnected from Roon Server. Reconnecting…");
   },
 });
-historyTimer = setInterval(() => {
-  void updateHistory();
-  void fetchArt().catch((e) => console.error(e.message));
-}, 300000);
-setTimeout(() => {
-  if (!core) void updateHistory();
+console.log(
+  `Read schedule: history after activity at ${settings.historyMs / 60000} min intervals, ` +
+    (settings.metadataMs
+      ? `up to ${settings.limit} albums per ${settings.metadataMs / 60000} min while idle.`
+      : "metadata and artwork paused."),
+);
+setInterval(() => {
+  void reads.tick().catch((e) => console.error("Background read:", e.message));
 }, 10000);
-async function enrichLibrary() {
-  const { enrich, cacheArt } = await import("./enrich.mjs");
-  await Promise.allSettled([enrich(), cacheArt()]).then((results) => {
-    for (const r of results)
-      if (r.status === "rejected") console.error("Metadata:", r.reason.message);
-  });
-}
-setInterval(enrichLibrary, 60000);
-setTimeout(enrichLibrary, 15000);

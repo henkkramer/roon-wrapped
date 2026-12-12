@@ -44,6 +44,9 @@ services:
       ROON_PORT: ${ROON_PORT:-9330}
       ROON_EXTENSION_ID: ${ROON_EXTENSION_ID:-org.roon-wrapped.dashboard}
       LOOM_SOCKETS: ${LOOM_SOCKETS:-[]}
+      HISTORY_INTERVAL_MINUTES: ${HISTORY_INTERVAL_MINUTES:-30}
+      METADATA_INTERVAL_MINUTES: ${METADATA_INTERVAL_MINUTES:-15}
+      METADATA_BATCH_SIZE: ${METADATA_BATCH_SIZE:-4}
     volumes:
       - pairing:/state
 volumes:

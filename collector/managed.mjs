@@ -5,7 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readLoom } from "./loom.mjs";
 import { putMeta } from "../server/db.mjs";
-import { importSocket } from "./import.mjs";
+import { importSource } from "./import.mjs";
 // Give each reader a private Loom configuration and profile before it connects.
 // The only IPC requests are hello, fetchRows and openAlbum on this reader.
 export async function withReader(profile, fn) {
@@ -73,31 +73,51 @@ export async function withReader(profile, fn) {
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
-export async function managedHistory(expectedCore) {
-  const scope = await withReader(null, (p) =>
-    readLoom(p, async (s) => ({
-      core: s.core,
-      profiles: s.profiles,
-      artBase: s.artBase,
-    })),
-  );
-  if (expectedCore && scope.core !== expectedCore)
-    throw Error(
-      "Loom and the paired extension selected different Roon Servers",
-    );
-  if (scope.artBase)
-    await putMeta("artPort", Number(new URL(scope.artBase).port) || 80);
-  const results = [];
-  for (const profile of scope.profiles) {
+
+function openProfile(profile, consume) {
+  return withReader(profile, (p) => readLoom(p, consume));
+}
+export async function managedHistory(
+  expectedCore,
+  { open = openProfile, sync = importSource, pause = delay } = {},
+) {
+  const results = new Map();
+  // Discovery already opens one fully scoped history. Import it before that
+  // reader closes rather than reopening the same profile a second time.
+  const scope = await open(null, async (s) => {
+    if (expectedCore && s.core !== expectedCore)
+      throw Error(
+        "Loom and the paired extension selected different Roon Servers",
+      );
+    if (s.artBase)
+      await putMeta("artPort", Number(new URL(s.artBase).port) || 80);
+    const current = s.profiles.find((p) => p.id === s.profileId);
+    if (!current) throw Error("Loom did not identify its active profile");
     try {
-      results.push(
-        await withReader(profile.id, (socket) =>
-          importSocket(socket, { core: scope.core, profileId: profile.id }),
+      results.set(
+        current.id,
+        await sync(s, { core: s.core, profileId: current.id }),
+      );
+    } catch (e) {
+      results.set(current.id, current.name + " history pending: " + e.message);
+    }
+    return { core: s.core, profiles: s.profiles };
+  });
+  for (const profile of scope.profiles) {
+    if (results.has(profile.id)) continue;
+    // Roon keeps doing work for several seconds after a reader disconnects.
+    // Wait with no reader open so the next connection doesn't amplify it.
+    await pause(15_000);
+    try {
+      results.set(
+        profile.id,
+        await open(profile.id, (s) =>
+          sync(s, { core: scope.core, profileId: profile.id }),
         ),
       );
     } catch (e) {
-      results.push(profile.name + " history pending: " + e.message);
+      results.set(profile.id, profile.name + " history pending: " + e.message);
     }
   }
-  return results.join(" · ");
+  return scope.profiles.map((p) => results.get(p.id)).join(" · ");
 }

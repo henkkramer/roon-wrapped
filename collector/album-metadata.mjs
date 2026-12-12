@@ -72,40 +72,38 @@ export function orderedTracks(core, key, album) {
   return disc === album.discs ? tracks : null;
 }
 
-// Each minute fetch a small independent batch. Existing genre entries, including
-// everyone already enriched before the upgrade, are eligible for tracklists.
+// One row per edition. Interleave work types within each priority so a long
+// tracklist backlog cannot hide pending genre or library lookups.
 export async function albumWork(db) {
   const { rows } = await db.query(`
     WITH editions AS (
       SELECT body->>'albumId' AS key, count(*) AS plays, count(DISTINCT body->>'trackId') AS heard
       FROM plays
       WHERE body->>'source'='Loom' AND body->>'albumId' ~ '^[^/]+/[1-9][0-9]*$'
-        AND coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
       GROUP BY 1
     ), library AS (
       SELECT jsonb_array_elements_text(body->'albums') AS key
       FROM metadata WHERE key='libraryIndex'
-    ), pending_genres AS (
-      SELECT e.key FROM editions e LEFT JOIN album_info a USING (key)
-      WHERE a.key IS NULL OR (a.genres='[]' AND a.checked < now()-interval '1 day')
-      ORDER BY e.plays DESC,e.key LIMIT 25
-    ), pending_tracks AS (
-      SELECT e.key FROM editions e LEFT JOIN album_tracklists t USING (key)
-      WHERE t.key IS NULL OR t.checked < now() - CASE WHEN t.status='verified'
-        THEN interval '30 days' ELSE interval '1 day' END
-      ORDER BY t.checked NULLS FIRST,e.heard DESC,e.plays DESC,e.key LIMIT 8
-    ), catalog_work AS (
-      SELECT key FROM (
-        SELECT key FROM library UNION SELECT key FROM editions
-      ) candidates LEFT JOIN album_tracklists t USING(key)
-      WHERE (t.key IS NULL OR (t.details IS NULL AND t.status='verified') OR
-        t.checked < now() - CASE WHEN t.status='verified' THEN interval '30 days' ELSE interval '1 day' END)
-      AND EXISTS (SELECT 1 FROM library)
-      ORDER BY (key IN (SELECT key FROM library)) DESC, (t.verified IS NOT NULL) DESC, t.checked NULLS FIRST, key LIMIT 8
-    ), all_tracks AS (SELECT key FROM pending_tracks UNION SELECT key FROM catalog_work)
-    SELECT key,g.key IS NOT NULL AS genres,t.key IS NOT NULL AS tracks
-    FROM pending_genres g FULL JOIN all_tracks t USING (key)
-    ORDER BY tracks DESC,key`);
+    ), candidates AS (
+      SELECT key, e.heard, e.plays, l.key IS NOT NULL AS owned,
+        t.key IS NULL OR (t.status='verified' AND e.key IS NOT NULL AND a.key IS NULL) AS fresh,
+        e.key IS NOT NULL AND (a.key IS NULL OR
+          (a.genres='[]' AND a.checked < now()-interval '1 day')) AS genres,
+        t.key IS NULL OR t.checked < now() - CASE
+          WHEN t.status='verified' AND (t.details IS NOT NULL OR NOT EXISTS (SELECT 1 FROM library))
+          THEN interval '30 days' ELSE interval '1 day' END AS tracks,
+        greatest(a.checked,t.checked) AS last_check
+      FROM editions e FULL JOIN library l USING (key)
+      LEFT JOIN album_info a USING (key)
+      LEFT JOIN album_tracklists t USING (key)
+      WHERE coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
+        AND (t.status IS DISTINCT FROM 'unavailable' OR t.checked < now()-interval '1 day')
+    )
+    SELECT key, genres, tracks FROM candidates WHERE genres OR tracks
+    ORDER BY fresh DESC, row_number() OVER (
+      PARTITION BY fresh, owned, genres, tracks
+      ORDER BY last_check NULLS FIRST, plays DESC, heard DESC, key
+    ), genres DESC, tracks DESC, owned DESC LIMIT 40`);
   return rows;
 }
 
@@ -136,13 +134,22 @@ async function saveTracks(db, key, album, tracks) {
   );
 }
 
-export async function enrichAlbums(db, reader, work) {
-  const stop = Date.now() + 25000;
+export async function enrichAlbums(
+  db,
+  reader,
+  work,
+  { limit = 6, shouldYield = () => false } = {},
+) {
+  const stop = Date.now() + 12000;
+  const requested = new Set();
   for (const { key, genres, tracks } of work) {
     const [core, album] = key.split("/");
-    if (core !== reader.core || !validKey(album)) continue;
-    // Cap the new tracklist work even when a streaming service times out.
-    if (tracks && Date.now() >= stop) continue;
+    if (core !== reader.core || !validKey(album) || requested.has(album))
+      continue;
+    if (requested.size >= limit || shouldYield()) break;
+    // Reserve the reader's full timeout before starting another request.
+    if (Date.now() + (tracks ? 10000 : 3500) > stop) continue;
+    requested.add(album);
     let result;
     try {
       result = await reader.albumDetails(album, tracks);

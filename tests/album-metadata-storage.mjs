@@ -55,6 +55,7 @@ try {
     }
   }
   await verify(db);
+  await checkHistory(db.pool);
   console.log(
     "Album schema, isolated batches, refresh and retry checks passed",
   );
@@ -120,7 +121,9 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   assert.equal(genreChecks.get("core/2"), 0);
   assert.equal(genreChecks.get("core/3"), null);
   assert.equal(first.length, 10);
-  assert.equal(first.filter((t) => t.tracks).length, 8);
+  assert.ok(first.every((t) => t.tracks));
+  assert.equal(new Set(first.map((t) => t.key)).size, first.length);
+  assert.equal(first.slice(0, 2).filter((t) => t.genres).length, 1);
   assert.deepEqual(
     first.find((t) => t.key === "core/1"),
     { key: "core/1", tracks: true, genres: false },
@@ -170,8 +173,9 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     { code: "23514" },
   );
   const second = await albumWork(pool);
-  assert.equal(second.length, 2);
-  assert.ok(second.every((t) => t.tracks && !t.genres));
+  assert.equal(second.length, 4);
+  assert.ok(second.every((t) => t.tracks && t.genres));
+  assert.deepEqual(second, first.slice(6));
   await enrichAlbums(pool, reader, second);
   assert.deepEqual(await albumWork(pool), []);
   await pool.query(
@@ -264,4 +268,106 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   );
   await putMeta("libraryIndex", { core: "core", albums: ["core/1"] });
   assert.equal((await dataset()).catalog.has("core/81"), false);
+
+  // Verified editions without a title remain usable for track order. Allow a
+  // day for the missing title to appear before trying that edition again.
+  await pool.query("UPDATE album_tracklists SET checked=now()");
+  assert.deepEqual(await albumWork(pool), []);
+  await pool.query(
+    "UPDATE album_tracklists SET checked=now()-interval '2 days' WHERE key='core/3'",
+  );
+  await saveBatch("plays", [{ ...rows[0], id: "new", albumId: "core/90" }]);
+  const pending = await albumWork(pool);
+  assert.deepEqual(
+    pending.map((w) => w.key),
+    ["core/90", "core/3"],
+  );
+  await enrichAlbums(pool, reader, pending);
+  assert.equal((await get("core/3")).status, "verified");
+  assert.equal((await get("core/3")).details, null);
+  assert.deepEqual(await albumWork(pool), []);
+
+  // A library lookup failed before any history was imported for that album.
+  // Its first play must not trigger an immediate second lookup for genres.
+  await putMeta("libraryIndex", { core: "core", albums: ["core/91"] });
+  await enrichAlbums(
+    pool,
+    { core: "core", albumDetails: async () => null },
+    await albumWork(pool),
+  );
+  assert.equal((await get("core/91")).status, "unavailable");
+  await saveBatch("plays", [{ ...rows[0], id: "newer", albumId: "core/91" }]);
+  assert.deepEqual(await albumWork(pool), []);
+  await pool.query(
+    "UPDATE album_tracklists SET checked=now()-interval '2 days' WHERE key='core/91'",
+  );
+  assert.deepEqual(await albumWork(pool), [
+    { key: "core/91", genres: true, tracks: true },
+  ]);
+  await putMeta("historyProvider", "Other");
+  assert.deepEqual(await albumWork(pool), []);
+  await checkArtworkQueue(pool, saveBatch);
+}
+
+async function checkArtworkQueue(pool, saveBatch) {
+  // Only SDK rows in this fixture. A missing image must be skipped on the
+  // next batch, even when several observations reference the same cover.
+  const { cacheArt } = await import("../collector/enrich.mjs");
+  process.env.ROON_HOST = "127.0.0.1";
+  await saveBatch(
+    "segments",
+    ["a", "a", "b", "c", "d"].map((image, i) => ({ image, id: "segment" + i })),
+  );
+  const calls = [];
+  const service = {
+    get_image(key, _options, done) {
+      calls.push(key);
+      if (key === "a") return done(Error("missing"));
+      done(null, "image/jpeg", Buffer.from([255, 216, 255]));
+    },
+  };
+  await cacheArt(service, { limit: 1, shouldYield: () => false });
+  assert.deepEqual(calls, ["a", "b"]);
+  await cacheArt(service, { limit: 2, shouldYield: () => calls.length >= 3 });
+  assert.deepEqual(calls, ["a", "b", "c"]);
+  await cacheArt(service, { limit: 2, shouldYield: () => false });
+  assert.deepEqual(calls, ["a", "b", "c", "d"]);
+  assert.equal(
+    (await pool.query("SELECT count(*)::int AS n FROM art_misses")).rows[0].n,
+    1,
+  );
+}
+
+async function checkHistory(pool) {
+  const { managedHistory } = await import("../collector/managed.mjs");
+  const profiles = ["a", "b", "c"].map((id) => ({ id, name: "Person " + id }));
+  const play = {
+    title: "Shared track",
+    trackKey: "12",
+    playedAt: "2026-03-04T11:00:00Z",
+    secondsPlayed: 30,
+  };
+  const open = (id, fn) =>
+    fn({
+      core: "test",
+      profileId: id ?? "b",
+      profile: "Person " + (id ?? "b"),
+      profiles,
+      total: 1,
+      get: async () => [play],
+    });
+  for (let i = 0; i < 2; i++) {
+    const result = await managedHistory("test", {
+      open,
+      pause: async () => {},
+    });
+    assert.doesNotMatch(result, /pending/);
+    const rows = await pool.query(
+      "SELECT body->>'profileId' AS profile FROM plays WHERE body->>'trackId'='test/12' ORDER BY 1",
+    );
+    assert.deepEqual(
+      rows.rows.map((r) => r.profile),
+      ["a", "b", "c"],
+    );
+  }
 }
