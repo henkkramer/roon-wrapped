@@ -183,14 +183,16 @@ export async function smokeDashboard(origin, request = fetch) {
   }
 }
 
+const fromCompose = process.argv[1] === "-" && import.meta.main;
 if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
+  fromCompose ||
+  (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
 ) {
   try {
     const mode = await smokeDashboard(
-      process.env.DASHBOARD_URL || "http://127.0.0.1:3120",
+      (!fromCompose && process.env.DASHBOARD_URL) || "http://127.0.0.1:3120",
     );
+    if (fromCompose) assert.equal(mode, process.argv[2]);
     console.log("Dashboard smoke checks passed (" + mode + " mode).");
   } catch (error) {
     // Keep hostnames, response data and listening history out of shared logs.

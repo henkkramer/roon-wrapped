@@ -32,6 +32,7 @@ Run the rest of the commands from this directory.
 
 ```sh
 docker compose -f compose.demo.yaml up -d --build
+sh scripts/check-install.sh --demo
 ```
 
 Open [the demo](http://127.0.0.1:3121/) on the host. This separate configuration serves sample data without an `.env` file or a connection to Roon Server. If the demo port is busy, prefix the start command with `DEMO_PORT=3122` and use that port in the URL. Stop the demo with the same Compose file.
@@ -85,6 +86,18 @@ docker compose ps
 ```
 
 The first build can take several minutes. Expect the `db` service to become healthy and both `web` and `collector` to be running.
+
+Once the services are running, verify the installation from the project directory.
+
+```sh
+sh scripts/check-install.sh
+```
+
+The check uses Node.js inside the web container. It checks which services are running and makes read-only requests to the dashboard's internal port. It compares totals across views and opens sample evidence when available. It works with a new, empty database and prints no listening records. If the web service is still starting, wait a few seconds and try again.
+
+### Confirm the connection to Roon
+
+The installation check can pass before Roon authorization or the first history import. Confirm both separately.
 
 1. In a Roon app connected to the intended server, open **Settings → Extensions**. Enable **Roon Wrapped**. This authorizes the official extension to browse, read artwork and observe zones.
 2. Open [the live dashboard](http://127.0.0.1:3120/) on the dashboard host. If you changed `WEB_PORT`, substitute that port.
@@ -150,6 +163,7 @@ git pull --ff-only
 docker compose config --quiet
 docker compose up -d --build
 docker compose ps
+sh scripts/check-install.sh
 ```
 
 Check the Listening Console again. If an updated configuration template adds settings, copy only the relevant entries to your existing `.env`.
