@@ -2,7 +2,7 @@
 
 Turn a Roon Server’s listening history into an interactive, self-hosted dashboard. Look back at a year of music, compare listeners, follow an album from the first song to the last and open the plays behind a result.
 
-[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [37 new things to try](docs/ROUND-TWO.md) · [How listening is counted](#how-listening-is-counted)
+[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [Visual tour](#visual-tour) · [37 new things to try](docs/ROUND-TWO.md) · [How listening is counted](#how-listening-is-counted)
 
 ![Wrapped dashboard with fictional listening data, music age and five most-played tracks](docs/wrapped-demo.png)
 
@@ -45,13 +45,63 @@ Run `sh scripts/check-install.sh` to verify the running services and dashboard c
 | Rhythm Atlas | Drill from year to month, week, day and hour. Compare two periods or profiles, follow an artist ranking race and see changes in genre shares. |
 | Listening Console | Choose a custom date range, inspect individual plays and reconcile your filtered count with the full import. |
 
+The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. Evidence opens in chronological order. If an import changes the history, close the expired result and select it again.
+
+## Visual tour
+
+These screenshots and short clips come from the [fictional demo household](#try-the-demo). The [feature guide](docs/ROUND-TWO.md) covers the games, 15 ways to rediscover records and 15 listening analyses.
+
+### Can you spot the lie?
+
+Two claims came straight from the play history. One number is off. Make your pick before opening the answer.
+
+![Family night quiz with three claims about Wildflower, Indie and Summer Static](docs/family-night-demo.png)
+
+<details>
+<summary>Reveal the answer</summary>
+
+**C.** The family played *Summer Static* 351 times on **173** different days. The extra day was the lie.
+
+</details>
+
+### How many tiles would you need?
+
+In **Wrapped → Family night**, put *Name that sleeve* on the big screen. Every tile you uncover costs a point.
+
+![An album cover emerges one tile at a time beside four possible titles](docs/sleeve-reveal.gif)
+
+### Pick tonight’s record
+
+The **Record Room → Rediscover** lucky dip hides three albums behind clues. This family played one of them 113 times in April. Turn over a sleeve to see what it was.
+
+![Three mystery records with Signals by Night Arcade revealed in the middle](docs/rediscover-demo.png)
+
+### A weekly ritual or one very long Saturday?
+
+In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The bars show listening time. The inner ring shows how many weeks you came back at that hour.
+
+![A trip through seven time slots on the weekly listening wheel, with hours, plays and active weeks](docs/week-in-motion.gif)
+
+<details>
+<summary>See the cover calendar, Sunday recap, listening wheels and genre paths</summary>
+
+**What was playing that day?** Open a date on the cover calendar to see its soundtrack.
+
+![September cover calendar with an album sleeve for each listening day](docs/cover-calendar-demo.png)
+
+**How was your week?** Compare two Sundays and the days leading up to them.
+
+![Sunday recap comparing seven hours of listening with four the previous week](docs/sunday-demo.png)
+
+**When do you tune in?** Compare hours of the day by time and play count.
+
 ![Two synchronized listening wheels comparing hours with fictional data](docs/wheels-demo.png)
 
-**Family night, Rediscover and Deep dives** add games, a family Top 40 countdown, a musical scrapbook, 15 ways to rediscover records and 15 listening analyses. Select a spoke on the weekly wheel to see when a habit became a ritual. [Open the guide](docs/ROUND-TWO.md) for voting rules, album matches and chart definitions.
+**What comes after Indie?** Follow the ribbons between consecutive songs in the same session.
 
-![A 168-hour cart-wheel showing listening time and active weeks from fictional profiles](docs/weekly-wheel-demo.png)
+![Genre paths linking Indie, Electronic, Folk, Rock, Soul and Ambient](docs/genre-paths-demo.png)
 
-The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. Evidence opens in chronological order. If an import changes the history, close the expired result and select it again.
+</details>
 
 ## How listening is counted
 
@@ -60,7 +110,7 @@ The initial selection is the current year and all profiles. Change a filter and 
 - **Sessions.** The default long-session threshold is three plays and 30 measured minutes, with up to 60 seconds between tracks. Estimates group by profile and room when known. They exclude transition gaps, count overlap once and break on an unknown duration. Filters apply to the opener. A session can cross a period boundary.
 - **Album journeys.** A complete ordered run requires measured, consecutive plays in the same estimated session and a verified tracklist for the exact edition. History establishes the play sequence. It cannot prove that every second was heard.
 - **Lookbacks.** Forgotten favorites have at least three recorded plays and default to six calendar months away. Discoveries track a later listening day within 30 or 90 days. First plays mean the earliest recorded play available.
-- **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play.
+- **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play. A fresh installation can show many plays under Unknown while album tags arrive. Follow **Genre lookup** in Listening Console to see how many albums have been checked and how many have tags.
 
 ## Data and privacy
 

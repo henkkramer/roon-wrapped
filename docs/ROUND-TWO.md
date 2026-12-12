@@ -24,6 +24,8 @@ Everyone sees who has voted. Once the last vote is in, reveal the top 40 in reve
 
 ## Record Room → Rediscover
 
+![The demo household's record shop lucky dip with one sleeve revealed](rediscover-demo.png)
+
 | Idea | How records get here |
 | --- | --- |
 | 52 · The one-song trap | At least 80% of your plays on the record went to one song. Flip a verified sleeve to find up to three overlooked tracks. |
@@ -73,7 +75,7 @@ A session is an estimate based on recorded starts, durations, profile and room w
 ## Strategy for running and updating Wrapped
 
 1. **Keep the data local.** Use the private reverse proxy described in the [installation guide](../INSTALL.md). Ballots, memories and challenges live in Wrapped's database. The demo discards them at restart. Neither installation sends them to Roon.
-2. **Check the import before interpreting a gap.** Use Listening Console to compare household and profile totals. Check the dated library count separately. Refresh after an import if a play list expires. Waiting for artwork or credits never removes a recorded play.
+2. **Check the import before interpreting a gap.** Use Listening Console to compare household and profile totals. Check **Genre lookup** for albums still waiting for tags and the dated library count separately. Refresh after an import if a play list expires. Waiting for artwork or credits never removes a recorded play.
 3. **Protect shared work.** Save a note before changing panels. Simultaneous edits use version checks. If another device saved first, keep a copy of your draft, reload and reconcile it. A scrapbook or monthly challenge can hold 256 KiB of JSON. Back up PostgreSQL, pairing state and settings before upgrading.
 4. **Test updates away from the live collector.** Run `npm test`, `npm run build` and `npm run test:browser`. Browser tests start a disposable demo. Run `node tests/album-metadata-storage.mjs` for schema and concurrency checks in a disposable local PostgreSQL container. Rehearse restoring backups in an isolated environment.
 5. **Verify after upgrade.** Run `sh scripts/check-install.sh`. With Node.js 24 available, run `node tests/round-two.mjs` for a read-only walkthrough of all three views, first for the household and then for an individual if available. Set `DASHBOARD_URL` to an HTTP or HTTPS origin to check another endpoint. If totals change, check the selected dates, profiles and import status before considering a rollback. Keep the last working images and private backup until those checks pass.
