@@ -14,6 +14,8 @@ export async function readLoom(socketPath, consume) {
   const iter = lines[Symbol.asyncIterator]();
   let props = {},
     meta,
+    library,
+    libraryRevision = 0,
     identity;
   const send = (msg) => socket.write(JSON.stringify(msg) + "\n");
   let fault;
@@ -45,6 +47,8 @@ export async function readLoom(socketPath, consume) {
     if (m.event === "snapshot") {
       props = m.props || {};
       meta = m.models?.[model];
+      library = m.models?.albums;
+      libraryRevision++;
     }
     if (m.event === "props") {
       if (
@@ -66,6 +70,11 @@ export async function readLoom(socketPath, consume) {
       if (identity && (m.reset || m.total !== meta.total))
         throw Error("Loom history changed during import");
       meta = m;
+    }
+    if (m.id === "albums" && ["modelMeta", "modelReset"].includes(m.event)) {
+      if (m.event === "modelReset" || m.reset || m.total !== library?.total)
+        libraryRevision++;
+      library = m;
     }
     return m;
   }
@@ -106,17 +115,22 @@ export async function readLoom(socketPath, consume) {
       profileId: profile.id,
       profile: profile.name,
     };
-    const get = async (start, count) => {
+    const fetchRows = async (id, start, count) => {
       deadline();
       const rows = Array(count);
-      send({ cmd: "fetchRows", id: model, start, count });
+      send({ cmd: "fetchRows", id, start, count });
       let loaded = 0;
       while (loaded < count) {
         const m = await next();
-        if (m.id !== model || m.event !== "modelRows") continue;
+        if (m.id !== id || m.event !== "modelRows") continue;
         for (const [i, row] of m.rows.entries()) {
           const j = m.start + i - start;
-          if (j < 0 || j >= count || !row?.playedAt || row._incomplete)
+          if (
+            j < 0 ||
+            j >= count ||
+            !(id === model ? row?.playedAt : row?.key) ||
+            row._incomplete
+          )
             continue;
           if (!rows[j]) loaded++;
           rows[j] = row;
@@ -124,6 +138,52 @@ export async function readLoom(socketPath, consume) {
       }
       clearTimeout(timer);
       return rows;
+    };
+    const get = (start, count) => fetchRows(model, start, count);
+    const libraryKeys = async () => {
+      const ready = () =>
+        library &&
+        !library.loading &&
+        Number.isSafeInteger(library.total) &&
+        library.total > 0 &&
+        library.total === library.count &&
+        !props.browserViews?.albums?.filter;
+      const until = Date.now() + 10000;
+      while (!ready() && Date.now() < until)
+        if (!(await next(Math.max(1, until - Date.now())))) break;
+      if (!ready()) throw Error("Waiting for unfiltered album library");
+      const revision = libraryRevision,
+        total = library.total;
+      const keys = new Set(),
+        listed = new Set();
+      for (let start = 0; start < total; start += 100) {
+        const page = await fetchRows(
+          "albums",
+          start,
+          Math.min(100, total - start),
+        );
+        // The model switches loading on for each fetch, including the final
+        // page. A changed total, filter or reset invalidates the snapshot.
+        if (
+          revision !== libraryRevision ||
+          library.total !== total ||
+          library.count !== total ||
+          props.browserViews?.albums?.filter
+        )
+          throw Error("Library changed during indexing");
+        for (const row of page) {
+          if (
+            !/^[1-9]\d*$/.test(row.key) ||
+            keys.has(row.key) ||
+            typeof row.inLibrary !== "boolean"
+          )
+            throw Error("Incomplete album library");
+          keys.add(row.key);
+          if (row.inLibrary) listed.add(identity.core + "/" + row.key);
+        }
+      }
+      if (!listed.size) throw Error("Waiting for a populated album library");
+      return [...listed];
     };
     const albumDetails = async (key, needTracks = false) => {
       if (typeof key !== "string" || !/^[1-9]\d*$/.test(key))
@@ -138,10 +198,11 @@ export async function readLoom(socketPath, consume) {
           const album = m.changes?.album;
           if (album?.key !== key) continue;
           if (album.status === "Error") return null;
-          if (needTracks) {
-            if (album.status === "Loaded" && Array.isArray(album.tracks))
-              return album;
-          } else if (Array.isArray(album.genres)) return album;
+          // InProgress frames can carry a placeholder empty genre array.
+          // Caching it would keep a tagged album unknown until tomorrow.
+          if (album.status !== "Loaded" || album._incomplete) continue;
+          if (Array.isArray(needTracks ? album.tracks : album.genres))
+            return album;
         }
         return null;
       } finally {
@@ -150,6 +211,7 @@ export async function readLoom(socketPath, consume) {
     };
     return await consume({
       albumDetails,
+      libraryKeys,
       artBase: props.artBase,
       ...identity,
       total: meta.total,

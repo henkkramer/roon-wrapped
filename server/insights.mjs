@@ -7,10 +7,16 @@ import { studio } from "./studio.mjs";
 import { records } from "./records.mjs";
 import { capsules } from "./capsules.mjs";
 import { trends } from "./trends.mjs";
+import { family, familyOptions } from "./family.mjs";
+import { crates, crateOptions } from "./crates.mjs";
+import { patterns, patternOptions } from "./patterns.mjs";
 
 // Only explicitly registered analyses can run. Options live in an opt.
 // namespace so a plugin choice can never silently narrow the base report.
 const plugins = new Map([
+  ["family", { run: family, options: familyOptions }],
+  ["crates", { run: crates, options: crateOptions }],
+  ["patterns", { run: patterns, options: patternOptions }],
   ["age", { run: ages }],
   ["studio", { run: studio, options: [] }],
   [
@@ -169,6 +175,9 @@ export function insights(data, params) {
   const ctx = {
     ...selected,
     tracklists: data.tracklists || new Map(),
+    catalog: data.catalog || new Map(),
+    libraryNotice: data.libraryNotice,
+    artKeys: data.artKeys || new Set(),
     all,
     indexes,
     revision,

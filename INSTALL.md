@@ -107,6 +107,8 @@ The collector checks whether Roon’s Browse API exposes complete, timestamped p
 
 History sync runs at startup and every five minutes. Profiles can appear one at a time. Artwork, genre tags and verified album tracklists arrive in the background. A large catalog can take hours to fill. Historical session times are estimates.
 
+Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader indexes library album IDs once a day. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
+
 ## 4. Open the dashboard from another device
 
 **The dashboard has no login.** Anyone who can reach the web port can view all profiles. The database password does not control browser access. Keep the default loopback binding and use a private, access-controlled connection. Avoid publishing this port to the internet.
@@ -122,6 +124,8 @@ ssh -N -L 127.0.0.1:3120:127.0.0.1:3120 USER@HOST
 ### Phone or tablet
 
 Configure an authenticated reverse proxy or a private VPN service with a host-side proxy to `http://127.0.0.1:3120`. Connect the phone to that private network and open the proxy’s URL. On a phone, `127.0.0.1` refers to the phone itself.
+
+The family chart, scrapbook and monthly challenge use the shared Wrapped database. Everyone with dashboard access can submit votes and edit memories. Only grant access to trusted household members. Configure a reverse proxy to preserve the incoming Host header including any port, Origin and the `X-Wrapped` request header. Allow same-origin JSON POST requests to `/api/household`. Roon access stays read-only.
 
 ## 5. Maintain the installation
 
@@ -168,6 +172,8 @@ sh scripts/check-install.sh
 
 Check the Listening Console again. If an updated configuration template adds settings, copy only the relevant entries to your existing `.env`.
 
+The upgrade for Family night adds the `household` table and a details column on the dashboard’s cached album editions. Startup applies these additions automatically. Upgrade the collector and web services together. Your regular PostgreSQL backup includes household submissions and pending votes, so keep it private.
+
 ### Restore on a fresh host
 
 Use a fresh installation with **empty volumes**. Keep the old collector stopped during the move. Clone the repository as in step 1 and copy the protected backup to the new host. Substitute its path below. The saved revision lets you restore with the same code and database version first.
@@ -210,6 +216,7 @@ docker compose logs --tail=80 web collector db
 | Extension missing | Check the selected Roon Server, its network address and extension port. Confirm the Docker host can reach that server. Reapply changed settings with `docker compose up -d`. |
 | Extension authorized but Browse has no history list | Check the separate Loom status in Listening Console. An unavailable Browse history list can be normal when Loom supplies the plays. |
 | Profile missing or count seems low | Select **All time**, clear filters and open **Listening Console → Where did my plays go?**. Check for pending profiles and allow the next sync to finish. |
+| Same plays, more Unknown genres | Each installation fills its own cache after importing history. Check **Genre lookup** in Listening Console with the same profile and dates. Rhythm Atlas shows progress above the wheel while albums are waiting. The collector queues up to 25 genre lookups per minute, starting with frequently played albums. Tracklist reads can supply tags too. Checked albums without tags are eligible for another lookup after a day. Some editions never supply tags, and plays without a matching album ID cannot be looked up. If the checked count stops changing for several minutes with albums waiting, check the collector logs. |
 | Wrong day or hour | Check `LISTENING_TIMEZONE` and apply the configuration again. |
 | Database password error after an edit | Recover the original `DB_PASSWORD` from your protected backup. Editing `.env` alone does not rotate a password in an existing database. |
 | Tracklist unavailable | The collector may still be filling its cache, or the edition lacks reliable track order. Listening history remains available. |

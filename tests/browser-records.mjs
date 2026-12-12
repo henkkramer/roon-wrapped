@@ -90,7 +90,11 @@ export async function testRecords(browser, local, year) {
     assert.equal(await page.locator(".rr-tracklist li").count(), 2);
     await proof(page.locator(".rr-runs button").first(), 2);
     await proof(page.locator(".rr-tracklist li button").first());
-    await page.locator(".rr-catalog .rr-row").nth(1).tap();
+    await page
+      .locator(".rr-catalog .rr-row")
+      .filter({ hasNotText: "Verified" })
+      .first()
+      .tap();
     await page
       .getByRole("heading", { name: "Tracklist unavailable" })
       .waitFor();

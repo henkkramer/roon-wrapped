@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, chmod, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { albumWork, enrichAlbums } from "../collector/album-metadata.mjs";
+import { household, householdStore } from "../server/household.mjs";
 
 const docker = promisify(execFile);
 const dir = await mkdtemp("/tmp/wrapped-albums-");
@@ -63,9 +64,41 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
-async function verify({ pool, schema, saveBatch, putMeta }) {
+async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   await schema();
+  // Simulate the upgrade from the previous release, then a second startup.
+  await pool.query("ALTER TABLE album_tracklists DROP COLUMN details");
   await schema();
+  const books = householdStore(pool);
+  const memory = (title) => ({
+    id: "one",
+    title,
+    text: "Note",
+    day: "2024-06-01",
+    profile: null,
+    attachment: null,
+  });
+  const edit = (version, note) =>
+    household(books, null, "scrapbook", "family", {
+      version,
+      value: [memory(note)],
+    });
+  const concurrent = await Promise.allSettled([
+    edit(0, "Day"),
+    edit(0, "Night"),
+  ]);
+  assert.equal(concurrent.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(
+    concurrent.find((x) => x.status === "rejected").reason.status,
+    409,
+  );
+  await edit(1, "After");
+  await assert.rejects(edit(1, "Lost"), { status: 409 });
+  await schema();
+  assert.deepEqual(
+    (await household(householdStore(pool), null, "scrapbook", "family")).value,
+    [memory("After")],
+  );
   const rows = Array.from({ length: 10 }, (_, i) => ({
     id: String(i),
     trackId: "core/1" + i,
@@ -78,14 +111,23 @@ async function verify({ pool, schema, saveBatch, putMeta }) {
     { ...rows[0], id: "12", source: "Other", albumId: "core/11" },
   ]);
   await pool.query(
-    "INSERT INTO album_info(key,genres) VALUES('core/1','[\"Jazz\"]')",
+    "INSERT INTO album_info(key,genres) VALUES('core/1','[\"Jazz\"]'),('core/2','[]')",
   );
   const first = await albumWork(pool);
+  const { genreChecks } = await dataset();
+  assert.equal(genreChecks.size, 10);
+  assert.equal(genreChecks.get("core/1"), 1);
+  assert.equal(genreChecks.get("core/2"), 0);
+  assert.equal(genreChecks.get("core/3"), null);
   assert.equal(first.length, 10);
   assert.equal(first.filter((t) => t.tracks).length, 8);
   assert.deepEqual(
     first.find((t) => t.key === "core/1"),
     { key: "core/1", tracks: true, genres: false },
+  );
+  assert.deepEqual(
+    first.find((t) => t.key === "core/2"),
+    { key: "core/2", tracks: true, genres: false },
   );
   const reader = {
     core: "core",
@@ -103,6 +145,11 @@ async function verify({ pool, schema, saveBatch, putMeta }) {
     }),
   };
   await enrichAlbums(pool, reader, first);
+  const genres = async (key) =>
+    (await pool.query("SELECT genres FROM album_info WHERE key=$1", [key]))
+      .rows[0]?.genres;
+  assert.deepEqual(await genres("core/1"), ["Jazz"]);
+  assert.deepEqual(await genres("core/2"), ["Soul"]);
   const get = async (key) =>
     (await pool.query("SELECT * FROM album_tracklists WHERE key=$1", [key]))
       .rows[0];
@@ -174,4 +221,47 @@ async function verify({ pool, schema, saveBatch, putMeta }) {
   assert.equal((await albumWork(pool)).length, 2);
   await putMeta("historyProvider", "Other");
   assert.deepEqual(await albumWork(pool), []);
+  await putMeta("historyProvider", "Loom");
+  await putMeta("libraryIndex", { core: "core", albums: ["core/81"] });
+  const newWork = await albumWork(pool);
+  const owned = newWork.find((w) => w.key === "core/81");
+  assert.deepEqual(owned, { key: "core/81", tracks: true, genres: false });
+  const indexed = {
+    core: "core",
+    albumDetails: async (key) => ({
+      ...(await reader.albumDetails(key)),
+      title: "Unplayed",
+      artist: "Musicians",
+      inLibrary: true,
+      added: "17 April 2021",
+      credited: [{ key: "3", name: "Guest", role: "Drums" }],
+    }),
+  };
+  await enrichAlbums(pool, indexed, [owned]);
+  assert.deepEqual(await genres("core/81"), ["Soul"]);
+  await saveBatch("plays", [
+    {
+      id: "fixture",
+      at: "2024-01-02T00:00:00Z",
+      source: "Loom",
+      albumId: "core/1",
+      trackId: "core/10",
+    },
+  ]);
+  const snapshot = await dataset();
+  assert.equal(snapshot.catalog.get("core/81").added, "2021-04-17");
+  assert.equal(snapshot.catalog.get("core/81").seconds, 200);
+  assert.equal(snapshot.catalog.get("core/81").credits[0].role, "Drums");
+  await putMeta("historyProvider", "Roon History");
+  const official = await dataset();
+  assert.equal(official.genreChecks.size, 0);
+  assert.equal(official.catalog.has("core/81"), false);
+  assert.match(official.libraryNotice, /edition IDs/);
+  await putMeta("historyProvider", "Loom");
+  assert.equal(
+    snapshot.rows.some((r) => r.albumId === "core/81"),
+    false,
+  );
+  await putMeta("libraryIndex", { core: "core", albums: ["core/1"] });
+  assert.equal((await dataset()).catalog.has("core/81"), false);
 }

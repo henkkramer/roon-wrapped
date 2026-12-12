@@ -1,4 +1,5 @@
 import pg from "pg";
+import { catalogFor } from "./catalog.mjs";
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   connectionTimeoutMillis: 5000,
@@ -12,6 +13,11 @@ export async function schema() {
  CREATE TABLE IF NOT EXISTS plays(id text PRIMARY KEY, body jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS segments(id text PRIMARY KEY, body jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(key text PRIMARY KEY, body jsonb NOT NULL);
+ CREATE TABLE IF NOT EXISTS household(
+   kind text NOT NULL CHECK(kind IN ('ballot','challenge','scrapbook')),
+   scope text NOT NULL, version integer NOT NULL DEFAULT 1 CHECK(version>0),
+   body jsonb NOT NULL, PRIMARY KEY(kind,scope)
+ );
  CREATE TABLE IF NOT EXISTS import_stage(scope text NOT NULL,id text NOT NULL,body jsonb NOT NULL,PRIMARY KEY(scope,id));
  CREATE TABLE IF NOT EXISTS album_info(key text PRIMARY KEY,genres jsonb NOT NULL,checked timestamptz NOT NULL DEFAULT now());
  CREATE TABLE IF NOT EXISTS album_tracklists(
@@ -24,6 +30,7 @@ export async function schema() {
            expected > 0 AND jsonb_typeof(tracks)='array' AND jsonb_array_length(tracks)=expected))
  );
  CREATE TABLE IF NOT EXISTS art_misses(key text PRIMARY KEY,checked timestamptz NOT NULL DEFAULT now());
+ ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS details jsonb;
  CREATE TABLE IF NOT EXISTS art(key text PRIMARY KEY, bytes bytea NOT NULL, mime text NOT NULL);
  `);
     await c.query("COMMIT");
@@ -62,15 +69,18 @@ export async function dataset() {
     );
     const s = await client.query("SELECT body FROM segments");
     const editions = await client.query(
-      "SELECT key,tracks,expected,verified,source FROM album_tracklists WHERE verified IS NOT NULL AND jsonb_array_length(tracks)=expected",
+      "SELECT key,tracks,expected,verified,source,details FROM album_tracklists WHERE (verified IS NOT NULL AND jsonb_array_length(tracks)=expected) OR details IS NOT NULL",
     );
+    const art = await client.query("SELECT key FROM art");
     const metadata = await client.query(
-      "SELECT key,body FROM metadata WHERE key IN ('official','coverage','loom')",
+      "SELECT key,body FROM metadata WHERE key IN ('official','coverage','loom','libraryIndex','historyProvider')",
     );
     const {
       official: state,
       coverage: cov,
       loom,
+      libraryIndex,
+      historyProvider = "Loom",
     } = Object.fromEntries(metadata.rows.map((r) => [r.key, r.body]));
     await client.query("COMMIT");
     const segments = s.rows
@@ -79,11 +89,40 @@ export async function dataset() {
     const history = p.rows.map(({ body, genres }) =>
       genres?.length ? { ...body, genres, genre: genres[0] } : body,
     );
+    // Browse history lacks comparable Loom edition keys. Never classify the
+    // whole library as untouched just because a provider changed.
+    const compatible = historyProvider === "Loom";
+    // Distinguish an album that has never been requested (NULL from the
+    // left join) from one already checked but still without tags ([]).
+    const genreChecks = new Map();
+    if (compatible) {
+      for (const { body, genres } of p.rows) {
+        if (/^[^/]+\/[1-9]\d*$/.test(body.albumId))
+          genreChecks.set(body.albumId, genres?.length ?? null);
+      }
+    }
+    const owned = new Set(compatible ? libraryIndex?.albums || [] : []);
+    const relevant = new Set([...owned, ...history.map((r) => r.albumId)]);
+    const known = editions.rows.filter((e) => relevant.has(e.key));
     // Roon owns the play count. Transport segments provide independent continuity evidence.
     return {
       rows: history,
+      genreChecks,
+      artKeys: new Set(art.rows.map((r) => r.key)),
+      catalog: catalogFor(known, owned),
+      libraryNotice: !compatible
+        ? "This history provider has no compatible library edition IDs."
+        : !owned.size
+          ? "Waiting for the album library index."
+          : !history.length ||
+              !loom ||
+              /history pending:|History sync:/i.test(loom)
+            ? "Waiting for the household history import to finish."
+            : null,
       tracklists: new Map(
-        editions.rows.map(({ key, ...edition }) => [key, edition]),
+        known
+          .filter((e) => e.verified && e.tracks?.length === e.expected)
+          .map(({ key, details, ...edition }) => [key, edition]),
       ),
       segments,
       status: [state || "Waiting for the read-only collector.", loom]

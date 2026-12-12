@@ -33,6 +33,7 @@ export interface Play {
 export interface Summary {
   timeZone: string;
   allTime: number;
+  genreCoverage?: { total: number; checked: number; tagged: number };
   atlas?: AtlasReport;
   mode: string;
   status: string;

@@ -1,5 +1,11 @@
 import React, { useState } from "react";
-import type { AtlasReport, Filters, GenreTime, TimeBucket } from "./model";
+import type {
+  AtlasReport,
+  Filters,
+  GenreTime,
+  TimeBucket,
+  Summary,
+} from "./model";
 import "./wheel.css";
 
 import {
@@ -26,7 +32,25 @@ type Props = {
   change: (updates: Filters) => void;
   detail: (updates: Filters) => void;
   missing: number;
+  coverage?: Summary["genreCoverage"];
 };
+
+export function GenreProgress({ coverage }: Pick<Props, "coverage">) {
+  if (!coverage) return null;
+  const { total, checked, tagged } = coverage;
+  return (
+    <p className="genre-progress" role="status">
+      <strong>Genre lookup</strong> · {number(checked)} of {number(total)}{" "}
+      {total === 1 ? "album" : "albums"} checked · {number(tagged)} tagged
+      {checked < total && (
+        <span>
+          More albums are waiting. Some plays may move out of Unknown as tags
+          arrive.
+        </span>
+      )}
+    </p>
+  );
+}
 
 function Wheel({
   atlas,
@@ -285,6 +309,7 @@ function GenreKey({
 
 export function ListeningWheel({
   atlas,
+  coverage,
   filters,
   loading,
   change,
@@ -371,6 +396,9 @@ export function ListeningWheel({
           View plays <span aria-hidden="true">↗</span>
         </button>
       </div>
+      {coverage && coverage.checked < coverage.total && (
+        <GenreProgress coverage={coverage} />
+      )}
       <div className="wheel-body">
         <Wheel
           atlas={atlas}

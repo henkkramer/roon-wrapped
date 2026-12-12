@@ -250,3 +250,4 @@ async function enrichLibrary() {
   });
 }
 setInterval(enrichLibrary, 60000);
+setTimeout(enrichLibrary, 15000);
