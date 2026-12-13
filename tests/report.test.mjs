@@ -109,6 +109,24 @@ test("concurrent rooms count once for continuity and unknown gaps stay labelled"
     "Between recorded plays",
   );
 });
+test("a short live observation does not mask a longer estimated session in history", () => {
+  const history = prepare({
+    asOf: data.asOf,
+    coverage: [],
+    rows: [
+      make("opening", 2, { seconds: 120, source: "Loom", interval: false }),
+      make("long", 62, { seconds: 3600, source: "Loom", interval: false }),
+    ],
+    segments: [{ ...make("live", 4), ms: at + 240000 }],
+  });
+  const q = query(history, { evidence: "continuous" });
+  assert.equal(q.stories.continuous.value, 3720);
+  assert.equal(q.stories.continuous.kind, "Estimated session");
+  assert.deepEqual(
+    q.plays.map((r) => r.id),
+    ["id62", "id2"],
+  );
+});
 test("compact dashboard requests preserve leaders and searchable choices", () => {
   const d = prepare({
     asOf: "2026-12-31",
@@ -203,6 +221,7 @@ test("observation coverage stops at disconnects and history reconciles overlappi
 });
 test("official read boundary excludes playback, queue, settings and library mutations", () => {
   for (const method of [
+    "get_zones",
     "play",
     "control",
     "change_settings",

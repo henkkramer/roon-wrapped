@@ -74,24 +74,31 @@ export function orderedTracks(core, key, album) {
 
 // One row per edition. Interleave work types within each priority so a long
 // tracklist backlog cannot hide pending genre or library lookups.
-export async function albumWork(db) {
-  const { rows } = await db.query(`
+export async function albumWork(
+  db,
+  { albums = false, genres = false, artwork = [] } = {},
+) {
+  if (!albums && !genres) return [];
+  const { rows } = await db.query(
+    `
     WITH editions AS (
-      SELECT body->>'albumId' AS key, count(*) AS plays, count(DISTINCT body->>'trackId') AS heard
+      SELECT body->>'albumId' AS key, count(*) AS plays, count(DISTINCT body->>'trackId') AS heard,
+        bool_or(body->>'image'=ANY($3::text[])) AS visible
       FROM plays
       WHERE body->>'source'='Loom' AND body->>'albumId' ~ '^[^/]+/[1-9][0-9]*$'
       GROUP BY 1
     ), library AS (
       SELECT jsonb_array_elements_text(body->'albums') AS key
-      FROM metadata WHERE key='libraryIndex'
+      FROM metadata WHERE key='libraryIndex' AND $1::boolean
     ), candidates AS (
       SELECT key, e.heard, e.plays, l.key IS NOT NULL AS owned,
+        coalesce(e.visible,false) OR coalesce(t.details->>'image'=ANY($3::text[]),false) AS visible,
         t.key IS NULL OR (t.status='verified' AND e.key IS NOT NULL AND a.key IS NULL) AS fresh,
-        e.key IS NOT NULL AND (a.key IS NULL OR
+        $2::boolean AND e.key IS NOT NULL AND (a.key IS NULL OR
           (a.genres='[]' AND a.checked < now()-interval '1 day')) AS genres,
-        t.key IS NULL OR t.checked < now() - CASE
+        $1::boolean AND (t.key IS NULL OR t.checked < now() - CASE
           WHEN t.status='verified' AND (t.details IS NOT NULL OR NOT EXISTS (SELECT 1 FROM library))
-          THEN interval '30 days' ELSE interval '1 day' END AS tracks,
+          THEN interval '30 days' ELSE interval '1 day' END) AS tracks,
         greatest(a.checked,t.checked) AS last_check
       FROM editions e FULL JOIN library l USING (key)
       LEFT JOIN album_info a USING (key)
@@ -100,10 +107,12 @@ export async function albumWork(db) {
         AND (t.status IS DISTINCT FROM 'unavailable' OR t.checked < now()-interval '1 day')
     )
     SELECT key, genres, tracks FROM candidates WHERE genres OR tracks
-    ORDER BY fresh DESC, row_number() OVER (
+    ORDER BY visible DESC, fresh DESC, row_number() OVER (
       PARTITION BY fresh, owned, genres, tracks
       ORDER BY last_check NULLS FIRST, plays DESC, heard DESC, key
-    ), genres DESC, tracks DESC, owned DESC LIMIT 40`);
+    ), genres DESC, tracks DESC, owned DESC LIMIT 40`,
+    [albums, genres, artwork],
+  );
   return rows;
 }
 
@@ -154,6 +163,7 @@ export async function enrichAlbums(
     try {
       result = await reader.albumDetails(album, tracks);
     } catch (error) {
+      if (error.code === "SYNC_PAUSED") throw error;
       if (tracks) await saveTracks(db, key, null, null);
       if (genres)
         await db.query(
@@ -184,4 +194,5 @@ export async function enrichAlbums(
       );
     }
   }
+  return requested.size;
 }

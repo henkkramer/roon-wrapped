@@ -279,12 +279,64 @@ test("77 survival curves count full sessions after filtering real openers and om
     { artist: "Artist" },
   );
   assert.equal(r.tied, 1);
+  assert.equal(r.overall[0].n, 4);
   assert.deepEqual(
     r.items[0].curve.map((h) => h.n),
-    [3, 2, 2, 1],
+    [3, 2, 2, 1, 0, 0, 0],
   );
   assert.deepEqual(r.ids(r.items[0].curve[2]), [a.id, b.id, c.id]);
   assert.equal(query("lasting", [a, b], {}, { artist: "Guest" }).total, 0);
+});
+
+test("77 all sessions include long Loom runs and preserve evidence across opener search and grouping", () => {
+  // Completion stamps put a 30-second changeover between the two plays.
+  const first = play(1800, 1800, { source: "Loom" }),
+    last = play(10830, 9000, { source: "Loom", artist: "Guest" }),
+    two = play(12000, 7200, { artist: "Second" }),
+    ninety = play(22000, 5400),
+    hour = play(30000, 3600),
+    short = play(36000, 3599);
+  const rows = [
+    first,
+    last,
+    two,
+    ninety,
+    hour,
+    short,
+    play(0, 20000, { profile: "Other" }),
+  ];
+  const filters = { profile: "Person" };
+  const r = query("lasting", rows, { search: "second" }, filters);
+  assert.equal(r.total, 1);
+  assert.deepEqual(
+    r.overall.map((s) => [s.minutes, s.n]),
+    [
+      [0, 5],
+      [15, 5],
+      [30, 5],
+      [60, 4],
+      [90, 3],
+      [120, 2],
+      [180, 1],
+    ],
+  );
+  assert.equal(r.longest.seconds, 10800);
+  assert.equal(r.longest.plays, 2);
+  assert.equal(r.longest.start, new Date(start).toISOString());
+  assert.equal(r.longest.profile, "Person");
+  assert.deepEqual(r.ids(r.longest), [first.id, last.id]);
+  assert.deepEqual(r.ids(r.overall.at(-1)), [first.id, last.id]);
+  assert.deepEqual(r.ids(r.items[0].curve.at(-2)), [two.id]);
+  assert.equal(r.items[0].curve.at(-1).evidence, null);
+  const grouped = query("lasting", rows, { dimension: "genre" }, filters);
+  assert.equal(grouped.items[0].curve.at(-1).n, 1);
+  assert.deepEqual(grouped.ids(grouped.items[0].curve.at(-1)), [
+    first.id,
+    last.id,
+  ]);
+  const empty = query("lasting", rows, {}, { artist: "Guest" });
+  assert.equal(empty.longest, null);
+  assert.ok(empty.overall.every((s) => !s.n && !s.evidence));
 });
 
 test("78 repeat intervals never join two people's plays and can start before the period", () => {

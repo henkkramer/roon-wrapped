@@ -4,6 +4,7 @@ import { days, months } from "./labels";
 import { currentYear, timeZone } from "./timezone";
 import { GenreProgress, ListeningWheel } from "./ListeningWheel";
 import { CartWheels, ChartPreviews } from "./CartWheels";
+import { SyncStatus } from "./SyncStatus";
 import type { Filters, Summary, Grain, Rank } from "./model";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-600.css";
@@ -90,6 +91,7 @@ function Sleeve({
 }
 function App() {
   const targetChart = useRef<string | null>(null);
+  const reload = useRef<() => void>(() => {});
   const [showTrend, setShowTrend] = useState(false);
   const [params, setParams] = useState<Filters>(read),
     [report, setReport] = useState<{
@@ -183,12 +185,17 @@ function App() {
   useEffect(() => {
     const ctrl = new AbortController();
     let current = true;
+    let pending = false;
+    let loaded = false;
+    let keepGame = false;
     const filters = { ...params, year, tab };
     const query = new URLSearchParams(filters);
     if (!view) query.set("format", "dashboard");
     setLoading(true);
     setError("");
     async function load() {
+      if (pending || keepGame) return;
+      pending = true;
       try {
         const res = await fetch(
           (view ? "/api/insights?" : "/api/report?") + query,
@@ -202,23 +209,32 @@ function App() {
               ? await res.text()
               : "The listening database is unavailable.",
           );
-        const json = await res.json();
+        const json: Summary | Analysis = await res.json();
         if (current) {
+          loaded = true;
+          // A new revision can redeal the quiz and reset everyone's scores.
+          // Keep this deck until a deliberate navigation or new deal.
+          keepGame =
+            "plugin" in json &&
+            ((json.plugin === "family" &&
+              "rounds" in json.result &&
+              json.result.rounds.length > 0) ||
+              (json.plugin === "stories" && json.result.quiz.length > 0));
           setReport({ data: json, filters });
           setError("");
         }
       } catch (e) {
-        if (current) setError(String(e));
+        if (current && !loaded) setError(String(e));
       } finally {
+        pending = false;
         if (current) setLoading(false);
       }
     }
+    reload.current = load;
     void load();
-    const timer = setInterval(load, 60000);
     return () => {
       current = false;
       ctrl.abort();
-      clearInterval(timer);
     };
   }, [params, year, tab, view, retry]);
   useEffect(() => {
@@ -363,10 +379,14 @@ function App() {
               </button>
             ))}
           </nav>
-          <span className="source">
-            <i />
-            {info?.mode === "demo" ? "Demo library" : "Roon Server"}
-          </span>
+          {report?.data.mode === "live" ? (
+            <SyncStatus filters={report.filters} rank={rank} reload={reload} />
+          ) : (
+            <span className="source">
+              <i />
+              {info?.mode === "demo" ? "Demo library" : "Roon Server"}
+            </span>
+          )}
         </div>
       </header>
       <main aria-busy={loading}>

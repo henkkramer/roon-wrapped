@@ -2,47 +2,78 @@ import { pool, getMeta, putMeta } from "../server/db.mjs";
 import { withReader } from "./managed.mjs";
 import { readLoom } from "./loom.mjs";
 import { albumWork, enrichAlbums } from "./album-metadata.mjs";
+
 let nextIndex = 0;
-async function updateLibrary(reader) {
-  if (Date.now() < nextIndex) return;
-  nextIndex = Date.now() + 15 * 60000;
+async function libraryDue() {
+  if (Date.now() < nextIndex) return false;
   const old = await getMeta("libraryIndex");
-  if (old?.core === reader.core && old.checked > Date.now() - 86400000) {
-    nextIndex = old.checked + 86400000;
-    return;
-  }
   const expected = process.env.ROON_CORE_ID;
-  if (expected && expected !== reader.core) return;
+  if (
+    old?.core &&
+    (!expected || expected === old.core) &&
+    old.checked > Date.now() - 86400000
+  ) {
+    nextIndex = old.checked + 86400000;
+    return false;
+  }
+  return true;
+}
+
+async function updateLibrary(reader, shouldYield) {
+  const expected = process.env.ROON_CORE_ID;
+  if (expected && expected !== reader.core) return 0;
   const prior = await pool.query(
     "SELECT DISTINCT split_part(body->>'albumId','/',1) AS core FROM plays WHERE body->>'source'='Loom' AND body->>'albumId' IS NOT NULL",
   );
-  if (prior.rows.some((r) => r.core !== reader.core)) return;
-  const albums = await reader.libraryKeys();
+  if (prior.rows.some((r) => r.core !== reader.core) || shouldYield()) return 0;
+  const albums = await reader.libraryKeys(shouldYield);
+  if (shouldYield()) return 0;
   await putMeta("libraryIndex", {
     core: reader.core,
     checked: Date.now(),
     albums,
   });
   nextIndex = Date.now() + 86400000;
+  return 1;
 }
-export async function enrich(options) {
-  if (!process.env.LOOM_BIN || options.shouldYield()) return;
-  const work = Date.now() < nextIndex ? await albumWork(pool) : null;
-  if ((work && !work.length) || options.shouldYield()) return;
-  await withReader(null, (p) =>
-    readLoom(p, async (reader) => {
-      if (options.shouldYield()) return;
-      await updateLibrary(reader).catch(() =>
-        console.warn("Album index pending. Keeping previous snapshot."),
-      );
-      await enrichAlbums(
-        pool,
-        reader,
-        work || (await albumWork(pool)),
-        options,
-      );
-    }),
-  );
+
+function openReader(consume, { shouldYield }) {
+  return withReader(null, (p) => readLoom(p, consume), { shouldYield });
+}
+
+export async function enrich(options, open = openReader) {
+  const { albums, genres, shouldYield, limit } = options;
+  if (
+    !process.env.LOOM_BIN ||
+    (!albums && !genres) ||
+    limit <= 0 ||
+    shouldYield()
+  )
+    return 0;
+  const provider = (await getMeta("historyProvider")) ?? "Loom";
+  if (provider !== "Loom") return 0;
+  // Consult the local cache first. A due index can add new editions to the
+  // workload, so in that case select them after the scan using the same reader.
+  const due = albums && (await libraryDue());
+  const work = due ? null : await albumWork(pool, options);
+  if ((work && !work.length) || shouldYield()) return 0;
+
+  return open(async (reader) => {
+    if (shouldYield()) return 0;
+    let updated = 0;
+    if (due) {
+      try {
+        updated = await updateLibrary(reader, shouldYield);
+      } catch (error) {
+        if (error.code === "SYNC_PAUSED") throw error;
+        console.warn("Album index pending. Keeping previous snapshot.");
+      }
+      if (shouldYield()) return updated;
+      if (!updated) nextIndex = Date.now() + 15 * 60000;
+    }
+    const pending = work ?? (await albumWork(pool, options));
+    return updated + (await enrichAlbums(pool, reader, pending, options));
+  }, options);
 }
 
 function sdkCover(service, key) {
@@ -80,26 +111,28 @@ async function httpCover(key, port) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-// One shared queue for official and Loom covers. Repeated observations of
-// the same missing image must not bypass the one-day retry delay.
-export async function cacheArt(service, { limit, shouldYield }) {
-  if (!process.env.ROON_HOST || shouldYield()) return;
+// Only fetch visible keys that also belong to a locally known play or edition.
+export async function cacheArt(service, { limit, shouldYield, artwork = [] }) {
+  if (!process.env.ROON_HOST || !artwork.length || limit <= 0 || shouldYield())
+    return 0;
   const { rows } = await pool.query(
     `WITH covers AS (
        SELECT body->>'image' AS key, body->>'source'='Roon History' AS sdk FROM plays
        UNION ALL SELECT body->>'image', true FROM segments
        UNION ALL SELECT details->>'image', false FROM album_tracklists
-     ) SELECT key, bool_or(sdk) AS sdk FROM covers c WHERE key IS NOT NULL
+     ) SELECT key, bool_or(sdk) AS sdk FROM covers c WHERE key=ANY($1::text[])
        AND NOT EXISTS (SELECT 1 FROM art a WHERE a.key=c.key)
        AND NOT EXISTS (SELECT 1 FROM art_misses m WHERE m.key=c.key AND m.checked>now()-interval '1 day')
-       GROUP BY key ORDER BY count(*) DESC,key LIMIT $1`,
-    [limit * 2],
+       GROUP BY key ORDER BY array_position($1::text[],key) LIMIT $2`,
+    [artwork, limit * 2],
   );
+  if (!rows.length) return 0;
   const port =
     (await getMeta("artPort")) || Number(process.env.ROON_PORT || 9330);
   const stop = Date.now() + 12000;
+  let saved = 0;
   for (const { key, sdk } of rows) {
-    if (shouldYield() || Date.now() + 6000 > stop) return;
+    if (shouldYield() || Date.now() + 6000 > stop) break;
     const bytes = await (
       sdk && service ? sdkCover(service, key) : httpCover(key, port)
     ).catch(() => null);
@@ -117,9 +150,11 @@ export async function cacheArt(service, { limit, shouldYield }) {
       );
       continue;
     }
-    await pool.query(
+    const result = await pool.query(
       "INSERT INTO art VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
       [key, bytes, mime],
     );
+    saved += result.rowCount;
   }
+  return saved;
 }

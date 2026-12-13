@@ -10,7 +10,6 @@ export const allowedRequest = (name) =>
     "com.roonlabs.registry:1/register",
     "com.roonlabs.browse:1/browse",
     "com.roonlabs.browse:1/load",
-    "com.roonlabs.transport:2/get_zones",
     "com.roonlabs.transport:2/subscribe_zones",
     "com.roonlabs.transport:2/unsubscribe_zones",
     "com.roonlabs.image:1/get_image",
@@ -21,10 +20,14 @@ const invoke = (obj, key, args) =>
       err ? reject(Error(String(err))) : resolve(body),
     ),
   );
-export async function inspectBrowse(service) {
+export async function inspectBrowse(service, check = () => {}) {
+  const request = (key, args) => {
+    check();
+    return invoke(service, key, args);
+  };
   const base = { hierarchy: "browse", multi_session_key: "wrapped-history" };
-  const root = await invoke(service, "browse", { ...base, pop_all: true });
-  const page = await invoke(service, "load", {
+  const root = await request("browse", { ...base, pop_all: true });
+  const page = await request("load", {
     ...base,
     level: root.list?.level,
     offset: 0,
@@ -36,8 +39,8 @@ export async function inspectBrowse(service) {
   );
   if (!item)
     return { supported: false, reason: "Browse root exposes no history list" };
-  await invoke(service, "browse", { ...base, item_key: item.item_key });
-  const history = await invoke(service, "load", {
+  await request("browse", { ...base, item_key: item.item_key });
+  const history = await request("load", {
     ...base,
     offset: 0,
     count: 100,

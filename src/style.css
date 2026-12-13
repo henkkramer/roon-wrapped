@@ -115,6 +115,82 @@ nav button[aria-current]:after {
   background: #c08a50;
   border-radius: 50%;
 }
+.sync {
+  gap: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.sync strong,
+.sync button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.sync .connected {
+  background: #347762;
+}
+.sync time span + span {
+  display: none;
+}
+.sync button {
+  border: 1px solid var(--line);
+  padding: 8px 11px;
+  border-radius: 20px;
+  background: var(--paper);
+}
+.sync button:enabled:hover {
+  border-color: #b86f58;
+}
+@media (max-width: 1090px) {
+  .headerin:has(.sync) {
+    gap: 15px;
+  }
+  .sync button {
+    padding: 10px;
+  }
+  .sync button span {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  .headerin:has(.sync) {
+    flex-wrap: wrap;
+    padding: 12px 4% 0;
+    gap: 10px;
+  }
+  .headerin:has(.sync) nav {
+    order: 2;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .headerin:has(.sync) nav button {
+    padding: 5px 0 12px;
+  }
+}
+@media (max-width: 490px) {
+  .sync {
+    gap: 6px;
+  }
+  .sync time span:first-child {
+    display: none;
+  }
+  .sync time span + span {
+    display: inline;
+  }
+}
+@media (max-width: 375px) {
+  .headerin:has(.sync) .brand {
+    font-size: 17px;
+    gap: 3px;
+  }
+}
+@media (max-width: 355px) {
+  .headerin:has(.sync) .mark {
+    display: none;
+  }
+}
 main {
   max-width: 1450px;
   padding: 34px 4.5% 60px;

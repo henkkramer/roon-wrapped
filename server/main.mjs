@@ -8,12 +8,16 @@ import { insights, InvalidSelection } from "./insights.mjs";
 import { dataset, pool, schema } from "./db.mjs";
 import { configureHtml } from "./timezone.mjs";
 import { householdStore, handleHousehold } from "./household.mjs";
+import { handleSync } from "./sync.mjs";
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
 const demo = process.env.DATA_MODE === "demo";
 if (!demo) await schema();
 let cached,
   until = 0,
   pending;
+const sync = handleSync(demo ? null : pool, () => {
+  until = 0;
+});
 async function report() {
   if (cached && Date.now() < until) return cached;
   pending ??= (async () => {
@@ -39,6 +43,7 @@ http
   .createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/sync") return await sync(req, res);
       if (url.pathname === "/api/household")
         return await contributions(req, res, url);
       if (req.method !== "GET") {

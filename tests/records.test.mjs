@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { prepare, selection } from "../server/core.mjs";
 import { buildSessions } from "../server/sessions.mjs";
+import { insights } from "../server/insights.mjs";
 import { records } from "../server/records.mjs";
 import { orderedTracks } from "../collector/album-metadata.mjs";
 
@@ -216,6 +217,22 @@ const song = (minute, n, changes = {}) =>
 const journey = (rows, filters = {}) =>
   run(rows, "journeys", { albumId: "core/50" }, filters, lists).journeys
     .journey;
+test("Loom completion times preserve a full album with short and long tracks and split on a real break", () => {
+  const album = [
+    song(2, 1, { source: "Loom", seconds: 120 }),
+    song(12, 2, { source: "Loom", seconds: 600 }),
+    song(15, 3, { source: "Loom", seconds: 180 }),
+  ];
+  assert.equal(journey(album).complete, 1);
+  assert.deepEqual(journey(album).evidence, ["p2", "p12", "p15"]);
+  assert.equal(
+    journey([
+      ...album.slice(0, 2),
+      song(17, 3, { source: "Loom", seconds: 180 }),
+    ]).complete,
+    0,
+  );
+});
 test("verified multi-disc journeys count complete ordered runs, stops and unheard tracks separately", () => {
   const rows = [
     song(0, 1),
@@ -243,6 +260,86 @@ test("verified multi-disc journeys count complete ordered runs, stops and unhear
   const fragmented = journey([song(0, 1), song(3, 2), song(6, 3)]);
   assert.equal(fragmented.heard, 3);
   assert.equal(fragmented.complete, 0);
+});
+test("completed albums count whole multi-track runs within the selection and preserve single-track details", () => {
+  const away = { albumId: "core/51", album: "Away", profile: "Ben" };
+  const single = { albumId: "core/52", album: "Solo" };
+  const rows = [
+    song(0, 1),
+    song(1, 2),
+    song(2, 3),
+    song(3, 1),
+    song(4, 2),
+    song(5, 3),
+    song(6, 1, away),
+    song(7, 2, away),
+    song(8, 1, single),
+    song(9, 1, { albumId: "core/53" }), // Unverified
+    song(10, 1, { albumId: "core/54" }), // Unfinished
+  ];
+  const shorter = (expected) => ({
+    ...verified,
+    expected,
+    tracks: ordered.slice(0, expected),
+  });
+  const tracklists = new Map([
+    ...lists,
+    ["core/51", shorter(2)],
+    ["core/52", shorter(1)],
+    ["core/54", verified],
+  ]);
+  const get = (opt, filters) =>
+    run(rows, "journeys", opt, filters, tracklists).journeys;
+  const normal = get({ albumId: single.albumId });
+  assert.equal(normal.picker.total, 5);
+  assert.equal(normal.journey.complete, 1);
+  assert.deepEqual(normal.summary, {
+    completedOnly: false,
+    editions: 2,
+    runs: 3,
+  });
+  const only = { completedOnly: "1" };
+  const filtered = get({ ...only, albumId: away.albumId });
+  assert.equal(filtered.picker.total, 2);
+  assert.deepEqual(
+    filtered.picker.items.map((x) => [x.label, x.complete]),
+    [
+      ["Home", 2],
+      ["Away", 1],
+    ],
+  );
+  assert.deepEqual(filtered.journey.evidence, ["p6", "p7"]);
+  assert.equal(get(only, { profile: "Ana" }).summary.runs, 2);
+  assert.equal(get({ ...only, recordSearch: "away" }).summary.runs, 1);
+  assert.equal(get(only, { trackId: "core/1" }).picker.total, 0);
+});
+test("completed album pagination includes all pages in the total and opens the selected run", () => {
+  const tracklists = new Map();
+  const rows = [];
+  for (let i = 0; i < 10; i++) {
+    const meta = { albumId: "core/" + (60 + i), album: "Record " + i };
+    tracklists.set(meta.albumId, verified);
+    for (const n of [1, 2, 3]) rows.push(song(i * 3 + n, n, meta));
+  }
+  const data = prepare({ rows, tracklists, asOf: "2024-12-31" });
+  const params = {
+    view: "records",
+    "opt.panel": "journeys",
+    "opt.completedOnly": "1",
+    "opt.recordPage": "2",
+  };
+  const { summary, picker, journey } = insights(data, params).result.journeys;
+  assert.deepEqual(summary, { completedOnly: true, editions: 10, runs: 10 });
+  assert.equal(picker.page, 2);
+  assert.equal(picker.items.length, 2);
+  const { proof } = insights(data, {
+    ...params,
+    inspect: journey.runs[0].evidence,
+  });
+  assert.deepEqual(
+    proof.rows.map((r) => r.id),
+    ["p25", "p26", "p27"],
+  );
 });
 test("hidden interludes, ambiguous order, missing timing, different sessions or editions cannot complete a journey", () => {
   const interlude = song(1, 1, { albumId: "core/99", genre: "Pop" });

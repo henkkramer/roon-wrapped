@@ -65,7 +65,8 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
-async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
+async function verify({ pool, schema, saveBatch, getMeta, putMeta, dataset }) {
+  const fullWork = () => albumWork(pool, { albums: true, genres: true });
   await schema();
   // Simulate the upgrade from the previous release, then a second startup.
   await pool.query("ALTER TABLE album_tracklists DROP COLUMN details");
@@ -104,6 +105,7 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     id: String(i),
     trackId: "core/1" + i,
     albumId: "core/" + (i + 1),
+    image: "cover-" + (i + 1),
     source: "Loom",
   }));
   await saveBatch("plays", [
@@ -114,7 +116,17 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   await pool.query(
     "INSERT INTO album_info(key,genres) VALUES('core/1','[\"Jazz\"]'),('core/2','[]')",
   );
-  const first = await albumWork(pool);
+  const first = await fullWork();
+  const visible = { artwork: ["cover-8"] };
+  assert.deepEqual(await albumWork(pool, visible), []);
+  const tagsOnly = await albumWork(pool, { genres: true, ...visible });
+  assert.equal(tagsOnly.length, 8);
+  assert.equal(tagsOnly[0].key, "core/8");
+  assert.ok(tagsOnly.every((t) => t.genres && !t.tracks));
+  const tracksOnly = await albumWork(pool, { albums: true, ...visible });
+  assert.equal(tracksOnly.length, 10);
+  assert.equal(tracksOnly[0].key, "core/8");
+  assert.ok(tracksOnly.every((t) => t.tracks && !t.genres));
   const { genreChecks } = await dataset();
   assert.equal(genreChecks.size, 10);
   assert.equal(genreChecks.get("core/1"), 1);
@@ -172,16 +184,16 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
     pool.query("UPDATE album_tracklists SET expected=1 WHERE key='core/1'"),
     { code: "23514" },
   );
-  const second = await albumWork(pool);
+  const second = await fullWork();
   assert.equal(second.length, 4);
   assert.ok(second.every((t) => t.tracks && t.genres));
   assert.deepEqual(second, first.slice(6));
   await enrichAlbums(pool, reader, second);
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
   await pool.query(
     "UPDATE album_tracklists SET checked=now()-interval '2 days'",
   );
-  const retry = await albumWork(pool);
+  const retry = await fullWork();
   assert.deepEqual(
     retry.map((t) => t.key),
     ["core/2"],
@@ -195,7 +207,7 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   await pool.query(
     "UPDATE album_tracklists SET checked=now()-interval '31 days' WHERE key='core/1'",
   );
-  const refresh = await albumWork(pool);
+  const refresh = await fullWork();
   assert.deepEqual(
     refresh.map((t) => t.key),
     ["core/1"],
@@ -218,16 +230,17 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   assert.deepEqual(after.tracks, good.tracks);
   assert.deepEqual(after.verified, good.verified);
   assert.equal(after.expected, good.expected);
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
   await pool.query(
     "UPDATE album_tracklists SET checked=now()-interval '2 days'",
   );
-  assert.equal((await albumWork(pool)).length, 2);
+  assert.equal((await fullWork()).length, 2);
   await putMeta("historyProvider", "Other");
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
   await putMeta("historyProvider", "Loom");
   await putMeta("libraryIndex", { core: "core", albums: ["core/81"] });
-  const newWork = await albumWork(pool);
+  assert.deepEqual(await albumWork(pool, { genres: true }), []);
+  const newWork = await fullWork();
   const owned = newWork.find((w) => w.key === "core/81");
   assert.deepEqual(owned, { key: "core/81", tracks: true, genres: false });
   const indexed = {
@@ -272,12 +285,12 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   // Verified editions without a title remain usable for track order. Allow a
   // day for the missing title to appear before trying that edition again.
   await pool.query("UPDATE album_tracklists SET checked=now()");
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
   await pool.query(
     "UPDATE album_tracklists SET checked=now()-interval '2 days' WHERE key='core/3'",
   );
   await saveBatch("plays", [{ ...rows[0], id: "new", albumId: "core/90" }]);
-  const pending = await albumWork(pool);
+  const pending = await fullWork();
   assert.deepEqual(
     pending.map((w) => w.key),
     ["core/90", "core/3"],
@@ -285,7 +298,7 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   await enrichAlbums(pool, reader, pending);
   assert.equal((await get("core/3")).status, "verified");
   assert.equal((await get("core/3")).details, null);
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
 
   // A library lookup failed before any history was imported for that album.
   // Its first play must not trigger an immediate second lookup for genres.
@@ -293,19 +306,69 @@ async function verify({ pool, schema, saveBatch, putMeta, dataset }) {
   await enrichAlbums(
     pool,
     { core: "core", albumDetails: async () => null },
-    await albumWork(pool),
+    await fullWork(),
   );
   assert.equal((await get("core/91")).status, "unavailable");
   await saveBatch("plays", [{ ...rows[0], id: "newer", albumId: "core/91" }]);
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
   await pool.query(
     "UPDATE album_tracklists SET checked=now()-interval '2 days' WHERE key='core/91'",
   );
-  assert.deepEqual(await albumWork(pool), [
+  assert.deepEqual(await fullWork(), [
     { key: "core/91", genres: true, tracks: true },
   ]);
   await putMeta("historyProvider", "Other");
-  assert.deepEqual(await albumWork(pool), []);
+  assert.deepEqual(await fullWork(), []);
+  const { enrich } = await import("../collector/enrich.mjs");
+  process.env.LOOM_BIN = "fixture";
+  process.env.ROON_CORE_ID = "core";
+  const calls = [];
+  let playing = false;
+  const shouldYield = () => playing;
+  const open = async (consume) => {
+    calls.push("open");
+    return consume({
+      core: "core",
+      async libraryKeys(check) {
+        calls.push("index");
+        assert.equal(check, shouldYield);
+        if (calls.filter((c) => c === "index").length === 1) {
+          playing = true;
+          throw Object.assign(Error("Paused"), { code: "SYNC_PAUSED" });
+        }
+        return ["core/1"];
+      },
+      async albumDetails(key, tracks) {
+        calls.push([key, tracks]);
+        return reader.albumDetails(key);
+      },
+    });
+  };
+  const request = (options) =>
+    enrich({ limit: 1, shouldYield, ...options }, open);
+  assert.equal(await request({ albums: true }), 0); // Other provider
+  await putMeta("historyProvider", "Loom");
+  assert.equal(await request({ artwork: ["cover-1"] }), 0);
+  assert.equal(await request({ albums: true, limit: 0 }), 0);
+  assert.deepEqual(calls, []);
+  assert.equal(await request({ genres: true }), 1);
+  assert.equal(await request({ genres: true }), 0);
+  assert.deepEqual(calls, ["open", ["91", false]]);
+  const before = await getMeta("libraryIndex");
+  await assert.rejects(request({ albums: true }), { code: "SYNC_PAUSED" });
+  assert.deepEqual(await getMeta("libraryIndex"), before);
+  assert.equal(await request({ albums: true }), 0);
+  playing = false;
+  assert.equal(await request({ albums: true }), 2);
+  assert.deepEqual((await getMeta("libraryIndex")).albums, ["core/1"]);
+  assert.equal(await request({ albums: true, genres: true }), 0);
+  assert.deepEqual(calls.slice(2), [
+    "open",
+    "index",
+    "open",
+    "index",
+    ["91", true],
+  ]);
   await checkArtworkQueue(pool, saveBatch);
 }
 
@@ -316,7 +379,10 @@ async function checkArtworkQueue(pool, saveBatch) {
   process.env.ROON_HOST = "127.0.0.1";
   await saveBatch(
     "segments",
-    ["a", "a", "b", "c", "d"].map((image, i) => ({ image, id: "segment" + i })),
+    ["a", "a", "b", "c", "d", "hidden"].map((image, i) => ({
+      image,
+      id: "segment" + i,
+    })),
   );
   const calls = [];
   const service = {
@@ -326,11 +392,29 @@ async function checkArtworkQueue(pool, saveBatch) {
       done(null, "image/jpeg", Buffer.from([255, 216, 255]));
     },
   };
-  await cacheArt(service, { limit: 1, shouldYield: () => false });
+  const visible = {
+    limit: 2,
+    artwork: ["unknown", "a", "a", "b", "c", "d"],
+    shouldYield: () => false,
+  };
+  assert.equal(await cacheArt(service, { ...visible, artwork: [] }), 0);
+  assert.equal(
+    await cacheArt(service, { ...visible, artwork: ["unknown"] }),
+    0,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(await cacheArt(service, { ...visible, limit: 1 }), 1);
   assert.deepEqual(calls, ["a", "b"]);
-  await cacheArt(service, { limit: 2, shouldYield: () => calls.length >= 3 });
+  assert.equal(
+    await cacheArt(service, {
+      ...visible,
+      shouldYield: () => calls.length >= 3,
+    }),
+    1,
+  );
   assert.deepEqual(calls, ["a", "b", "c"]);
-  await cacheArt(service, { limit: 2, shouldYield: () => false });
+  assert.equal(await cacheArt(service, visible), 1);
+  assert.equal(await cacheArt(service, visible), 0);
   assert.deepEqual(calls, ["a", "b", "c", "d"]);
   assert.equal(
     (await pool.query("SELECT count(*)::int AS n FROM art_misses")).rows[0].n,

@@ -1,0 +1,135 @@
+import { submission, SubmissionError } from "./submission.mjs";
+
+// A hidden tab closes its lease. Expiry covers a killed browser, lost phone
+// connection or a pagehide request that never reached the dashboard.
+const leaseMs = 35_000;
+const maxViews = 64;
+export function updateViews(views, input, now) {
+  const { id, seq, action, need = "history", artwork = [] } = input ?? {};
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{32}$/.test(id) ||
+    !Number.isSafeInteger(seq) ||
+    seq < 1 ||
+    !["open", "heartbeat", "refresh", "close"].includes(action) ||
+    !["history", "albums", "genres"].includes(need) ||
+    !Array.isArray(artwork) ||
+    artwork.length > 32 ||
+    !artwork.every(
+      (k) =>
+        typeof k === "string" && /^(?:api:)?[a-zA-Z0-9._-]{1,256}$/.test(k),
+    )
+  )
+    throw new SubmissionError(400, "Invalid dashboard update.");
+  const kept = Object.fromEntries(
+    Object.entries(views).filter(([, v]) => v.expires > now),
+  );
+  const previous = kept[id];
+  if (
+    previous &&
+    (previous.seq >= seq || (previous.closed && action === "heartbeat"))
+  )
+    return kept;
+  if (!previous && Object.keys(kept).length >= maxViews) {
+    const old = Object.keys(kept).find((k) => kept[k].closed);
+    if (!old) throw new SubmissionError(429, "Too many active dashboards.");
+    delete kept[old];
+  }
+  // Keep the sequence for a short time so a delayed network packet cannot
+  // accidentally bring back a closed tab.
+  const row = { seq, expires: now + leaseMs };
+  kept[id] =
+    action === "close"
+      ? { ...row, closed: true }
+      : {
+          ...row,
+          need,
+          artwork: [...new Set(artwork)],
+          opened:
+            action === "open" || !previous?.opened ? now : previous.opened,
+          manual: action === "refresh" ? now : previous?.manual || 0,
+        };
+  return kept;
+}
+
+export function visibleDemand(views, now) {
+  const active = Object.values(views).filter(
+    (v) => !v.closed && v.expires > now,
+  );
+  return {
+    visible: active.length > 0,
+    opened: Math.max(0, ...active.map((v) => v.opened)),
+    manual: Math.max(0, ...active.map((v) => v.manual)),
+    albums: active.some((v) => v.need === "albums"),
+    genres: active.some((v) => v.need === "genres"),
+    artwork: [...new Set(active.flatMap((v) => v.artwork))].slice(0, 128),
+  };
+}
+
+export async function registerView(db, input) {
+  const c = await db.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(
+      "INSERT INTO metadata VALUES('syncViews','{}') ON CONFLICT DO NOTHING",
+    );
+    const {
+      rows: [{ body }],
+    } = await c.query(
+      "SELECT body FROM metadata WHERE key='syncViews' FOR UPDATE",
+    );
+    const next = updateViews(body, input, Date.now());
+    await c.query("UPDATE metadata SET body=$1 WHERE key='syncViews'", [next]);
+    await c.query("NOTIFY wrapped_sync");
+    await c.query("COMMIT");
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
+export function syncStatus(saved, now = Date.now()) {
+  const live = saved?.seenAt > now - 35_000;
+  return {
+    state: live ? saved.state : "offline",
+    connected: live && !!saved.connected,
+    lastSyncedAt: saved?.lastSyncedAt ?? null,
+    updatedAt: saved?.updatedAt ?? null,
+  };
+}
+
+export function handleSync(db, onUpdate) {
+  let latest = 0;
+  return async (req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.setHeader("cache-control", "no-store");
+    try {
+      if (req.method !== "GET" && req.method !== "POST") {
+        res.setHeader("allow", "GET, POST");
+        throw new SubmissionError(405, "Unsupported method.");
+      }
+      if (!db) throw new SubmissionError(404, "Demo mode uses local data.");
+      if (req.method === "POST")
+        await registerView(db, await submission(req, "1", 12 * 1024));
+      const { rows } = await db.query(
+        "SELECT body FROM metadata WHERE key='syncState'",
+      );
+      const status = syncStatus(rows[0]?.body);
+      if (status.updatedAt > latest) {
+        latest = status.updatedAt;
+        onUpdate();
+      }
+      res.end(JSON.stringify(status));
+    } catch (e) {
+      const known = e instanceof SubmissionError;
+      res.statusCode = known ? e.status : 503;
+      res.end(
+        JSON.stringify({
+          error: known ? e.message : "Sync status unavailable.",
+        }),
+      );
+    }
+  };
+}

@@ -305,6 +305,23 @@
 .rr-catalog {
   padding: 16px;
 }
+.rr-completed {
+  margin-bottom: 18px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--wash);
+}
+.rr-completed label {
+  cursor: pointer;
+  min-height: 42px;
+  color: var(--berry);
+}
+.rr-completed input {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--berry);
+}
 .rr-pager button,
 .rr-search button,
 .rr-search input,

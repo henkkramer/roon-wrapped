@@ -38,6 +38,7 @@ type Choice = {
   image: string | null;
   count: number;
   verified: boolean;
+  complete?: number;
 };
 type Picker = Page & { search: string; selected?: string; items: Choice[] };
 type Point = { at: string; track: string; profile: string; evidence: string };
@@ -94,6 +95,7 @@ type Discoveries = Page & {
   }[];
 };
 type Album = Choice & { evidence: string };
+type RunSummary = { completedOnly: boolean; editions: number; runs: number };
 type Journey = {
   source: string;
   verified: string;
@@ -121,7 +123,12 @@ type Result = { asOf: string } & (
   | { panel: "discoveries"; discoveries: Discoveries }
   | {
       panel: "journeys";
-      journeys: { picker: Picker; album?: Album; journey?: Journey };
+      journeys: {
+        picker: Picker;
+        summary: RunSummary;
+        album?: Album;
+        journey?: Journey;
+      };
     }
 );
 type Props = Actions & { data: Result; options: Options };
@@ -134,6 +141,8 @@ const panels = [
 ];
 const num = (n: number) => n.toLocaleString("en-GB");
 const plays = (n: number) => num(n) + (n === 1 ? " play" : " plays");
+const runs = (n: number) =>
+  num(n) + (n === 1 ? " ordered run" : " ordered runs");
 const month = (s: string) =>
   new Date(s + "-01").toLocaleString("en-GB", {
     timeZone: "UTC",
@@ -400,6 +409,7 @@ function Catalog({
                 {albums && item.artist + " · "}
                 {plays(item.count)}
                 {item.verified && " · Verified"}
+                {!!item.complete && " · " + runs(item.complete)}
               </small>
             </span>
           </button>
@@ -688,6 +698,42 @@ function DiscoveriesView({
     </section>
   );
 }
+function CompletedAlbums({
+  summary,
+  setOptions,
+}: {
+  summary: RunSummary;
+  setOptions: Change;
+}) {
+  return (
+    <section className="rr-heading rr-completed">
+      <div aria-live="polite">
+        <h3>
+          {runs(summary.runs)} across {num(summary.editions)}{" "}
+          {summary.editions === 1 ? "edition" : "editions"}
+        </h3>
+        <small>
+          Verified editions with at least two tracks, played from first to last
+          in one session.
+        </small>
+      </div>
+      <label>
+        <input
+          type="checkbox"
+          checked={summary.completedOnly}
+          onChange={(e) =>
+            setOptions({
+              completedOnly: e.target.checked ? "1" : "",
+              recordPage: "",
+              albumId: "",
+            })
+          }
+        />
+        Completed albums only
+      </label>
+    </section>
+  );
+}
 function JourneyView({
   album,
   journey: j,
@@ -809,6 +855,7 @@ export default function Records({ data, setOptions, inspect }: Props) {
                 panel: key,
                 recordSearch: "",
                 recordPage: "",
+                completedOnly: "",
                 artistId: "",
                 albumId: "",
               })
@@ -839,15 +886,21 @@ export default function Records({ data, setOptions, inspect }: Props) {
         />
       )}
       {data.panel === "journeys" && (
-        <Catalog picker={data.journeys.picker} albums setOptions={setOptions}>
-          {data.journeys.album && (
-            <JourneyView
-              album={data.journeys.album}
-              journey={data.journeys.journey}
-              inspect={inspect}
-            />
-          )}
-        </Catalog>
+        <>
+          <CompletedAlbums
+            summary={data.journeys.summary}
+            setOptions={setOptions}
+          />
+          <Catalog picker={data.journeys.picker} albums setOptions={setOptions}>
+            {data.journeys.album && (
+              <JourneyView
+                album={data.journeys.album}
+                journey={data.journeys.journey}
+                inspect={inspect}
+              />
+            )}
+          </Catalog>
+        </>
       )}
     </div>
   );

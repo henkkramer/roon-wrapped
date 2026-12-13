@@ -18,7 +18,22 @@ export function calendar(at) {
 export function prepare(data) {
   const asOf = data.asOf || calendar(Date.now()).day;
   const rows = data.rows
-    .map((r) => ({ ...r, ...calendar(r.at), ms: Date.parse(r.at) }))
+    .map((r) => {
+      // Loom history stamps a play when it finishes. Convert before sorting,
+      // binning or grouping sessions. Keep storage and stable play IDs intact.
+      if (r.source === "Loom" && Number.isFinite(r.seconds) && r.seconds > 0) {
+        const endedAt = r.endedAt ?? r.at;
+        const ms = Date.parse(endedAt) - Math.round(r.seconds * 1000);
+        return {
+          ...r,
+          endedAt,
+          at: new Date(ms).toISOString(),
+          ms,
+          ...calendar(ms),
+        };
+      }
+      return { ...r, ...calendar(r.at), ms: Date.parse(r.at) };
+    })
     .filter((r) => r.day <= asOf)
     .sort((a, b) => a.ms - b.ms || a.id.localeCompare(b.id));
   const revision = createHash("sha256").update(timeZone).update(asOf);

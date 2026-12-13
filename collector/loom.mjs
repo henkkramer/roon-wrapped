@@ -140,7 +140,7 @@ export async function readLoom(socketPath, consume) {
       return rows;
     };
     const get = (start, count) => fetchRows(model, start, count);
-    const libraryKeys = async () => {
+    const libraryKeys = async (shouldYield = () => false) => {
       const ready = () =>
         library &&
         !library.loading &&
@@ -157,6 +157,10 @@ export async function readLoom(socketPath, consume) {
       const keys = new Set(),
         listed = new Set();
       for (let start = 0; start < total; start += 100) {
+        if (shouldYield())
+          throw Object.assign(Error("Library read paused"), {
+            code: "SYNC_PAUSED",
+          });
         const page = await fetchRows(
           "albums",
           start,

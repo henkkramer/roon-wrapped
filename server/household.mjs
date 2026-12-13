@@ -1,11 +1,10 @@
+import {
+  submission,
+  SubmissionError as HouseholdError,
+} from "./submission.mjs";
+export { HouseholdError };
 // Wrapped owns these documents. This module has no connection to the collector.
 const maxSize = 256 * 1024;
-export class HouseholdError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
 function requireValid(value, message = "Invalid submission.") {
   if (!value) throw new HouseholdError(400, message);
 }
@@ -220,43 +219,6 @@ export async function household(store, report, kind, scope, input) {
   return { version: version + 1, value };
 }
 
-async function submission(req) {
-  // Custom header, JSON and same-origin fetch. There is deliberately no CORS opt-in.
-  const origin = req.headers.origin;
-  let same = true;
-  if (origin) {
-    try {
-      const url = new URL(origin);
-      same =
-        ["http:", "https:"].includes(url.protocol) &&
-        url.host === req.headers.host;
-    } catch {
-      same = false;
-    }
-  }
-  if (
-    !same ||
-    (req.headers["sec-fetch-site"] &&
-      req.headers["sec-fetch-site"] !== "same-origin") ||
-    req.headers["x-wrapped"] !== "household" ||
-    req.headers["content-type"]?.split(";")[0] !== "application/json"
-  )
-    throw new HouseholdError(403, "Save from the dashboard on this host.");
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxSize + 1024)
-      throw new HouseholdError(413, "Submission too large.");
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString());
-  } catch {
-    throw new HouseholdError(400, "Invalid submission.");
-  }
-}
-
 export function handleHousehold(store, report) {
   return async (req, res, url) => {
     res.setHeader("content-type", "application/json");
@@ -266,7 +228,10 @@ export function handleHousehold(store, report) {
         res.setHeader("allow", "GET, POST");
         throw new HouseholdError(405, "Unsupported method.");
       }
-      const input = req.method === "POST" ? await submission(req) : undefined;
+      const input =
+        req.method === "POST"
+          ? await submission(req, "household", maxSize + 1024)
+          : undefined;
       const result = await household(
         store,
         report,

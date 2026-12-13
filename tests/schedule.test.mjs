@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectorSettings, scheduleReads } from "../collector/schedule.mjs";
+import {
+  collectorSettings,
+  maintenanceDate,
+  scheduleReads,
+} from "../collector/schedule.mjs";
 import { managedHistory } from "../collector/managed.mjs";
 import { importSource } from "../collector/import.mjs";
 
@@ -57,32 +61,61 @@ test("the reused discovery connection cannot write a different core or profile",
   );
 });
 const defaults = collectorSettings({});
-function fixture(settings = defaults, tasks = {}) {
-  const calls = [];
-  let time = 0;
+
+const day = Date.parse("2026-01-03T11:00:00Z");
+const night = Date.parse("2026-01-04T02:00:00Z");
+function fixture({ time = day, settings = defaults, ...tasks } = {}) {
+  const calls = [],
+    states = [];
   const s = scheduleReads(settings, {
-    history: async () => calls.push("history"),
-    metadata: async ({ limit }) => calls.push("albums " + limit),
+    history: async ({ full }) => {
+      calls.push(full ? "full" : "history");
+      return true;
+    },
+    metadata: async ({ limit, albums, genres }) =>
+      calls.push({ limit, albums, genres }),
+    artwork: async ({ artwork }) => calls.push(artwork),
+    save: async (status) => {
+      states.push(status);
+    },
     ...tasks,
     now: () => time,
   });
   return {
-    calls,
     ...s,
-    at(ms) {
-      time = ms;
-      return s.tick();
+    calls,
+    get status() {
+      return states.at(-1);
+    },
+    open(options = {}) {
+      s.setViews({
+        tab: {
+          opened: time,
+          manual: 0,
+          artwork: [],
+          expires: time + 3600000,
+          ...options,
+        },
+      });
+    },
+    advance(ms) {
+      time += ms;
     },
   };
 }
-
 test("collector defaults are bounded and invalid values cannot create tight polling", () => {
   assert.deepEqual(defaults, {
     historyMs: 30 * minute,
     metadataMs: 15 * minute,
     limit: 4,
+    nightStart: 180,
+    nightMinutes: 60,
   });
   for (const env of [
+    { NIGHTLY_START: "4:00" },
+    { NIGHTLY_START: "24:00" },
+    { NIGHTLY_START: "23:61" },
+    { NIGHTLY_DURATION_MINUTES: "2" },
     { HISTORY_INTERVAL_MINUTES: "0" },
     { HISTORY_INTERVAL_MINUTES: "oops" },
     { METADATA_INTERVAL_MINUTES: "1" },
@@ -95,148 +128,206 @@ test("collector defaults are bounded and invalid values cannot create tight poll
     assert.throws(() => collectorSettings(env));
 });
 
-test("one hour without reliable zone observations has two history cycles and at most four metadata batches", async () => {
+test("idle, unauthorized, closed and expired dashboards perform no Roon reads", async () => {
   const f = fixture();
-  for (let t = 0; t < 60 * minute; t += 10000) await f.at(t);
-  assert.deepEqual(f.calls, [
-    "history",
-    "albums 4",
-    "albums 4",
-    "history",
-    "albums 4",
-    "albums 4",
-  ]);
-});
-
-test("a slow or failed reader does not overlap or create catch-up reads", async () => {
-  let starts = 0;
-  const { promise, resolve } = Promise.withResolvers();
-  const f = fixture(defaults, {
-    history: async () => {
-      starts++;
-      await promise;
-      throw Error("disconnected");
-    },
-  });
-  const job = f.at(10_000);
-  await f.at(40 * minute);
-  assert.equal(starts, 1);
-  assert.deepEqual(f.calls, []);
-  resolve();
-  await assert.rejects(job, /disconnected/);
-  await f.at(40 * minute + 59_999);
-  assert.deepEqual(f.calls, []);
-  await f.at(41 * minute);
-  assert.deepEqual(f.calls, ["albums 4"]);
-  assert.equal(starts, 1);
-});
-
-test("metadata yields to playback and waits for two minutes of quiet", async () => {
-  let inside;
-  const f = fixture(defaults, {
-    metadata: async ({ shouldYield }) => {
-      inside = shouldYield;
-    },
-  });
-  await f.at(10_000);
-  await f.at(2 * minute);
-  assert.equal(inside(), false);
-  f.observe(true);
-  assert.equal(inside(), true);
-  await f.at(4 * minute);
-  assert.equal(inside(), false);
-  const other = fixture();
-  await other.at(10_000);
-  await other.at(90_000);
-  other.observe(true);
-  await other.at(2 * minute);
-  assert.deepEqual(other.calls, ["history"]);
-  await other.at(210_000);
-  assert.deepEqual(other.calls, ["history", "albums 4"]);
-});
-
-test("continuous playback defers history by at most one interval and suppresses metadata", async () => {
-  const f = fixture();
-  for (let t = 0; t <= 60 * minute; t += 10_000) {
-    f.observe(true);
-    await f.at(t);
-  }
-  assert.deepEqual(f.calls, ["history"]);
-});
-
-test("zero metadata interval pauses both artwork and album lookups without disabling history", async () => {
-  const f = fixture(collectorSettings({ METADATA_INTERVAL_MINUTES: "0" }));
-  for (let t = 0; t < 120 * minute; t += 10_000) await f.at(t);
-  assert.deepEqual(f.calls, Array(4).fill("history"));
-});
-
-test("continuous quiet skips redundant profile scans but still reconciles every six hours", async () => {
-  let t = 0,
-    runs = 0;
-  const f = scheduleReads(
-    { ...defaults, metadataMs: 0 },
-    {
-      now: () => t,
-      history: async () => {
-        runs++;
-        return true;
-      },
-    },
-  );
-  for (; t <= 6 * 60 * minute; t += 10000) {
-    f.observe(false);
-    await f.tick();
-  }
-  assert.equal(runs, 1);
+  f.open({ expires: day + 35000 });
+  await f.tick();
+  assert.equal(f.status.state, "offline");
+  f.advance(35000);
   f.observe(false);
   await f.tick();
-  assert.equal(runs, 2);
+  f.open();
+  f.setViews({});
+  await f.tick();
+  f.advance(9 * 60 * minute);
+  await f.tick();
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.status.state, "idle");
 });
-test("new activity after a long quiet period waits for silence and then refreshes", async () => {
-  let t = 0,
-    runs = 0;
-  const f = scheduleReads(
-    { ...defaults, metadataMs: 0 },
-    {
-      now: () => t,
-      history: async () => {
-        runs++;
-        return true;
+test("coalesce view opens, respect freshness and manual cooldown, never poll history on heartbeats", async () => {
+  const f = fixture();
+  f.observe(false);
+  f.open();
+  await Promise.all([f.tick(), f.tick(), f.tick()]);
+  assert.equal(f.status.lastSyncedAt, day);
+  f.advance(5000);
+  f.open();
+  await f.tick();
+  f.open({ manual: day + 5000 });
+  await f.tick();
+  assert.equal(f.status.state, "waiting");
+  assert.deepEqual(f.calls, ["history"]);
+  f.advance(55000);
+  await f.tick();
+  f.advance(31 * minute);
+  await f.tick();
+  assert.deepEqual(f.calls, ["history", "history"]);
+  f.open();
+  await f.tick();
+  assert.deepEqual(f.calls, ["history", "history", "history"]);
+});
+test("observed playback defers even manual sync for two quiet minutes, and new plays invalidate fresh cache on opening", async () => {
+  const f = fixture({ initial: { lastSyncedAt: day - 5000 } });
+  f.observe(true);
+  f.open({ manual: day });
+  await f.tick();
+  assert.equal(f.status.state, "playing");
+  f.advance(10 * minute);
+  await f.tick();
+  f.observe(false);
+  f.advance(119999);
+  await f.tick();
+  assert.deepEqual(f.calls, []);
+  f.advance(1);
+  await f.tick();
+  f.setViews({});
+  f.advance(2000);
+  f.observe(true);
+  f.observe(false);
+  f.advance(2 * minute);
+  await f.tick();
+  assert.deepEqual(f.calls, ["history"]);
+  f.open();
+  await f.tick();
+  assert.deepEqual(f.calls, ["history", "history"]);
+});
+test("a paused read cannot overlap, mark a successful sync, or start a retry while hidden", async () => {
+  for (const reason of ["closed", "expired", "playing", "disconnect"]) {
+    let start, finish;
+    const began = new Promise((resolve) => (start = resolve));
+    const stop = new Promise((resolve) => (finish = resolve));
+    const f = fixture({
+      history: async ({ shouldYield }) => {
+        assert.equal(shouldYield(), false);
+        start();
+        await stop;
+        assert.equal(shouldYield(), true);
+        throw Object.assign(Error(), { code: "SYNC_PAUSED" });
       },
-    },
-  );
-  for (; t <= 120 * minute; t += 10000) {
+    });
+    f.open({ expires: day + 35000 });
     f.observe(false);
+    const running = f.tick();
+    await began;
+    assert.equal(f.status.state, "syncing");
+    if (reason === "playing") f.observe(true);
+    if (reason === "expired") f.advance(35000);
+    if (reason === "disconnect") f.disconnect();
+    if (reason === "closed") f.setViews({});
     await f.tick();
+    finish();
+    await running;
+    assert.ok(!f.status.lastSyncedAt);
+    assert.ok(!f.status.failed);
   }
+});
+test("partial failures retain previous successful sync time, no retries without a new request", async () => {
+  let n = 0;
+  const lastSyncedAt = day - 60 * minute;
+  const f = fixture({
+    initial: { lastSyncedAt },
+    history: async () => ++n === 2,
+  });
+  f.open();
+  f.observe(false);
+  await f.tick();
+  assert.equal(f.status.state, "error");
+  assert.equal(f.status.lastSyncedAt, lastSyncedAt);
+  f.advance(2 * minute);
+  await f.tick();
+  assert.equal(n, 1);
+  f.open();
+  await f.tick();
+  assert.equal(f.status.lastSyncedAt, day + 2 * minute);
+});
+test("metadata and images depend on visible scope, use independent budgets and honor opt out", async () => {
+  for (const off of [false, true]) {
+    const f = fixture({
+      settings: off
+        ? collectorSettings({ METADATA_INTERVAL_MINUTES: "0" })
+        : defaults,
+    });
+    f.observe(false);
+    f.open();
+    await f.tick();
+    f.advance(5000);
+    f.open({ need: "genres", artwork: ["a", "b"] });
+    await f.tick();
+    await f.tick();
+    await f.tick();
+    f.open({ need: "albums" });
+    await f.tick();
+    f.setViews({});
+    f.advance(45 * minute);
+    await f.tick();
+    assert.deepEqual(
+      f.calls,
+      off
+        ? ["history"]
+        : [
+            "history",
+            { limit: 4, albums: false, genres: true },
+            ["a", "b"],
+            { limit: 4, albums: true, genres: false },
+          ],
+    );
+  }
+});
+test("nightly history runs once per local window while quiet, across restarts, unless disabled", async () => {
+  const f = fixture({ time: night - 1 });
+  f.observe(false);
+  await f.tick();
+  f.advance(1);
   f.observe(true);
   await f.tick();
-  assert.equal(runs, 1);
-  for (let i = 0; i < 12; i++) {
-    t += 10000;
-    f.observe(false);
-    await f.tick();
-  }
-  assert.equal(runs, 2);
+  assert.deepEqual(f.calls, []);
+  f.observe(false);
+  f.advance(2 * minute);
+  await f.tick();
+  assert.deepEqual(f.calls, ["full"]);
+  assert.equal(f.status.lastNight, "2026-01-04");
+  const restart = fixture({ time: night + 10 * minute, initial: f.status });
+  restart.observe(false);
+  await restart.tick();
+  assert.deepEqual(restart.calls, []);
+  restart.advance(24 * 60 * minute);
+  await restart.tick();
+  assert.deepEqual(restart.calls, ["full"]);
+  const off = fixture({
+    time: night,
+    settings: collectorSettings({ NIGHTLY_DURATION_MINUTES: "0" }),
+  });
+  off.observe(false);
+  await off.tick();
+  assert.deepEqual(off.calls, []);
 });
-test("failed syncs and gaps in observation keep normal history checks enabled", async () => {
-  for (const gap of [true, false]) {
-    let t = 0,
-      runs = 0;
-    const f = scheduleReads(
-      { ...defaults, metadataMs: 0 },
-      {
-        now: () => t,
-        history: async () => {
-          runs++;
-          return gap;
-        },
-      },
+test("nightly reads stop when the window closes even if a dashboard is visible", async () => {
+  const f = fixture({
+    time: night,
+    history: async ({ shouldYield, full }) => {
+      assert.equal(full, true);
+      assert.equal(f.status.lastNight, "2026-01-04");
+      f.advance(60 * minute);
+      f.open();
+      assert.ok(shouldYield());
+      return false;
+    },
+  });
+  f.observe(false);
+  await f.tick();
+  assert.equal(f.status.failed, true);
+});
+test("overnight windows and the repeated autumn hour belong to the same calendar start date", () => {
+  const window = collectorSettings({ NIGHTLY_START: "23:30" });
+  assert.equal(
+    maintenanceDate(Date.parse("2026-01-03T23:15Z"), window),
+    "2026-01-03",
+  );
+  assert.equal(maintenanceDate(Date.parse("2026-01-03T23:30Z"), window), null);
+  const fall = collectorSettings({ NIGHTLY_START: "02:00" });
+  for (const hour of ["00", "01"])
+    assert.equal(
+      maintenanceDate(Date.parse("2026-10-25T" + hour + ":15Z"), fall),
+      "2026-10-25",
     );
-    for (; t < 31 * minute; t += 10000) {
-      if (!gap || t < minute || t > 2 * minute) f.observe(false);
-      await f.tick();
-    }
-    assert.equal(runs, 2);
-  }
 });

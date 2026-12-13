@@ -110,6 +110,10 @@ function catalog(ctx, opt, albums) {
     query = normalized(search);
   const key = albums ? albumKey : (r) => r.artist;
   const groups = Map.groupBy(ctx.rows, key);
+  const journeys = albums ? journeyIndex(ctx, groups) : null;
+  const summary = albums
+    ? { completedOnly: opt.completedOnly === "1", editions: 0, runs: 0 }
+    : null;
   const choices = [];
   for (const [id, plays] of groups) {
     const r = plays[0],
@@ -122,18 +126,25 @@ function catalog(ctx, opt, albums) {
       )
     )
       continue;
-    const verified = albums && verifiedEdition(ctx, id, plays);
+    const journey = journeys?.get(id);
+    const complete = journey?.list.expected > 1 ? journey.complete.length : 0;
+    if (complete) {
+      summary.editions++;
+      summary.runs += complete;
+    } else if (summary?.completedOnly) continue;
     choices.push({
       id,
       label,
       artist: r.artist,
       image: r.image || null,
       count: plays.length,
-      verified,
+      verified: !!journey,
+      ...(journey?.list.expected > 1 && { complete }),
     });
   }
   choices.sort(
     (a, b) =>
+      (summary?.completedOnly && b.complete - a.complete) ||
       Number(b.verified) - Number(a.verified) ||
       b.count - a.count ||
       a.label.localeCompare(b.label, "en") ||
@@ -151,6 +162,8 @@ function catalog(ctx, opt, albums) {
     picker: { search, ...page, selected: selected?.id },
     selected,
     plays: groups.get(selected?.id),
+    summary,
+    detail: journeys?.get(selected?.id),
   };
 }
 
@@ -321,30 +334,33 @@ function discoveries(ctx, opt) {
   };
 }
 
-function journeys(ctx, opt) {
-  const { picker, selected, plays } = catalog(ctx, opt, true);
-  if (!selected) return { picker };
-  const { id, label } = selected;
-  const album = {
-    ...selected,
-    evidence: ctx.evidence(label + " · selected plays", plays),
-  };
-  if (!selected.verified) return { picker, album };
-  const list = ctx.tracklists.get(id);
-  const heard = Map.groupBy(plays, (p) => p.trackId);
-  const selectedIds = new Set(plays.map((p) => p.id));
-  const complete = [],
-    stops = new Map();
-  let uncertain = 0;
+// Scan sessions once for the whole picker, including the selected detail.
+function journeyIndex(ctx, groups) {
+  const editions = new Map();
+  for (const [id, plays] of groups) {
+    if (!verifiedEdition(ctx, id, plays)) continue;
+    editions.set(id, {
+      list: ctx.tracklists.get(id),
+      complete: [],
+      stops: new Map(),
+      uncertain: 0,
+    });
+  }
+  if (!editions.size) return editions;
+  const selectedIds = new Set(ctx.rows.map((p) => p.id));
   // Sessions are built before filtering. Never splice in a missing song from
   // a different profile, zone, session, edition or filtered-out interlude.
   for (const { rows } of ctx.sessions) {
     for (let i = 0; i < rows.length; i++) {
+      const id = rows[i].albumId;
+      const edition = editions.get(id);
       if (
+        !edition ||
         !selectedIds.has(rows[i].id) ||
-        rows[i].trackId !== list.tracks[0].trackId
+        rows[i].trackId !== edition.list.tracks[0].trackId
       )
         continue;
+      const { list, complete, stops } = edition;
       const run = [];
       let ambiguous = false;
       for (let j = 0; j < list.expected; j++) {
@@ -364,7 +380,7 @@ function journeys(ctx, opt) {
         run.push(r);
       }
       if (ambiguous) {
-        uncertain++;
+        edition.uncertain++;
         continue;
       }
       if (run.length === list.expected) complete.push(run);
@@ -375,8 +391,23 @@ function journeys(ctx, opt) {
       }
     }
   }
+  return editions;
+}
+
+function journeys(ctx, opt) {
+  const { picker, selected, plays, summary, detail } = catalog(ctx, opt, true);
+  if (!selected) return { picker, summary };
+  const { label } = selected;
+  const album = {
+    ...selected,
+    evidence: ctx.evidence(label + " · selected plays", plays),
+  };
+  if (!detail) return { picker, summary, album };
+  const { list, complete, stops, uncertain } = detail;
+  const heard = Map.groupBy(plays, (p) => p.trackId);
   return {
     picker,
+    summary,
     album,
     journey: {
       expected: list.expected,

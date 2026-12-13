@@ -45,6 +45,32 @@ function fixture(rows, filters = {}, asOf = "2026-03-15") {
   return { ctx, ids: (key) => evidence.get(key).map((r) => r.id) };
 }
 
+test("Loom ends become starts before session, calendar and opener selection, without moving other sources", () => {
+  const loom = { source: "Loom" };
+  const rows = [
+    play("intro", "2026-01-05T23:01:00Z", 120, loom),
+    play("long", "2026-01-05T23:41:15Z", 2400, loom),
+    play("last", "2026-01-06T00:01:15Z", 1200, loom),
+    play("next", "2026-01-06T00:05:16Z", 180, loom),
+    play("unknown", "2026-01-06T00:06:00Z", null, loom),
+    play("other", "2026-01-06T00:07:00Z", 300, { source: "Roon History" }),
+  ];
+  const { ctx } = fixture(rows, { to: "2026-01-05" });
+  const s = ctx.sessions[0];
+  assert.equal(s.seconds, 3720);
+  assert.equal(s.rows.length, 3);
+  assert.equal(s.rows[0].at, "2026-01-05T22:59:00.000Z");
+  assert.equal(s.end, Date.parse(rows[2].at));
+  assert.equal(firsts(ctx, { sessionMinutes: 60 }).openers.total, 1);
+  assert.equal(firsts(ctx, { sessionMinutes: 63 }).openers.total, 0);
+  assert.equal(rows[0].at, "2026-01-05T23:01:00.000Z");
+  assert.equal(ctx.all[4].at, rows[4].at);
+  assert.equal(ctx.all[5].at, rows[5].at);
+  assert.deepEqual(
+    prepare({ rows: ctx.all, asOf: "2026-03-15" }).rows,
+    ctx.all,
+  );
+});
 test("sessions partition simultaneous profiles and rooms, merge overlaps and omit transition time", () => {
   const { ctx } = fixture([
     play("b", 0, 300, { profileId: "1", zone: "left" }),
