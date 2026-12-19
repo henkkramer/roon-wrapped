@@ -80,6 +80,14 @@ export async function testSync(browser, local, year) {
       () => document.querySelector('.rankrow img[src*="sample"]').hidden,
     );
 
+    sync.state = "stale";
+    await Promise.all([next("heartbeat"), page.clock.fastForward(10000)]);
+    await page.getByText("Status overdue").waitFor();
+    await page.locator(".sync-help summary").press("Enter");
+    await page.getByText(/hasn’t heard from its collector/).waitFor();
+    assert.equal(await page.getByText("Roon disconnected").count(), 0);
+    await page.locator(".sync-help summary").press("Enter");
+
     sync.state = "playing";
     await Promise.all([next("refresh"), button("Refresh").click()]);
     await page.getByText("Paused for playback").waitFor();

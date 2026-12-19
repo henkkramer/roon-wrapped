@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { prepare } from "../server/core.mjs";
+import { insights } from "../server/insights.mjs";
+import { batch, pressing } from "./crates-fixture.mjs";
 export async function testRecords(browser, local, year) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 820 },
@@ -79,6 +82,9 @@ export async function testRecords(browser, local, year) {
     await ready(".rr-heading select");
     assert.equal(param("cutoff"), "12");
     await ready(".rr-empty");
+    await button("Try one month").tap();
+    await ready(".rr-heading select");
+    assert.equal(param("cutoff"), "1");
     await panel("Discoveries that stuck", ".rr-months");
     await page.getByLabel("Follow-up window").selectOption("90");
     await ready(".rr-months");
@@ -88,7 +94,7 @@ export async function testRecords(browser, local, year) {
     await proof(page.locator(".rr-cohorts .rr-row").first());
     await panel("Album journeys", ".rr-tracklist");
     assert.equal(await page.locator(".rr-tracklist li").count(), 2);
-    const completed = page.getByLabel("Completed albums only");
+    const completed = page.getByLabel("Only albums played in order");
     await completed.tap();
     await ready(".rr-completed input:checked");
     assert.equal(param("completedOnly"), "1");
@@ -99,7 +105,7 @@ export async function testRecords(browser, local, year) {
     await proof(page.locator(".rr-tracklist li button").first());
     await page
       .locator(".rr-catalog .rr-row")
-      .filter({ hasNotText: "Verified" })
+      .filter({ hasNotText: "Tracklist matched" })
       .first()
       .tap();
     await page
@@ -115,6 +121,47 @@ export async function testRecords(browser, local, year) {
     await page.setViewportSize({ width: 1440, height: 960 });
     await fits();
     await panel("Cover calendar", ".rr-active-day");
+    // Test the reason and the evidence independently of the rotating demo.
+    const fixture = prepare({
+      mode: "demo",
+      asOf: "2024-12-31",
+      rows: [
+        ...batch("Split", "2024-03-03", [1, 2, 2, 3]),
+        ...batch("Solo", "2024-03-04"),
+      ],
+      tracklists: new Map([
+        ["Split", pressing("Split", 3)],
+        ["Solo", pressing("Solo", 1)],
+      ]),
+    });
+    await page.route("**/api/insights?**", (route) =>
+      route.fulfill({
+        json: insights(
+          fixture,
+          Object.fromEntries(new URL(route.request().url()).searchParams),
+        ),
+      }),
+    );
+    await page.goto(
+      local +
+        "/?tab=Record+Room&view=records&opt.panel=journeys&year=all&opt.albumId=Split",
+    );
+    await ready(".rr-attempt");
+    assert.match(
+      await page.locator(".rr-attempt").innerText(),
+      /Track 2 appears twice/,
+    );
+    await proof(page.locator(".rr-attempt button"), 4);
+    await page
+      .locator(".rr-catalog .rr-row")
+      .filter({ hasText: "Solo" })
+      .click();
+    await ready(".rr-detail .rr-box");
+    await page
+      .getByText("One recorded play", { exact: false })
+      .first()
+      .waitFor();
+    assert.equal(await page.locator(".rr-runs").count(), 0);
     assert.deepEqual(errors, []);
     console.log(
       "Passed Record Room calendar, artist search, cutoff, discovery windows, ordered album sequences, unavailable editions, mobile and evidence.",

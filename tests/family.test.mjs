@@ -58,7 +58,9 @@ test("37 deals exactly one false statement, two true statements and reproducible
           Number(plays[1])
         );
       }
-      const [, left, right] = feedback.match(/ · (\d+) \/ .* · (\d+)$/);
+      const [, left, right] = feedback.match(
+        / had (\d+) plays?\. .* had (\d+)\.$/,
+      );
       assert.equal(Number(left) + Number(right), evidenceRows.length);
       assert.notEqual(left, right);
       return Number(left) > Number(right);
@@ -262,4 +264,23 @@ test("family panels handle empty periods and malformed panel selectors", () => {
   assert.equal(run([], "chart").chart.songs.length, 0);
   assert.equal(run([], "scrapbook").scrapbook.total, 0);
   assert.ok(run([], "trophies").trophies.every((t) => !t.records.length));
+});
+
+test("47 simultaneous trophy holders share the award and unnamed artists cannot win it", () => {
+  const rows = [
+    play("z", "2024-01-03", 1),
+    play("a", "2024-01-03", 2, { profile: "Jo" }),
+    play("b", "2024-01-03", 3, { artist: "Unknown artist" }),
+  ];
+  const winner = run(rows, "trophies").trophies[1].records[0];
+  assert.equal(winner.profile, "Alex & Jo");
+  assert.equal(winner.score, 1);
+  assert.deepEqual(winner.evidence.sort(), ["a", "z"]);
+});
+test("37 explain primary genres on relevant answers only", () => {
+  const { rounds } = run(library, "truths");
+  const choices = rounds.flatMap((r) => r.choices);
+  assert.ok(choices.some((c) => c.genre));
+  for (const choice of choices)
+    assert.equal(Boolean(choice.genre), choice.label.includes("Style "));
 });

@@ -97,7 +97,9 @@ function sum(slots: ListeningStats[]): ListeningStats {
 function format(stats: ListeningStats, measure: Measure) {
   if (measure === "plays")
     return number(stats.plays) + (stats.plays === 1 ? " play" : " plays");
-  return stats.plays && !stats.known ? "Unmeasured" : time(stats.seconds);
+  return stats.plays && !stats.known && !stats.seconds
+    ? "Unmeasured"
+    : time(stats.seconds);
 }
 function details(slot: ListeningStats) {
   return format(slot, "plays") + ", " + format(slot, "seconds");
@@ -147,143 +149,176 @@ function CartWheel({
     ? current.name + ", " + details(summary)
     : "No recorded " + (measure === "seconds" ? "time" : "plays");
   return (
-    <div className="cart-figure" data-unit={unit}>
-      <svg
-        viewBox="-310 -310 620 620"
-        role={mini ? undefined : "group"}
-        aria-hidden={mini || undefined}
-        aria-label={mini ? undefined : chart.title + " by weekday and " + unit}
-        onPointerLeave={mini ? undefined : () => setPreview(undefined)}
-      >
-        <circle r="171" fill="#262635" stroke="#424153" />
-        {[212, 254, 296].map((r) => (
-          <circle
-            key={r}
-            r={r}
-            fill="none"
-            stroke="#514e63"
-            strokeDasharray="1 5"
-            strokeLinecap="round"
-          />
-        ))}
-        {sectors.map((sector, i) => {
-          const start = i * step,
-            mid = start + step / 2;
-          const [x, y] = point(mid, 152);
-          const rotate = mid > 90 && mid < 270 ? mid - 180 : mid;
-          const total = totals[i];
-          const focused = selected === i && visible;
-          const label = sector.name + ", " + details(total);
-          const openPeriod = () =>
-            open?.({
-              ...sector.filters,
-              ...(weekday === undefined ? {} : { weekday: String(weekday) }),
-            });
-          const populated = sector.slots.flatMap((s, d) =>
-            s.plays ? [d] : [],
-          );
-          const bars =
-            weekday !== undefined
-              ? [weekday]
-              : unit === "day"
-                ? populated
-                : [0, 1, 2, 3, 4, 5, 6];
-          const width = (step - 1) / Math.max(1, bars.length);
-          return (
-            <g key={i} className="cart-sector">
-              <path
-                className="cart-label"
-                d={arc(start + 0.15, start + step - 0.15, 132, 171)}
-                fill={focused ? "#57536a" : total.plays ? "#373747" : "#2d2c3b"}
-                {...(!mini && {
-                  role: "button",
-                  "aria-label": label,
-                  tabIndex: 0,
-                  onPointerEnter: () => setPreview({ sector: i }),
-                  onPointerLeave: () => setPreview(undefined),
-                  onFocus: () => setPreview({ sector: i }),
-                  onBlur: () => setPreview(undefined),
-                  onClick: openPeriod,
-                  onKeyDown: (event: React.KeyboardEvent) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      openPeriod();
-                    }
-                  },
-                })}
-              />
-              {(!mini || !clock || i % 3 === 0) && (
-                <text
-                  x={x}
-                  y={y}
-                  transform={`rotate(${rotate} ${x} ${y})`}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill={total.plays ? "#faf7f1" : "#a19cad"}
-                  fontSize={mini ? 19 : 15}
-                  letterSpacing={clock ? 0 : 1}
-                >
-                  {sector.label.toUpperCase()}
-                </text>
-              )}
-              {bars.map((d, j) => {
-                const s = sector.slots[d];
-                const a = start + 0.5 + width * j,
-                  b = a + width;
-                const size = (124 * s[measure]) / maximum;
-                if (!size) return null;
-                const bright = highlight === undefined || highlight === d;
-                const hover = preview?.sector === i && preview.day === d;
-                const name = days[d] + " " + sector.name + ", " + details(s);
-                return (
-                  <g key={d} opacity={bright ? 1 : 0.25}>
-                    <path
-                      className="cart-bar"
-                      fill={colours[d]}
-                      stroke={hover ? "white" : "none"}
-                      d={arc(a + 0.08, b - 0.08, 175, 175 + size)}
-                    />
-                    {!mini && (
+    <>
+      <div className="cart-figure" data-unit={unit}>
+        <svg
+          viewBox="-310 -310 620 620"
+          role={mini ? undefined : "group"}
+          aria-hidden={mini || undefined}
+          aria-label={
+            mini ? undefined : chart.title + " by weekday and " + unit
+          }
+          onPointerLeave={mini ? undefined : () => setPreview(undefined)}
+        >
+          <circle r="171" fill="#262635" stroke="#424153" />
+          {[212, 254, 296].map((r) => (
+            <circle
+              key={r}
+              r={r}
+              fill="none"
+              stroke="#514e63"
+              strokeDasharray="1 5"
+              strokeLinecap="round"
+            />
+          ))}
+          {sectors.map((sector, i) => {
+            const start = i * step,
+              mid = start + step / 2;
+            const [x, y] = point(mid, 152);
+            const rotate = mid > 90 && mid < 270 ? mid - 180 : mid;
+            const total = totals[i];
+            const focused = selected === i && visible;
+            const label = sector.name + ", " + details(total);
+            const openPeriod = () =>
+              open?.({
+                ...sector.filters,
+                ...(weekday === undefined ? {} : { weekday: String(weekday) }),
+              });
+            const populated = sector.slots.flatMap((s, d) =>
+              s.plays || s.seconds ? [d] : [],
+            );
+            const bars =
+              weekday !== undefined
+                ? [weekday]
+                : unit === "day"
+                  ? populated
+                  : [0, 1, 2, 3, 4, 5, 6];
+            const width = (step - 1) / Math.max(1, bars.length);
+            return (
+              <g key={i} className="cart-sector">
+                <path
+                  className="cart-label"
+                  d={arc(start + 0.15, start + step - 0.15, 132, 171)}
+                  fill={
+                    focused ? "#57536a" : total.plays ? "#373747" : "#2d2c3b"
+                  }
+                  {...(!mini && {
+                    role: "button",
+                    "aria-label": label,
+                    tabIndex: 0,
+                    onPointerEnter: () => setPreview({ sector: i }),
+                    onPointerLeave: () => setPreview(undefined),
+                    onFocus: () => setPreview({ sector: i }),
+                    onBlur: () => setPreview(undefined),
+                    onClick: openPeriod,
+                    onKeyDown: (event: React.KeyboardEvent) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        openPeriod();
+                      }
+                    },
+                  })}
+                />
+                {(!mini || !clock || i % 3 === 0) && (
+                  <text
+                    x={x}
+                    y={y}
+                    transform={`rotate(${rotate} ${x} ${y})`}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={total.plays ? "#faf7f1" : "#a19cad"}
+                    fontSize={mini ? 19 : 15}
+                    letterSpacing={clock ? 0 : 1}
+                  >
+                    {sector.label.toUpperCase()}
+                  </text>
+                )}
+                {bars.map((d, j) => {
+                  const s = sector.slots[d];
+                  const a = start + 0.5 + width * j,
+                    b = a + width;
+                  const size = (124 * s[measure]) / maximum;
+                  if (!size) return null;
+                  const bright = highlight === undefined || highlight === d;
+                  const hover = preview?.sector === i && preview.day === d;
+                  const name = days[d] + " " + sector.name + ", " + details(s);
+                  return (
+                    <g key={d} opacity={bright ? 1 : 0.25}>
                       <path
-                        className="cart-hit"
-                        role="button"
-                        aria-label={name}
-                        d={arc(a, b, 173, 175 + Math.max(12, size + 3))}
-                        fill="transparent"
-                        onPointerEnter={() => setPreview({ sector: i, day: d })}
-                        onPointerLeave={() => setPreview(undefined)}
-                        onClick={() =>
-                          open({ ...sector.filters, weekday: String(d) })
-                        }
+                        className="cart-bar"
+                        fill={colours[d]}
+                        stroke={hover ? "white" : "none"}
+                        d={arc(a + 0.08, b - 0.08, 175, 175 + size)}
                       />
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-          );
-        })}
-      </svg>
-      <div className="cart-center" aria-label={description}>
-        <span>
-          {preview
-            ? day === undefined
-              ? "All days"
-              : weekdays[day]
-            : (day === undefined ? "" : days[day] + " · ") + "Peak " + unit}
-        </span>
-        <strong>
-          {visible ? (unit === "week" ? current.label : current.name) : "—"}
-        </strong>
-        <i />
-        <b>{visible ? format(summary, measure) : description}</b>
-        {!mini && visible && (
-          <small>
-            {format(summary, measure === "seconds" ? "plays" : "seconds")}
-          </small>
-        )}
+                      {!mini && (
+                        <path
+                          className="cart-hit"
+                          role="button"
+                          aria-label={name}
+                          d={arc(a, b, 173, 175 + Math.max(12, size + 3))}
+                          fill="transparent"
+                          onPointerEnter={() =>
+                            setPreview({ sector: i, day: d })
+                          }
+                          onPointerLeave={() => setPreview(undefined)}
+                          onClick={() =>
+                            open({ ...sector.filters, weekday: String(d) })
+                          }
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
+        </svg>
+        <div className="cart-center" aria-label={description}>
+          <span>
+            {preview
+              ? day === undefined
+                ? "All days"
+                : weekdays[day]
+              : (day === undefined ? "" : days[day] + " · ") + "Peak " + unit}
+          </span>
+          <strong>
+            {visible ? (unit === "week" ? current.label : current.name) : "—"}
+          </strong>
+          <i />
+          <b>{visible ? format(summary, measure) : description}</b>
+          {!mini && visible && (
+            <small>
+              {format(summary, measure === "seconds" ? "plays" : "seconds")}
+            </small>
+          )}
+        </div>
       </div>
-    </div>
+      {!mini && (
+        <details className="chart-list">
+          <summary>Show {unit} values</summary>
+          <div>
+            {sectors.map((sector, i) => (
+              <button
+                type="button"
+                key={sector.name}
+                onClick={() =>
+                  open({
+                    ...sector.filters,
+                    ...(weekday === undefined
+                      ? {}
+                      : { weekday: String(weekday) }),
+                  })
+                }
+                disabled={!totals[i].seconds && !totals[i].plays}
+              >
+                <span>{sector.name}</span>
+                <b>{format(totals[i], measure)} ↗</b>
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -345,7 +380,12 @@ export function CartWheels({
               measure={measure}
               weekday={weekday}
               highlight={weekday === undefined ? highlight : undefined}
-              open={open}
+              open={(filters) =>
+                open({
+                  ...filters,
+                  timeline: measure === "seconds" ? "time" : "",
+                })
+              }
             />
           </section>
         ))}
@@ -392,8 +432,9 @@ export function CartWheels({
         </div>
       )}
       <p className="cart-hint">
-        Select a label for the whole period or a colored bar for a weekday.
-        Plays are grouped by their start time.
+        Select a label for the whole period or a colored bar for a weekday. Each
+        play counts once when it starts. Listening time is divided across the
+        hours it spans.
       </p>
     </section>
   );

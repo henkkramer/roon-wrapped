@@ -2,11 +2,14 @@ import {
   albumKey,
   dayMs,
   hasRelease,
+  hasArtist,
   matches,
   maxBy,
   measures,
 } from "./core.mjs";
 import { calendarDay, primaryGenre } from "./atlas.mjs";
+import { halves, previous, wholeYear } from "./trends.mjs";
+import { listeningSlices, mergeSlices } from "./hours.mjs";
 import { timeZone } from "./timezone.mjs";
 
 export const patternOptions = [
@@ -18,6 +21,8 @@ export const patternOptions = [
   "threshold",
   "page",
   "pending",
+  "baseline",
+  "night",
   "search",
 ];
 const datePlus = (day, n) =>
@@ -71,10 +76,14 @@ function outsideDates(ctx) {
     ctx.filters;
   return filters;
 }
+function slices(ctx, filters = ctx.filters) {
+  return listeningSlices({ rows: ctx.all, asOf: ctx.asOf }, filters);
+}
 function week(ctx) {
-  const groups = Map.groupBy(ctx.rows, (r) => 24 * r.weekday + r.hour);
+  const rowsInRange = slices(ctx);
+  const groups = Map.groupBy(rowsInRange, (r) => 24 * r.weekday + r.hour);
   const slots = series(168, (i) => {
-    const rows = groups.get(i) || [];
+    const rows = mergeSlices(groups.get(i) || []);
     return {
       ...summary(
         ctx,
@@ -85,20 +94,43 @@ function week(ctx) {
           ":00",
         rows,
       ),
+      starts: rows.filter((r) => r.first).length,
       weeks: new Set(rows.map((r) => r.weekStart)).size,
     };
   });
-  return { slots, weeks: new Set(ctx.rows.map((r) => r.weekStart)).size };
+  return { slots, weeks: new Set(rowsInRange.map((r) => r.weekStart)).size };
 }
 
 const minuteFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone,
   minute: "2-digit",
 });
-function owl(ctx) {
-  const first = group(started(ctx), (s) => s.rows[0].day).map(
-    ([, s]) => s[0].rows[0],
-  );
+function owl(ctx, o) {
+  const night = value(o.night, 18, 23, 22);
+  const timed = slices(ctx).filter((r) => r.seconds > 0);
+  const profiles = group(timed, (r) => r.profile).map(([profile, list]) => ({
+    profile,
+    months: group(list, month).map(([label, rows]) => {
+      const late = rows.filter((r) => r.hour >= night || r.hour < 4);
+      const total = measures(rows).seconds;
+      const seconds = measures(late).seconds;
+      return {
+        label,
+        total,
+        seconds,
+        share: seconds / total,
+        evidence: proof(
+          ctx,
+          profile + " · night hours · " + label,
+          mergeSlices(late),
+        ),
+      };
+    }),
+  }));
+  const first = group(started(ctx), (s) => {
+    const r = s.rows[0];
+    return r.hour < 4 ? datePlus(r.day, -1) : r.day;
+  }).map(([day, s]) => ({ ...s[0].rows[0], ...calendarDay(day) }));
   const months = group(first, month).map(([label, rows]) => ({
     label,
     splits: [
@@ -107,7 +139,11 @@ function owl(ctx) {
       rows.filter((r) => r.weekday >= 5),
     ].map((list, i) => {
       const times = list
-        .map((r) => r.hour * 60 + Number(minuteFormat.format(r.ms)))
+        .map(
+          (r) =>
+            (r.hour < 4 ? r.hour + 24 : r.hour) * 60 +
+            Number(minuteFormat.format(r.ms)),
+        )
         .sort((a, b) => a - b);
       return list.length
         ? {
@@ -121,7 +157,7 @@ function owl(ctx) {
         : null;
     }),
   }));
-  return { months };
+  return { months, profiles, night };
 }
 
 function midnight(ctx, o) {
@@ -165,11 +201,29 @@ function midnight(ctx, o) {
         Math.abs(b.a.seconds - b.b.seconds) -
           Math.abs(a.a.seconds - a.b.seconds) || b.label.localeCompare(a.label),
     );
-  return { cut, peaks, busiest, ...page(changes, o, (x) => x) };
+  return {
+    cut,
+    peaks,
+    busiest,
+    ...page(changes, o, (x) => {
+      const out = dates.get(x.label)[0].filter((r) => r.hour < cut);
+      const incoming = dates.get(x.label)[1].filter((r) => r.day !== x.label);
+      return {
+        ...x,
+        before: datePlus(x.label, -1),
+        after: datePlus(x.label, 1),
+        out: proof(ctx, x.label + " → " + datePlus(x.label, -1), out),
+        incoming: proof(ctx, datePlus(x.label, 1) + " → " + x.label, incoming),
+      };
+    }),
+  };
 }
 
 function flow(ctx, o) {
-  const scope = new Set(ctx.rows),
+  // Retain every real neighbour. The origin genre constrains the displayed
+  // paths, but not the destination or the baseline for expected counts.
+  const { primaryGenre: origin, genre, ...filters } = ctx.filters;
+  const scope = new Set(ctx.history.filter((r) => matches(r, filters))),
     next = new Map(),
     edges = new Map();
   let total = 0;
@@ -198,7 +252,10 @@ function flow(ctx, o) {
   const sources = [...edges]
     .sort((a, b) => b[1].length - a[1].length)
     .map(([name]) => name);
-  const source = edges.has(o.source) ? o.source : "";
+  const requested = origin || (genre !== "all" ? genre : "") || "";
+  const source =
+    o.source === "all" ? "" : edges.has(o.source) ? o.source : requested;
+  if (source && !sources.includes(source)) sources.unshift(source);
   const links = [...edges]
     .filter(([name]) => !source || source === name)
     .flatMap(([from, pairs]) =>
@@ -216,11 +273,10 @@ function flow(ctx, o) {
         };
       }),
     );
-  return { source, sources, total, links };
+  return { source, sources, total, links, requested };
 }
 
-const named = (r) =>
-  r.artist && r.artist !== "Unknown artist" && r.artist !== "Unknown";
+const named = hasArtist;
 function discovery(ctx) {
   const debut = new Set(
     group(ctx.history.filter(named), (r) => r.artist).map(
@@ -243,7 +299,11 @@ function discovery(ctx) {
       ),
     };
   });
-  return { hours, excluded: ctx.rows.filter((r) => !named(r)).length };
+  return {
+    hours,
+    household: !ctx.filters.profile || ctx.filters.profile === "all",
+    excluded: ctx.rows.filter((r) => !named(r)).length,
+  };
 }
 
 function artistCounts(rows) {
@@ -384,7 +444,8 @@ function affinity(ctx, o) {
       };
     })
     .sort((a, b) => b.plays.length - a.plays.length);
-  const pending = albums.filter((x) => x.age < 90).length;
+  const isPending = (x) => days(x.start, ctx.asOf) < 90;
+  const pending = albums.filter(isPending).length;
   const partial =
     o.pending === "1" || (o.pending !== "0" && pending === albums.length);
   return {
@@ -392,27 +453,36 @@ function affinity(ctx, o) {
     pending,
     complete: albums.length - pending,
     ...page(
-      albums.filter((x) => partial === x.age < 90),
+      albums.filter((x) => partial === isPending(x)),
       o,
       ({ label, start, plays, age }) => {
         const increments = series(age, () => 0);
         for (const r of plays) increments[days(start, r.day)]++;
         const early = sum(increments.slice(0, 7)),
           late = sum(increments.slice(30));
-        const kind =
-          age < 90
-            ? "In progress"
-            : early >= 3 && early >= plays.length / 2
+        const active = increments.filter((n) => n > 0).length,
+          returned = increments.findIndex((n, i) => i > 0 && n > 0);
+        const kind = isPending({ start })
+          ? "In progress"
+          : active === 1
+            ? "One listening date"
+            : active >= 3 &&
+                returned < 7 &&
+                early >= 3 &&
+                early >= plays.length / 2
               ? "Instant favorite"
-              : late >= 3 && late > (plays.length - late) * 2
+              : active >= 3 && late >= 3 && late > (plays.length - late) * 2
                 ? "Slow burner"
-                : "Other";
+                : "Returned";
         let count = 0;
         return {
           label,
           start,
           age,
           kind,
+          active,
+          returned: returned < 0 ? null : returned,
+          firstDay: increments[0],
           early,
           late,
           curve: increments.map((n) => (count += n)),
@@ -428,10 +498,17 @@ function unusual(ctx, o) {
   const history = ctx.history.filter(
     (r) => matches(r, filters) && r.seconds > 0,
   );
-  const byDay = Map.groupBy(history, (r) => r.day);
+  const byDay = Map.groupBy(
+    slices(ctx, filters).filter((r) => r.seconds > 0),
+    (r) => r.day,
+  );
   const sessions = Map.groupBy(started(ctx, history), (s) => s.rows[0].day);
   const dates = [
-    ...new Set(ctx.rows.filter((r) => r.seconds > 0).map((r) => r.day)),
+    ...new Set(
+      ctx.rows
+        .filter((r) => r.seconds > 0 && r.day < ctx.asOf)
+        .map((r) => r.day),
+    ),
   ].reverse();
   const date = dates.includes(o.date)
     ? o.date
@@ -447,7 +524,10 @@ function unusual(ctx, o) {
       ...group(plays, (r) => String(r.hour).padStart(2, "0") + ":00"),
       ...group(plays, (r) => "Genre · " + primaryGenre(r)),
     ])
-      metrics.set(key, { rows: list, seconds: measures(list).seconds });
+      metrics.set(key, {
+        rows: mergeSlices(list),
+        seconds: measures(list).seconds,
+      });
     const active = sessions.get(day);
     if (active)
       metrics.set("Mean session", {
@@ -494,45 +574,59 @@ function unusual(ctx, o) {
   return { date, dates, comparisons, covered: true };
 }
 
-function growth(ctx) {
+function growth(ctx, o) {
   const all =
     ctx.filters.year === "all" &&
     !ctx.filters.from &&
     !ctx.filters.to &&
     !ctx.filters.atlasWeek &&
     !ctx.filters.atlasDay;
-  const length = Math.floor((days(ctx.from, ctx.to) + 1) / (all ? 2 : 1));
-  if (length < 1) return { sides: [], parts: [] };
-  const from = datePlus(ctx.to, 1 - length);
+  const range = all ? halves(ctx.history[0]?.day ?? ctx.from, ctx.to) : null;
+  if ((all && !range) || ctx.to < ctx.from) return { sides: [], parts: [] };
+  const selectedRange = range
+    ? { from: range.bFrom, to: range.bTo }
+    : { from: ctx.from, to: ctx.to };
+  const length = days(selectedRange.from, selectedRange.to) + 1;
+  const equal = o.baseline === "equal";
+  const priorRange = range
+    ? { from: range.aFrom, to: range.aTo }
+    : equal
+      ? {
+          from: datePlus(selectedRange.from, -length),
+          to: datePlus(selectedRange.from, -1),
+        }
+      : previous(selectedRange, wholeYear(ctx.filters));
   const filters = outsideDates(ctx);
-  const sides = [-1, 0].map((i) => {
-    const start = datePlus(from, i * length),
-      end = datePlus(start, length - 1);
-    const rows = all
-      ? ctx.rows
-      : i === 0
-        ? ctx.rows
-        : ctx.history.filter((r) => matches(r, filters));
-    const sessions = started(
-      ctx,
-      rows.filter((r) => r.day >= start && r.day <= end),
-    );
-    const active = new Set(sessions.map((s) => s.rows[0].day)).size,
-      seconds = sum(sessions.map((s) => s.seconds));
-    return {
-      start,
-      end,
-      active,
-      seconds,
-      n: sessions.length,
-      partial: !ctx.history.length || ctx.history[0].day > start,
-      evidence: proof(
+  const sides = [priorRange, selectedRange].map(
+    ({ from: start, to: end }, i) => {
+      const rows =
+        all || i === 1
+          ? ctx.rows
+          : ctx.history.filter((r) => matches(r, filters));
+      const sessions = started(
         ctx,
-        start + " to " + end,
-        sessions.flatMap((s) => s.rows),
-      ),
-    };
-  });
+        rows.filter((r) => r.day >= start && r.day <= end),
+      );
+      const active = new Set(sessions.map((s) => s.rows[0].day)).size,
+        seconds = sum(sessions.map((s) => s.seconds));
+      return {
+        start,
+        end,
+        active,
+        seconds,
+        n: sessions.length,
+        partial: !ctx.history.length || ctx.history[0].day > start,
+        covered: !!ctx.history.length && ctx.history[0].day <= end,
+        evidence: proof(
+          ctx,
+          start + " to " + end,
+          sessions.flatMap((s) => s.rows),
+        ),
+      };
+    },
+  );
+  if (!sides.every((s) => s.covered))
+    return { all, length, equal, sides, parts: [] };
   const [a, b] = sides;
   // Standard sequential decomposition. With an empty period hold the rates
   // of the populated side constant and attribute the shift to active days.
@@ -542,6 +636,7 @@ function growth(ctx) {
     frequencyLevel = b.n * duration;
   return {
     all,
+    equal,
     length,
     sides,
     parts: [
@@ -577,7 +672,9 @@ function totals(rows) {
   return { listener, union };
 }
 function parallel(ctx, o) {
-  const rows = ctx.rows.filter((r) => r.seconds > 0);
+  const rows = slices(ctx)
+    .filter((r) => r.seconds > 0)
+    .sort((a, b) => a.ms - b.ms);
   const days = group(rows, (r) => r.day).map(([label, rows]) => ({
     label,
     rows,
@@ -592,18 +689,22 @@ function parallel(ctx, o) {
       return {
         profile,
         seconds: lengthOf(merged),
-        evidence: proof(ctx, profile + " · " + day.label, list),
+        evidence: proof(ctx, profile + " · " + day.label, mergeSlices(list)),
         bars: merged.map(({ start, end, rows }) => ({
           start,
           end,
-          evidence: proof(ctx, profile + " · " + rows[0].track, rows),
+          evidence: proof(
+            ctx,
+            profile + " · " + rows[0].track,
+            mergeSlices(rows),
+          ),
         })),
       };
     },
   );
   return {
     ...totals(rows),
-    evidence: proof(ctx, "Timed plays", rows),
+    evidence: proof(ctx, "Timed plays", mergeSlices(rows)),
     dates: days.map((d) => d.label).reverse(),
     day: day && { label: day.label, listener: day.listener, union: day.union },
     lines,
@@ -616,6 +717,15 @@ function lasting(ctx, o) {
     : "artist";
   const scoped = started(ctx);
   const longest = maxBy(scoped, (s) => s.seconds);
+  const last = longest?.rows.at(-1);
+  const next =
+    last &&
+    ctx.history.find(
+      (r) =>
+        r.ms > last.ms &&
+        (r.profileId ?? r.profile) === (last.profileId ?? last.profile) &&
+        (r.zone ?? null) === (last.zone ?? null),
+    );
   const curve = (label, sessions) =>
     [0, 15, 30, 60, 90, 120, 180].map((minutes) => {
       const hits = sessions.filter((s) => s.seconds >= minutes * 60);
@@ -658,6 +768,14 @@ function lasting(ctx, o) {
       profile: longest.rows[0].profile,
       seconds: longest.seconds,
       plays: longest.rows.length,
+      finalTrack: last.track,
+      end: new Date(longest.end).toISOString(),
+      next: next
+        ? {
+            gap: Math.max(0, (next.ms - longest.end) / 1000),
+            measured: next.seconds != null,
+          }
+        : null,
       evidence: proof(ctx, "Longest session", longest.rows),
     },
     tied: scoped.filter((s) => s.tied).length,
@@ -705,6 +823,7 @@ function gaps(ctx, o) {
         const matches = groups.get(i) || [];
         return {
           n: matches.length,
+          outside: matches.filter((e) => !scope.has(e.prior)).length,
           evidence: proof(ctx, label + " · repeat interval " + (i + 1), [
             ...new Set(matches.flatMap((e) => [e.prior, e.r])),
           ]),
@@ -732,10 +851,8 @@ function gaps(ctx, o) {
 
 function rotation(ctx, o) {
   const threshold = value(o.threshold, 1, 100, 50);
-  const months = group(
-    ctx.rows.filter((r) => r.seconds > 0),
-    month,
-  ).map(([label, list]) => {
+  const timed = ctx.rows.filter((r) => r.seconds > 0);
+  const months = group(timed.filter(hasArtist), month).map(([label, list]) => {
     const sorted = group(list, (r) => r.artist)
       .map(([name, plays]) => ({
         name,
@@ -757,6 +874,7 @@ function rotation(ctx, o) {
       total,
       cumulative,
       count,
+      before: cumulative - chosen.at(-1).seconds,
       artists: sorted.length,
       evidence: proof(
         ctx,
@@ -769,6 +887,7 @@ function rotation(ctx, o) {
   const selected = months.find((m) => m.label === o.date) || months.at(-1);
   return {
     threshold,
+    excluded: timed.filter((r) => !hasArtist(r)).length,
     months: months.map(({ chosen, ...m }) => m),
     selected: selected?.label,
     artists: (selected?.chosen || []).map((x) => ({
@@ -848,7 +967,7 @@ function eras(ctx, o) {
   const years = o.dimension === "year";
   const rows = ctx.rows.filter(hasRelease);
   const key = (r) => (years ? r.release : Math.floor(r.release / 10) * 10);
-  const columns = [...new Set(rows.map((r) => r.year))];
+  const columns = [...new Set(ctx.rows.map((r) => r.year))];
   const entries = group(rows, key)
     .sort((a, b) => b[0] - a[0])
     .map(([release, list]) => {
@@ -862,7 +981,17 @@ function eras(ctx, o) {
         ),
       };
     });
-  return { years, columns, entries, excluded: ctx.rows.length - rows.length };
+  return {
+    years,
+    columns,
+    entries,
+    excluded: ctx.rows.length - rows.length,
+    undated: proof(
+      ctx,
+      "Missing release dates",
+      ctx.rows.filter((r) => !hasRelease(r)),
+    ),
+  };
 }
 
 const reports = {

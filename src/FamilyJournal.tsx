@@ -11,7 +11,7 @@ type Track = {
   detail: string;
   album: string;
   count: number;
-  evidence: string;
+  evidence?: string;
 };
 export type ChartData = {
   year: string;
@@ -43,33 +43,56 @@ function ChartResults({
   inspect,
 }: {
   songs: Map<string, Track>;
-  results: { trackId: string; points: number; topVotes: string[] }[];
+  results: {
+    trackId: string;
+    points: number;
+    topVotes: string[];
+    rank?: number;
+  }[];
   inspect: Inspect;
 }) {
   const [shown, setShown] = useState(1);
-  const index = Math.max(0, results.length - shown);
-  const current = results[index];
-  if (!current) return <p>No songs in this countdown.</p>;
-  const track = songs.get(current.trackId);
+  // Legacy charts did not store ranks. Retain their published order.
+  const groups: [number, typeof results][] = [];
+  results.forEach((song, i) => {
+    const rank = song.rank ?? i + 1,
+      previous = groups.at(-1);
+    if (previous?.[0] === rank) previous[1].push(song);
+    else groups.push([rank, [song]]);
+  });
+  const index = Math.max(0, groups.length - shown);
+  if (!groups.length) return <p>No songs in this countdown.</p>;
+  const [rank, leaders] = groups[index];
   return (
     <>
       <div className="fn-countdown">
         <div aria-live="polite">
           <small className="eyebrow">
-            {index ? "Counting down" : "The family favourite"}
+            {index
+              ? "Counting down"
+              : leaders.length > 1
+                ? "Joint family favourites"
+                : "The family favourite"}
           </small>
-          <strong>#{index + 1}</strong>
-          <h2>{track?.label || "Song unavailable"}</h2>
-          <p>
-            {track?.detail} · {current.points} points
-          </p>
-          {!index && (
-            <p>
-              {current.topVotes.length
-                ? "First choice of " + current.topVotes.join(", ")
-                : "This song won without a single first-place vote."}
-            </p>
-          )}
+          <strong>#{rank}</strong>
+          {leaders.map((current) => {
+            const track = songs.get(current.trackId);
+            return (
+              <React.Fragment key={current.trackId}>
+                <h2>{track?.label || "Song unavailable"}</h2>
+                <p>
+                  {track?.detail} · {current.points} points
+                </p>
+                {!index && (
+                  <p>
+                    {current.topVotes.length
+                      ? "First choice of " + current.topVotes.join(", ")
+                      : "This song won without a single first-place vote."}
+                  </p>
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
         <div className="fn-controls">
           {index > 0 && (
@@ -78,11 +101,11 @@ function ChartResults({
                 className="fn-primary"
                 onClick={() => setShown(shown + 1)}
               >
-                Reveal #{index}
+                Reveal #{groups[index - 1][0]}
               </button>
               <button
                 className="fn-subtle"
-                onClick={() => setShown(results.length)}
+                onClick={() => setShown(groups.length)}
               >
                 Reveal full chart
               </button>
@@ -95,21 +118,23 @@ function ChartResults({
           )}
         </div>
       </div>
-      <ol className="fn-list" start={index + 1}>
-        {results.slice(index).map((r) => {
+      <ol className="fn-list" start={rank}>
+        {results.slice(rank - 1).map((r) => {
           const song = songs.get(r.trackId);
           return (
-            <li key={r.trackId}>
+            <li key={r.trackId} value={r.rank}>
               <button
                 className="fn-line"
-                disabled={!song}
-                onClick={() => song && inspect(song.evidence)}
+                disabled={!song?.evidence}
+                onClick={() => song?.evidence && inspect(song.evidence)}
               >
                 <span>
                   {song?.label || "Song unavailable"}
                   <small>{song?.detail}</small>
                 </span>
-                <b>{r.points} pts ↗</b>
+                <b>
+                  {r.points} pts{song?.evidence ? " ↗" : ""}
+                </b>
               </button>
             </li>
           );
@@ -131,17 +156,22 @@ export function FamilyChart({
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(18);
   const [confirm, setConfirm] = useState(false);
+  const songs = React.useMemo(() => {
+    if (!value.catalog) return data.songs;
+    const live = new Map(data.songs.map((s) => [s.trackId, s.evidence]));
+    return value.catalog.map((s) => ({ ...s, evidence: live.get(s.trackId) }));
+  }, [value.catalog, data.songs]);
   const tracks = React.useMemo(
-    () => new Map(data.songs.map((s) => [s.trackId, s])),
-    [data.songs],
+    () => new Map(songs.map((s) => [s.trackId, s])),
+    [songs],
   );
-  const required = Math.min(10, data.songs.length);
+  const required = Math.min(10, songs.length);
   const options = React.useMemo(() => {
     // Stop one past the visible page. Most households only need the
     // first few matches even with thousands of distinct songs in a year.
     const query = search.trim().toLowerCase();
     const matches: Track[] = [];
-    for (const song of data.songs) {
+    for (const song of songs) {
       if (ranking.includes(song.trackId)) continue;
       if (
         query &&
@@ -155,7 +185,7 @@ export function FamilyChart({
       if (matches.length > limit) break;
     }
     return matches;
-  }, [data.songs, search, ranking, limit]);
+  }, [songs, search, ranking, limit]);
   const participants = value.participants.length ? value.participants : invited;
   const voting =
     voter && participants.includes(voter) && !value.voted.includes(voter);
@@ -171,8 +201,11 @@ export function FamilyChart({
     [changed[i], changed[i + by]] = [changed[i + by], changed[i]];
     setRanking(changed);
   }
+  const eligible =
+    ranking.length === required && ranking.every((id) => tracks.has(id));
+  const reviewing = confirm && eligible;
   async function submit() {
-    if (!voting || busy || ranking.length !== required) return;
+    if (!voting || busy || !eligible) return;
     if (await save({ participants, profile: voter, tracks: ranking })) reset();
   }
   return (
@@ -203,10 +236,20 @@ export function FamilyChart({
           </div>
         </div>
         <p>
-          One chart per calendar year, across all profiles and filters. Rank{" "}
-          {required || 10} songs in secret, starting with your favourite. First
-          place earns 10 points, then one less per place. Ties go by first-place
-          votes, then song ID. The countdown opens when everyone has voted.
+          Whole family · All of {data.year}.{" "}
+          {value.results ? (
+            "The chart includes up to 40 places. "
+          ) : (
+            <>
+              Rank {required || 10} {required === 1 ? "song" : "songs"},
+              starting with your favourite. Votes stay hidden until everyone
+              finishes.{" "}
+            </>
+          )}
+          First place earns 10 points, then one less per place.{" "}
+          {value.results?.[0]?.rank === undefined && value.results
+            ? "This older chart keeps its original order."
+            : "First-place votes break ties. If those match too, songs share the place."}
         </p>
       </div>
       {error && <p role="alert">{error}</p>}
@@ -227,8 +270,8 @@ export function FamilyChart({
             <fieldset disabled={busy}>
               <legend>Who’s voting this year?</legend>
               <p>
-                Pick at least two people. The first submitted vote locks this
-                list for {data.year}. Include only people who can finish voting.
+                Pick at least two people who can finish voting. The first vote
+                locks the voters and the songs for {data.year}.
               </p>
               <div className="fn-checks">
                 {data.profiles.map((p) => (
@@ -251,14 +294,16 @@ export function FamilyChart({
             </fieldset>
           ) : (
             <p>
-              {value.voted.length} of {participants.length} votes in. Refresh to
-              see votes from other devices.
+              {value.voted.length} of {participants.length} votes in. Waiting
+              for{" "}
+              {participants.filter((p) => !value.voted.includes(p)).join(", ")}.
+              Refresh to see votes from other devices.
             </p>
           )}
           <h3>Choose your name</h3>
           <p>
-            Pass the screen between votes. Anyone with access can vote under a
-            name, so take turns.
+            Anyone with access can vote under a name. Take turns using your own
+            name.
           </p>
           <div className="fn-controls">
             {participants.map((p) => (
@@ -304,7 +349,7 @@ export function FamilyChart({
                         {tracks.get(id)?.detail} · {10 - i} pts
                       </small>
                     </span>
-                    {!confirm && (
+                    {!reviewing && (
                       <span className="fn-move">
                         <button
                           aria-label={"Move song " + (i + 1) + " up"}
@@ -334,7 +379,13 @@ export function FamilyChart({
                 </li>
               ))}
             </ol>
-            {confirm ? (
+            {ranking.some((id) => !tracks.has(id)) && (
+              <p role="alert">
+                The voting list changed. Remove any unavailable songs and choose
+                again.
+              </p>
+            )}
+            {reviewing ? (
               <>
                 <p>
                   Ready to seal this vote for {voter}? It can’t be changed. If
@@ -361,7 +412,7 @@ export function FamilyChart({
               <div className="fn-controls">
                 <button
                   className="fn-primary"
-                  disabled={busy || ranking.length !== required}
+                  disabled={busy || !eligible}
                   onClick={() => setConfirm(true)}
                 >
                   Review vote
@@ -372,7 +423,7 @@ export function FamilyChart({
               </div>
             )}
           </div>
-          {!confirm && ranking.length < required && (
+          {!reviewing && ranking.length < required && (
             <div className="fn-station">
               <label>
                 Find a song
@@ -476,6 +527,7 @@ export function Scrapbook({
   );
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Memory | null>(null);
+  const [original, setOriginal] = useState<Memory | null>(null);
   const [removing, setRemoving] = useState("");
   const [message, setMessage] = useState("");
   const [limit, setLimit] = useState(12);
@@ -513,11 +565,15 @@ export function Scrapbook({
   function openMemory(n: Memory, edit: boolean) {
     if (n.day !== actualDay) showDay(n.day);
     setOpened(n.id);
-    if (edit) setDraft(n);
+    if (edit) {
+      setOriginal(n);
+      setDraft(n);
+    }
     panel.current?.focus({ preventScroll: true });
     panel.current?.scrollIntoView({ block: "start" });
   }
   function start() {
+    setOriginal(null);
     setMessage("");
     setRemoving("");
     setOpened("");
@@ -530,7 +586,22 @@ export function Scrapbook({
       attachment: null,
     });
   }
-  async function commit() {
+  const latest = draft?.id ? memories.find((n) => n.id === draft.id) : null;
+  const conflict = !!(
+    draft?.id &&
+    original &&
+    (!latest ||
+      latest.title !== original.title ||
+      latest.text !== original.text ||
+      latest.profile !== original.profile ||
+      latest.day !== original.day ||
+      attachmentKey(latest.attachment) !== attachmentKey(original.attachment) ||
+      latest.attachment?.label !== original.attachment?.label ||
+      latest.attachment?.detail !== original.attachment?.detail)
+  );
+  async function commit(resolution?: "copy" | "replace") {
+    if (conflict && (!resolution || (!latest && resolution === "replace")))
+      return;
     if (
       !draft ||
       !draft.title.trim() ||
@@ -543,20 +614,15 @@ export function Scrapbook({
     const updated = {
       ...draft,
       id:
-        draft.id ||
+        (resolution !== "copy" && draft.id) ||
         Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
       title: draft.title.trim(),
       text: draft.text.trim(),
     };
-    if (draft.id && !memories.some((n) => n.id === draft.id)) {
-      setMessage(
-        "This memory has been removed. Copy your words and add a new memory instead.",
-      );
-      return;
-    }
-    const next = draft.id
-      ? memories.map((n) => (n.id === draft.id ? updated : n))
-      : [updated, ...memories];
+    const next =
+      draft.id && resolution !== "copy"
+        ? memories.map((n) => (n.id === draft.id ? updated : n))
+        : [updated, ...memories];
     if (await save(next)) {
       setMessage("Memory saved.");
       setDraft(null);
@@ -778,24 +844,100 @@ export function Scrapbook({
                         }
                       />
                     </label>
-                    <button
-                      type="submit"
-                      className="fn-primary"
-                      disabled={
-                        !draft.title.trim() || !draft.text.trim() || !valid
-                      }
-                    >
-                      Save memory
-                    </button>
+                    {conflict ? (
+                      <section
+                        className="fn-conflict"
+                        aria-label="Review changed memory"
+                      >
+                        <h3>
+                          {latest
+                            ? "Someone changed this memory"
+                            : "This memory was deleted"}
+                        </h3>
+                        <p>
+                          Your version is still in the form above.{" "}
+                          {latest
+                            ? "Compare it with the latest version below."
+                            : "Save it as a new memory if you want to keep it."}
+                        </p>
+                        {latest && (
+                          <article className="fn-note">
+                            <small>
+                              {date(latest.day)} · {latest.profile || "Family"}{" "}
+                              · Latest version
+                            </small>
+                            <h3>{latest.title}</h3>
+                            {latest.attachment && (
+                              <b>{attachmentTitle(latest.attachment)}</b>
+                            )}
+                            <p>{latest.text}</p>
+                          </article>
+                        )}
+                        <div className="fn-controls">
+                          <button
+                            type="button"
+                            className="fn-primary"
+                            disabled={
+                              !draft.title.trim() ||
+                              !draft.text.trim() ||
+                              !valid
+                            }
+                            onClick={() => void commit("copy")}
+                          >
+                            {latest ? "Save both" : "Save as new memory"}
+                          </button>
+                          <button
+                            type="button"
+                            className="fn-subtle"
+                            onClick={() => {
+                              setDraft(null);
+                              setMessage(
+                                latest
+                                  ? "Kept the latest version."
+                                  : "Draft discarded.",
+                              );
+                            }}
+                          >
+                            {latest ? "Keep theirs" : "Discard draft"}
+                          </button>
+                          {latest && (
+                            <button
+                              type="button"
+                              className="fn-subtle"
+                              disabled={
+                                !draft.title.trim() ||
+                                !draft.text.trim() ||
+                                !valid
+                              }
+                              onClick={() => void commit("replace")}
+                            >
+                              Replace with mine
+                            </button>
+                          )}
+                        </div>
+                      </section>
+                    ) : (
+                      <button
+                        type="submit"
+                        className="fn-primary"
+                        disabled={
+                          !draft.title.trim() || !draft.text.trim() || !valid
+                        }
+                      >
+                        Save memory
+                      </button>
+                    )}
                   </fieldset>
-                  <button
-                    type="button"
-                    className="fn-subtle"
-                    disabled={busy}
-                    onClick={() => setDraft(null)}
-                  >
-                    Cancel
-                  </button>
+                  {!conflict && (
+                    <button
+                      type="button"
+                      className="fn-subtle"
+                      disabled={busy}
+                      onClick={() => setDraft(null)}
+                    >
+                      Cancel
+                    </button>
+                  )}
                 </form>
               ) : (
                 <div className="fn-controls">

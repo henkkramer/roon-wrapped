@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { albumKey, dayMs, hasRelease } from "./core.mjs";
+import { albumKey, dayMs, hasArtist, hasRelease } from "./core.mjs";
 
 export const familyOptions = ["panel", "deal", "chartYear", "scrapDay"];
 const days = [
@@ -40,7 +40,7 @@ function truths(ctx, shuffle) {
   const facts = [];
   // Compare like units. Reverse a strict inequality for the false statement,
   // never turn a tied count or an artist with a missing name into a question.
-  function compare(a, b, x, y) {
+  function compare(a, b, x, y, genre = false) {
     if (!x.length || !y.length || x.length === y.length || a === b) return;
     facts.push((lie) => {
       const first = lie ? x.length < y.length : x.length > y.length;
@@ -48,12 +48,22 @@ function truths(ctx, shuffle) {
       const [m, n] = first ? [x, y] : [y, x];
       return {
         label: left + " had more plays than " + right + ".",
-        feedback: left + " · " + m.length + " / " + right + " · " + n.length,
+        genre,
+        feedback:
+          (lie ? "Actually, " : "") +
+          left +
+          " had " +
+          m.length +
+          (m.length === 1 ? " play. " : " plays. ") +
+          right +
+          " had " +
+          n.length +
+          ".",
         evidence: ctx.evidence(left + " and " + right, [...m, ...n]),
       };
     });
   }
-  const split = (rows, key, label) => {
+  const split = (rows, key, label, genre = false) => {
     const groups = [...Map.groupBy(rows, key)]
       .filter(([k]) => k && k !== "Unknown")
       .sort((a, b) => b[1].length - a[1].length)
@@ -61,11 +71,11 @@ function truths(ctx, shuffle) {
     const pairs = shuffle(groups);
     for (let i = 1; i < pairs.length; i += 2) {
       const [[a, x], [b, y]] = pairs.slice(i - 1, i + 1);
-      compare(label(a), label(b), x, y);
+      compare(label(a), label(b), x, y, genre);
     }
   };
   split(
-    ctx.rows,
+    ctx.rows.filter(hasArtist),
     (r) => r.artist,
     (x) => x,
   );
@@ -73,6 +83,7 @@ function truths(ctx, shuffle) {
     ctx.rows,
     (r) => r.genre,
     (x) => x,
+    true,
   );
   // Mix in household rituals, comparing a single weekday with the whole
   // weekend for the same genre over exactly the selected dates.
@@ -90,6 +101,7 @@ function truths(ctx, shuffle) {
       name + " on weekends",
       rows.filter((r) => r.weekday === weekday),
       rows.filter((r) => r.weekday >= 5),
+      true,
     );
   }
   split(
@@ -117,7 +129,7 @@ function truths(ctx, shuffle) {
   // A different kind of fact gives the game a second source of questions
   // even when a selection contains just a handful of distinct albums.
   const songs = [
-    ...Map.groupBy(ctx.rows, (r) =>
+    ...Map.groupBy(ctx.rows.filter(hasArtist), (r) =>
       JSON.stringify([r.track, r.artist]),
     ).values(),
   ]
@@ -308,17 +320,28 @@ function trophies(ctx) {
     }
     const records = [];
     let best = 0;
-    for (const { r, score, rows, index } of marks.sort(
-      (a, b) => a.r.ms - b.r.ms || a.r.id.localeCompare(b.r.id),
-    )) {
+    // A timestamp cannot tell us which profile got there first. Share a
+    // simultaneous record, keeping the previous holder on later equal scores.
+    const times = Map.groupBy(
+      marks.sort((a, b) => a.r.ms - b.r.ms),
+      (m) => m.r.ms,
+    );
+    for (const sameTime of times.values()) {
+      const score = sameTime.reduce((top, m) => Math.max(top, m.score), 0);
       if (score <= best) continue;
+      const leaders = sameTime.filter((m) => m.score === score);
+      const profile = leaders
+        .map((m) => m.r.profile)
+        .sort()
+        .join(" & ");
+      const r = leaders[0].r;
       records.push({
-        profile: r.profile,
+        profile,
         at: r.at,
         score,
         evidence: ctx.evidence(
-          title + " · " + r.profile + " · " + r.day,
-          rows.slice(0, index + 1),
+          title + " · " + profile + " · " + r.day,
+          leaders.flatMap((m) => m.rows.slice(0, m.index + 1)),
         ),
       });
       best = score;
@@ -349,7 +372,7 @@ function trophies(ctx) {
       "Festival director",
       "Most different artists played on one day.",
       "artists",
-      (r) => !!r.artist && r.artist !== "Unknown artist",
+      hasArtist,
       distinct("artist"),
     ),
     contest(
@@ -457,7 +480,14 @@ export function family(ctx, options = {}) {
       ? ctx.filters.profile
       : null;
   if (panel === "chart") return { panel, profile, chart: chart(ctx, options) };
-  if (panel === "trophies") return { panel, profile, trophies: trophies(ctx) };
+  if (panel === "trophies")
+    return {
+      panel,
+      profile,
+      trophies: trophies(ctx),
+      from: ctx.from,
+      to: ctx.to,
+    };
   if (panel === "scrapbook")
     return { panel, profile, scrapbook: scrapbook(ctx, options) };
   const shuffle = dealer([ctx.filters, panel, options.deal]);

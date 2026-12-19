@@ -451,3 +451,30 @@
     transition: none;
   }
 }
+.trends .tr-answer {
+  background: #f3eee8;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 600;
+  padding: 14px 18px;
+  margin: 14px 0;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.tr-answer button {
+  background: var(--ink);
+  color: var(--paper);
+  padding: 12px;
+  border-radius: 9px;
+}
+.tr-clocks strong {
+  color: white;
+  display: block;
+  overflow-wrap: anywhere;
+}
+.trends :is(button, input, summary, select):focus-visible {
+  outline: 3px solid #755286;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px white;
+}

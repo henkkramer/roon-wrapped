@@ -38,7 +38,9 @@ export async function testTrends(browser, local, year) {
   };
   try {
     await page.goto(local + "/?tab=Rhythm+Atlas&view=trends&year=" + year);
-    await ready(".tr-fall");
+    await ready(".tr-answer");
+    assert.equal(await page.locator(".tr-fall").count(), 0);
+    await button("Compare two halves of saved history").waitFor();
     await page.locator(".tr-controls summary").tap();
     await button("Copy B dates to A").click();
     assert.equal(
@@ -106,6 +108,11 @@ export async function testTrends(browser, local, year) {
 
     await panel("Typical day", ".tr-means");
     assert.equal(await page.locator(".tr-means button").count(), 18);
+    await button("Listening days only").tap();
+    await page
+      .locator(".tr-body .tr-answer")
+      .filter({ hasText: "listening dates" })
+      .waitFor();
     await proof(page.locator(".tr-means button:enabled").first());
     await page.setViewportSize({ width: 320, height: 740 });
     await fits();
@@ -118,6 +125,10 @@ export async function testTrends(browser, local, year) {
     assert.ok(!new URL(page.url()).searchParams.has("opt.aProfile"));
     await page.getByLabel("Listening year").selectOption("all");
     await ready(".tr-fall");
+    await page
+      .locator(".trends p")
+      .filter({ hasText: "All time compares two equal spans" })
+      .waitFor();
     assert.ok(!new URL(page.url()).searchParams.has("opt.aFrom"));
     assert.deepEqual(errors, []);
     console.log(

@@ -41,3 +41,67 @@ test("poster and gallery share the profile, time, top five, genres and age of th
       );
   }
 });
+
+test("poster filters are named without leaking the listener or internal IDs and clock time crosses midnight", () => {
+  const data = prepare({
+    asOf: "2026-04-04",
+    rows: [
+      {
+        at: "2026-04-01T21:59:00Z",
+        id: "a",
+        artist: "Mira",
+        trackId: "internal-id",
+        track: "Sea",
+        albumId: "private-id",
+        album: "Waves",
+        profile: "Listener",
+        seconds: 720,
+        genre: "Jazz",
+      },
+      {
+        at: "2026-04-02T10:00:00Z",
+        id: "b",
+        artist: "Unknown artist",
+        trackId: "b",
+        track: "Another",
+        album: "Other",
+        profile: "Listener",
+        seconds: 1200,
+        genre: "Jazz",
+      },
+    ],
+  });
+  const report = (fields = {}) =>
+    insights(data, {
+      view: "studio",
+      year: "2026",
+      profile: "Listener",
+      ...fields,
+    }).result;
+  const r = report({
+    artist: "Mira",
+    album: "private-id",
+    trackId: "internal-id",
+  });
+  assert.equal(r.plays, 1);
+  assert.deepEqual(r.filterLabels.sort(), [
+    "Album · Waves",
+    "Artist · Mira",
+    "Track · Sea",
+  ]);
+  assert.deepEqual(r.clock[23].genres[0], {
+    name: "Jazz",
+    seconds: 60,
+    plays: 1,
+  });
+  assert.deepEqual(r.clock[0].genres[0], {
+    name: "Jazz",
+    seconds: 660,
+    plays: 0,
+  });
+  assert.equal(report({ from: "2026-04-02", artist: "Mira" }).seconds, 660);
+  assert.deepEqual(
+    report().artists.map((x) => x.label),
+    ["Mira"],
+  );
+});

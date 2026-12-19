@@ -63,6 +63,7 @@ test("39 seals votes, accepts only the chosen group, and awards 10 through 1 poi
   assert.deepEqual(value.results[0], {
     trackId: songs[1],
     points: 19,
+    rank: 1,
     topVotes: [people[1]],
   });
   assert.equal(
@@ -76,7 +77,7 @@ test("39 seals votes, accepts only the chosen group, and awards 10 through 1 poi
     false,
   );
 });
-test("39 simultaneous submissions keep all five votes, break ties deterministically and cap at 40", async () => {
+test("39 simultaneous submissions keep all five votes, share places and include all ranks through 40", async () => {
   const store = householdStore();
   await Promise.all(
     people.map((profile, i) =>
@@ -93,9 +94,14 @@ test("39 simultaneous submissions keep all five votes, break ties deterministica
   assert.deepEqual(value.results[0], {
     trackId: songs[0],
     points: 10,
+    rank: 1,
     topVotes: [people[0]],
   });
   assert.equal(value.results.at(-1).points, 3);
+  assert.deepEqual(
+    value.results.slice(0, 6).map((r) => r.rank),
+    [1, 1, 1, 1, 1, 6],
+  );
 });
 test("39 a renamed profile cannot strand a ballot after the roster locks", async () => {
   const store = householdStore();
@@ -106,10 +112,10 @@ test("39 a renamed profile cannot strand a ballot after the roster locks", async
     profile: participants[0],
   };
   await ballot(store, value);
-  const afterRename = async () => ({
-    ...data,
-    indexes: { profile: new Map([["New name", []]]) },
-  });
+  const afterRename = async () =>
+    assert.fail(
+      "A frozen ballot must work without reading another music report",
+    );
   const result = await household(store, afterRename, "ballot", "2024", {
     value: { ...value, profile: participants[1] },
   });
@@ -219,4 +225,57 @@ test("household endpoint refuses cross-origin, wrong content, forged scope, over
   assert.equal((await send({}, "!".repeat(270000))).statusCode, 413);
   assert.equal((await send()).body.version, 1);
   assert.deepEqual((await send({}, "", "GET")).body.value, []);
+});
+
+test("39 voters share a frozen catalogue and joint first place after the library changes", async () => {
+  const store = householdStore();
+  const participants = people.slice(0, 2);
+  let library = { ...data, rows: data.rows.slice(0, 2) };
+  const submit = (i, tracks) =>
+    household(
+      store,
+      async () => library,
+      "ballot",
+      "2024",
+      { value: { participants, profile: participants[i], tracks } },
+      true,
+    );
+  const voted = await submit(0, songs.slice(0, 2));
+  assert.deepEqual(
+    voted.value.catalog.map((s) => s.trackId),
+    songs.slice(0, 2),
+  );
+  assert.equal(voted.value.scores, undefined);
+  assert.equal(voted.value.results, null);
+  library = data;
+  await assert.rejects(submit(1, [songs[0], songs[2]]), { status: 400 });
+  library = { ...data, rows: data.rows.slice(1) };
+  const { value } = await submit(1, [songs[1], songs[0]]);
+  assert.deepEqual(
+    value.results.map((s) => [s.rank, s.points, s.topVotes]),
+    [
+      [1, 19, [people[0]]],
+      [1, 19, [people[1]]],
+    ],
+  );
+});
+test("39 existing partially voted charts keep their scores when a catalogue is first attached", async () => {
+  const store = householdStore(),
+    participants = people.slice(0, 2);
+  await store.write("ballot", "2024", 0, {
+    participants,
+    voted: [participants[0]],
+    scores: [{ trackId: songs[0], points: 10, topVotes: [participants[0]] }],
+  });
+  const { value } = await ballot(store, {
+    participants,
+    profile: participants[1],
+    tracks: songs.slice(0, 10),
+  });
+  assert.deepEqual(value.results[0], {
+    trackId: songs[0],
+    rank: 1,
+    points: 20,
+    topVotes: participants,
+  });
 });

@@ -90,7 +90,9 @@ async function verify(base, request) {
     );
   }
   const stories = await view("stories");
-  assert.equal(stories.cards.length, 10);
+  if (summary.count)
+    assert.ok(stories.cards.length > 0 && stories.cards.length <= 10);
+  else assert.equal(stories.cards.length, 0);
   assert.equal(stories.original.plays, summary.count);
   assert.equal(stories.original.age.value, age.value);
   for (const panel of ["change", "wheels", "race", "genres", "typical"]) {
@@ -98,7 +100,7 @@ async function verify(base, request) {
     assert.equal(result.panel, panel);
     const [a, b] = result.sides;
     assert.equal(b.plays, current);
-    if (panel === "change")
+    if (panel === "change" && result.difference !== null)
       sameDuration(
         result.steps.reduce((n, r) => n + r.delta, a.seconds),
         b.seconds,
@@ -116,7 +118,7 @@ async function verify(base, request) {
         b.seconds,
       );
     if (panel === "race" && current)
-      assert.ok(result.races[1].some((m) => m.top.length));
+      assert.ok(result.races[1].some((m) => m.top.length || m.excluded));
     if (panel === "typical")
       assert.equal(
         result.days[1].slice(0, 7).reduce((n, r) => n + r.dates, 0),

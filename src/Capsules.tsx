@@ -1,5 +1,6 @@
 import React from "react";
 import { timeZone } from "./timezone";
+import { playCount as plays, count } from "./format";
 import "./capsules.css";
 
 type Handle = string | null;
@@ -7,6 +8,7 @@ type Inspect = (key: string) => void;
 type Options = Record<string, string>;
 type SetOptions = (updates: Options) => void;
 type Measured = {
+  continued: number;
   plays: number;
   seconds: number;
   known: number;
@@ -31,6 +33,8 @@ type Week = {
   prior: Period;
   partial: boolean;
   inProgress: boolean;
+  onlyToday: boolean;
+  selectedDate: string;
   deltaPlays: number | null;
   deltaSeconds: number | null;
   discovery: {
@@ -58,7 +62,13 @@ type Week = {
     renewedEvidence: string;
   } | null;
 };
-type Item = { title: string; artist: string; count: number; evidence: string };
+type Item = {
+  tied: boolean;
+  title: string;
+  artist: string;
+  count: number;
+  evidence: string;
+};
 type Anniversary = {
   anchor: string;
   nonLeap: number;
@@ -81,7 +91,7 @@ type Props = {
   inspect: Inspect;
 };
 const num = (n: number) => n.toLocaleString("en-GB");
-const plays = (n: number) => num(n) + (n === 1 ? " play" : " plays");
+
 const date = (v: string, format: "long" | "short" | "weekday" = "long") =>
   new Date(v).toLocaleDateString("en-GB", {
     timeZone: "UTC",
@@ -110,6 +120,7 @@ function duration(seconds: number) {
 }
 function measured(day: Measured) {
   if (!day.available) return "No history";
+  if (day.seconds) return duration(day.seconds);
   if (!day.plays) return "No plays";
   return day.known ? duration(day.seconds) : "Time unknown";
 }
@@ -169,7 +180,12 @@ function PeriodSummary({
         {period.available ? plays(period.plays) : "Outside history"}
       </Link>
       {period.plays > period.known && (
-        <small>{num(period.plays - period.known)} missing durations</small>
+        <small>{count(period.plays - period.known, "missing duration")}</small>
+      )}
+      {period.continued > 0 && (
+        <small>
+          {count(period.continued, "track")} continued into this period.
+        </small>
       )}
       {period.available && period.late.length > 0 && (
         <small>History starts later for {period.late.join(", ")}.</small>
@@ -253,7 +269,7 @@ function Sunday({
             <input
               type="date"
               aria-label="Choose a date in the recap week"
-              value={current.to}
+              value={week.selectedDate}
               min={week.from}
               max={week.to}
               onChange={(e) => {
@@ -275,17 +291,24 @@ function Sunday({
           <div className="cp-totals">
             <div className="cp-periods">
               <PeriodSummary
-                label="This week"
+                label={week.onlyToday ? "Today so far" : "This week"}
                 period={current}
                 inspect={inspect}
               />
-              <PeriodSummary
-                label="Previous week"
-                period={prior}
-                inspect={inspect}
-              />
+              {!week.onlyToday && (
+                <PeriodSummary
+                  label="Previous week"
+                  period={prior}
+                  inspect={inspect}
+                />
+              )}
             </div>
-            {deltaPlays === null ? (
+            {week.onlyToday ? (
+              <p className="cp-change">
+                Today is still in progress. Choose a finished day or come back
+                tomorrow to compare.
+              </p>
+            ) : deltaPlays === null ? (
               <p className="cp-change">
                 A comparison needs recorded history for every selected listener
                 from the start of the earlier window.
@@ -300,15 +323,19 @@ function Sunday({
                 <span>{sign(deltaPlays) + plays(Math.abs(deltaPlays))}</span>
               </div>
             )}
-            <p>
-              Matched weekdays, seven dates apart.{" "}
-              {week.inProgress ? "Today is still in progress. " : ""}
-              {deltaPlays !== null &&
-                deltaSeconds === null &&
-                "Missing durations prevent a full time comparison."}
-            </p>
+            {!week.onlyToday && (
+              <p>
+                Matched weekdays, seven dates apart.{" "}
+                {week.inProgress
+                  ? "Today is still in progress, so this recap covers completed days only. "
+                  : ""}
+                {deltaPlays !== null &&
+                  deltaSeconds === null &&
+                  "Missing durations prevent a full time comparison."}
+              </p>
+            )}
           </div>
-          <WeeklyBars week={week} inspect={inspect} />
+          {!week.onlyToday && <WeeklyBars week={week} inspect={inspect} />}
         </div>
       </div>
       <div className="cp-stories">
@@ -442,7 +469,7 @@ function AnniversaryView({
           {nonLeap === 1 ? "year" : "years"} without this date.
         </p>
       )}
-      {!dates.some((d) => d.plays) && (
+      {!dates.some((d) => d.plays || d.seconds) && (
         <div className="cp-card">
           <h3>No earlier plays for {date(anchor, "short")}</h3>
           <p>
@@ -474,7 +501,9 @@ function AnniversaryView({
                 <div className="cp-feature">
                   <Cover image={day.album.image} />
                   <div>
-                    <small>Top album</small>
+                    <small>
+                      {day.album.tied ? "Joint top album" : "Top album"}
+                    </small>
                     <h3>{day.album.title}</h3>
                     <p>{day.album.artist}</p>
                     <Link value={day.album.evidence} inspect={inspect}>
@@ -483,7 +512,9 @@ function AnniversaryView({
                   </div>
                 </div>
                 <div>
-                  <small>Top track</small>
+                  <small>
+                    {day.track.tied ? "Joint top track" : "Top track"}
+                  </small>
                   <p>
                     {day.track.title} · {day.track.artist}
                   </p>
@@ -492,14 +523,19 @@ function AnniversaryView({
                   </Link>
                 </div>
                 {day.known !== day.plays && (
-                  <p>{num(day.plays - day.known)} missing durations.</p>
+                  <p>{count(day.plays - day.known, "missing duration")}.</p>
                 )}
                 <div>
                   <Link value={day.evidence} inspect={inspect}>
                     Open {plays(day.plays)} in order
+                    {day.continued > 0 && " plus tracks already playing"}
                   </Link>
                 </div>
               </>
+            ) : day.continued > 0 ? (
+              <Link value={day.evidence} inspect={inspect}>
+                See tracks already playing at the start of this day
+              </Link>
             ) : (
               <p>
                 {day.available

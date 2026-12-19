@@ -1,3 +1,4 @@
+import { elapsed, playCount, count } from "./format";
 import React, { useState } from "react";
 import type { Filters, ListeningStats } from "./model";
 import { formatDate, timeZone } from "./timezone";
@@ -32,6 +33,8 @@ type AgeReport = Estimate & {
   months: (Estimate & { month: string; drivers: Driver[] })[];
 };
 type Split = {
+  first?: string;
+  last?: string;
   label: string | number;
   total: number;
   visible: number;
@@ -39,6 +42,7 @@ type Split = {
   evidence: Handle;
 };
 type CountReport = {
+  lastSyncedAt?: number | null;
   total: number;
   profile: number;
   visible: number;
@@ -77,6 +81,7 @@ type Openers = {
   gap: number;
   total: number;
   distinct: number;
+  ambiguous: number;
   wins: number;
   ties: number;
   evidence: Handle;
@@ -108,16 +113,6 @@ const monthName = (month: string) =>
     month: "short",
     year: "numeric",
   });
-function elapsed(seconds: number) {
-  const n = Math.floor(seconds);
-  return [
-    n >= 3600 ? fmt(Math.floor(n / 3600)) + "h" : "",
-    (Math.floor(n / 60) % 60) + "m",
-    (n % 60) + "s",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
 function Art({ image }: { image: string | null }) {
   return (
     <span className="f-art" aria-hidden="true">
@@ -204,7 +199,7 @@ export function Age({ data: d, inspect }: Props<AgeReport>) {
           </p>
           <div className="f-actions">
             <Proof inspect={inspect} id={d.evidence}>
-              {fmt(d.count)} dated plays
+              {count(d.count, "dated play")}
             </Proof>
             <Proof inspect={inspect} id={d.excludedEvidence}>
               {fmt(d.excluded)} excluded
@@ -245,7 +240,7 @@ export function Age({ data: d, inspect }: Props<AgeReport>) {
               {month.value == null ? "No estimate" : "Music age " + month.value}
             </h2>
             <Proof id={month.evidence} inspect={inspect}>
-              {fmt(month.count)} dated plays
+              {count(month.count, "dated play")}
             </Proof>
           </div>
           <p>
@@ -278,7 +273,7 @@ export function Age({ data: d, inspect }: Props<AgeReport>) {
                       </span>
                     </span>
                     <span>
-                      {fmt(r.plays)} plays ·{" "}
+                      {playCount(r.plays)} ·{" "}
                       <b>
                         {r.impact == null ? "No estimate" : shift(r.impact)}
                       </b>{" "}
@@ -328,6 +323,9 @@ function Breakdown({
   );
 }
 export function Counts({ data: d, inspect }: Props<CountReport>) {
+  const omittedYears = d.byYear.filter((y) => y.excluded > 0);
+  const onlyYears =
+    omittedYears.length && omittedYears.every((y) => y.total === y.excluded);
   return (
     <div className="foundations">
       <div className="f-pair">
@@ -337,15 +335,29 @@ export function Counts({ data: d, inspect }: Props<CountReport>) {
             {fmt(d.visible)} of {fmt(d.total)}
           </h2>
           <p>
-            Across all years, your selected listeners have {fmt(d.profile)}{" "}
-            recorded plays. The household has {fmt(d.total)}.
+            {d.visible === d.total
+              ? "All saved plays are visible."
+              : onlyYears && omittedYears.length <= 3
+                ? "The other " +
+                  playCount(d.total - d.visible) +
+                  (d.total - d.visible === 1 ? " was" : " were") +
+                  " in " +
+                  omittedYears.map((y) => y.label).join(", ") +
+                  "."
+                : d.profile < d.total
+                  ? "Your listener selection accounts for " +
+                    playCount(d.profile) +
+                    " across all years. The breakdown shows what the other filters removed."
+                  : "These filters leave out " +
+                    playCount(d.total - d.visible) +
+                    " from your saved history."}
           </p>
           <div className="f-meter">
             <span style={{ width: (100 * d.visible) / (d.total || 1) + "%" }} />
           </div>
           <div className="f-actions">
             <Proof inspect={inspect} id={d.evidence}>
-              {fmt(d.visible)} selected plays
+              {count(d.visible, "selected play")}
             </Proof>
             <b>{fmt(d.total - d.visible)} outside this view</b>
           </div>
@@ -367,7 +379,7 @@ export function Counts({ data: d, inspect }: Props<CountReport>) {
               <span>
                 <b>{s.label}</b>
                 <small>
-                  {fmt(s.before)} → {fmt(s.after)} plays
+                  {fmt(s.before)} → {playCount(s.after)}
                 </small>
               </span>
               <strong>
@@ -377,6 +389,28 @@ export function Counts({ data: d, inspect }: Props<CountReport>) {
           ))}
         </section>
       </div>
+      <details className="panel data-note">
+        <summary>Still missing something?</summary>
+        <p>
+          These counts start with plays already saved in Wrapped. A partial
+          import or a profile that hasn’t synced can leave gaps. Compare each
+          profile’s first and last saved dates below.{" "}
+          {d.lastSyncedAt
+            ? "Last successful history refresh · " +
+              formatDate(new Date(d.lastSyncedAt).toISOString(), true)
+            : d.lastSyncedAt === null
+              ? "No successful history refresh recorded yet."
+              : ""}
+        </p>
+        <ul>
+          {d.byProfile.map((p) => (
+            <li key={p.label}>
+              <b>{p.label}</b> · {p.first && formatDate(p.first)} –{" "}
+              {p.last && formatDate(p.last)}
+            </li>
+          ))}
+        </ul>
+      </details>
       <div className="f-pair">
         <Breakdown title="By profile" groups={d.byProfile} inspect={inspect} />
         <Breakdown title="By year" groups={d.byYear} inspect={inspect} />
@@ -487,7 +521,12 @@ function Starts({
           </p>
           <p>
             Listening time excludes gaps and counts overlaps once. A missing
-            duration breaks the sequence. Equal starts are ordered by play ID.
+            duration breaks the sequence. When songs start at the same time we
+            leave that opening out of the ranking.
+            {d.ambiguous > 0 &&
+              " We left out " +
+                count(d.ambiguous, "unclear opening") +
+                " here."}
           </p>
         </section>
       </div>

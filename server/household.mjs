@@ -46,16 +46,44 @@ export function householdStore(db) {
   };
 }
 
-function publicBallot(body) {
+function publicBallot(body, includeCatalog) {
   const { voted = [], participants = [], results = null } = body || {};
-  return { voted, participants, results };
+  return {
+    voted,
+    participants,
+    results,
+    ...(includeCatalog && body?.catalog ? { catalog: body.catalog } : {}),
+  };
+}
+
+// Keep the titles as well as IDs. Everyone should still be able to vote
+// if a song disappears from the next import. Never store evidence tokens.
+function snapshot(data, year) {
+  const songs = new Map();
+  for (const r of data.rows) {
+    if (String(r.year) !== year) continue;
+    const entry = songs.get(r.trackId) ?? {
+      trackId: r.trackId,
+      label: r.track || "Untitled",
+      detail: r.artist || "Unknown artist",
+      album: r.album || "",
+      count: 0,
+    };
+    entry.count++;
+    songs.set(r.trackId, entry);
+  }
+  return [...songs.values()].sort(
+    (a, b) => b.count - a.count || a.label.localeCompare(b.label),
+  );
 }
 
 function cast(data, year, previous, input) {
   const { profile, participants, tracks } = input;
-  const eligible = new Set(
-    data.rows.filter((r) => String(r.year) === year).map((r) => r.trackId),
-  );
+  // Legacy open ballots have a locked roster but no catalogue. Freeze
+  // their current choices at the next vote without changing saved points.
+  if (previous?.results) conflict();
+  const catalog = previous?.catalog ?? snapshot(data, year);
+  const eligible = new Set(catalog.map((song) => song.trackId));
   requireValid(
     Array.isArray(participants) &&
       participants.length >= 2 &&
@@ -74,7 +102,9 @@ function cast(data, year, previous, input) {
       tracks.length === length &&
       new Set(tracks).size === length &&
       tracks.every((t) => typeof t === "string" && eligible.has(t)),
-    "Rank distinct songs played in that year.",
+    "The ballot needs " +
+      length +
+      " different songs from the voting list. Refresh votes to see the list.",
   );
   if (
     previous &&
@@ -100,18 +130,34 @@ function cast(data, year, previous, input) {
     participants: previous?.participants || participants,
     voted,
   };
-  // Keep only cumulative points and the names needed for the eventual first-place reveal.
-  if (voted.length === participants.length)
-    result.results = [...scores.values()]
-      .sort(
-        (a, b) =>
-          b.points - a.points ||
-          b.topVotes.length - a.topVotes.length ||
-          a.trackId.localeCompare(b.trackId),
+  if (voted.length === participants.length) {
+    const ordered = [...scores.values()].sort(
+      (a, b) => b.points - a.points || b.topVotes.length - a.topVotes.length,
+    );
+    let rank = 0;
+    result.results = [];
+    for (const [i, row] of ordered.entries()) {
+      const prior = ordered[i - 1];
+      if (
+        !prior ||
+        prior.points !== row.points ||
+        prior.topVotes.length !== row.topVotes.length
       )
-      .slice(0, 40)
-      .map((row, i) => (i ? { ...row, topVotes: [] } : row));
-  else result.scores = [...scores.values()];
+        rank = i + 1;
+      // Preserve a shared 40th place rather than discarding one tied song.
+      if (rank > 40) break;
+      result.results.push({
+        ...row,
+        rank,
+        topVotes: rank === 1 ? row.topVotes : [],
+      });
+    }
+    const selected = new Set(result.results.map((r) => r.trackId));
+    result.catalog = catalog.filter((t) => selected.has(t.trackId));
+  } else {
+    result.scores = [...scores.values()];
+    result.catalog = catalog;
+  }
   return result;
 }
 
@@ -151,7 +197,14 @@ function pick(p) {
     )
   );
 }
-export async function household(store, report, kind, scope, input) {
+export async function household(
+  store,
+  report,
+  kind,
+  scope,
+  input,
+  includeCatalog = false,
+) {
   requireValid(
     ["scrapbook", "challenge", "ballot"].includes(kind) &&
       typeof scope === "string" &&
@@ -179,15 +232,17 @@ export async function household(store, report, kind, scope, input) {
   }
   const present = ({ version = 0, body } = {}) => ({
     version,
-    value: kind === "ballot" ? publicBallot(body) : (body ?? null),
+    value:
+      kind === "ballot" ? publicBallot(body, includeCatalog) : (body ?? null),
   });
   if (input === undefined) return present(await store.read(kind, scope));
   requireValid(input && typeof input === "object");
   if (kind === "ballot") {
-    const data = await report();
+    let data;
     for (let i = 0; i < 8; i++) {
       const saved = await store.read(kind, scope);
       const version = saved?.version ?? 0;
+      if (!saved?.body?.catalog) data ??= await report();
       const body = cast(data, scope, saved?.body, input.value || {});
       if (await store.write(kind, scope, version, body))
         return present({ version: version + 1, body });
@@ -238,6 +293,7 @@ export function handleHousehold(store, report) {
         url.searchParams.get("kind"),
         url.searchParams.get("scope"),
         input,
+        url.searchParams.get("catalog") === "1",
       );
       res.end(JSON.stringify(result));
     } catch (e) {

@@ -279,11 +279,13 @@ test("typical day uses local dates, including zeros across DST and excluding cur
   assert.equal(b[1].mean, 0);
   assert.equal(b[5].dates, 1);
   assert.equal(b[6].dates, 2);
-  assert.equal(b[6].mean, 240);
+  // Only 60s of the 23:59 start belong to Sunday. The remaining 5min
+  // land on Monday, still in progress at the end of this snapshot.
+  assert.equal(b[6].mean, 90);
   assert.equal(b[7].dates, 5);
   assert.equal(b[8].dates, 3);
   assert.equal(b[8].active, 2);
-  assert.equal(b[8].mean, 160);
+  assert.equal(b[8].mean, 60);
   assert.deepEqual(proof(b[8]), ["start", "dst"]);
   const filtered = run(
     rows,
@@ -293,5 +295,88 @@ test("typical day uses local dates, including zeros across DST and excluding cur
   ).days[1];
   assert.equal(filtered[7].dates, 0);
   assert.equal(filtered[8].dates, 2);
-  assert.equal(filtered[8].mean, 240);
+  assert.equal(filtered[8].mean, 90);
+});
+
+test("Unknown history or missing measurements cannot be presented as a listening gain", () => {
+  const one = run([play("first", "2026-01-12")]);
+  assert.equal(one.difference, null);
+  assert.deepEqual(one.steps, []);
+  assert.equal(one.sides[0].latest, null);
+  const partial = run([
+    play("old", "2025-01-03"),
+    play("new", "2026-01-06", null),
+  ]);
+  assert.equal(partial.sides[0].latest, "2025-01-03");
+  assert.equal(partial.difference, null);
+  const split = run(
+    [play("early", "2026-01-02"), play("late", "2026-01-09", 150)],
+    {},
+    { year: "all" },
+    "2026-01-09",
+  );
+  assert.equal(split.split, true);
+  assert.equal(split.sides[0].from, "2026-01-02");
+  assert.equal(split.sides[1].from, "2026-01-06");
+  assert.equal(split.difference, 90);
+  assert.equal(
+    run([], {}, { year: "2026" }, "2026-01-10").sides[0].to,
+    "2025-01-10",
+  );
+});
+
+test("Compare clocks allocate elapsed minutes to their local hours and avoid duplicate DST evidence", () => {
+  const r = run(
+    [
+      play("cross", "2026-01-05T22:59Z", 720),
+      play("dst", "2026-10-25T00:15Z", 5400),
+    ],
+    { panel: "wheels" },
+    { year: "2026" },
+    "2026-11-30",
+  );
+  const [, hours] = r.clocks;
+  assert.equal(hours[23].seconds, 60);
+  assert.equal(hours[0].seconds, 660);
+  assert.equal(hours[0].starts, 0);
+  assert.equal(hours[2].seconds, 5400);
+  assert.deepEqual(r.proof(hours[2]), ["dst"]);
+});
+
+test("A new chart entry need not be an artist's first appearance", () => {
+  const r = run(
+    [
+      play("past", "2025-12-11"),
+      play("missing", "2026-01-10", 100, { artist: "Unknown artist" }),
+      play("return", "2026-02-02"),
+      play("debut", "2026-02-03", 60, { artist: "New" }),
+    ],
+    { panel: "race" },
+  );
+  const [jan, feb] = r.races[1];
+  assert.equal(jan.excluded, 1);
+  assert.equal(jan.top.length, 0);
+  assert.equal(feb.top[0].firstMonth, false);
+  assert.equal(feb.top[1].firstMonth, true);
+});
+
+test("A clock header keeps track starts separate from the plays contributing time", () => {
+  const r = run(
+    [
+      play("before", "2026-01-05T22:59Z", 720),
+      play("after", "2026-01-06T22:59Z", 300),
+    ],
+    { panel: "wheels", bFrom: "2026-01-06", bTo: "2026-01-06" },
+  );
+  const [a, b] = r.sides;
+  assert.equal(a.plays, 1);
+  assert.equal(a.seconds, 60);
+  assert.equal(b.plays, 1);
+  assert.equal(b.contributions, 2);
+  assert.equal(b.seconds, 720);
+  assert.equal(
+    r.clocks[1].reduce((n, x) => n + x.seconds, 0),
+    b.seconds,
+  );
+  assert.deepEqual(r.proof(b), ["before", "after"]);
 });

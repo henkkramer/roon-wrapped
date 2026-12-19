@@ -91,7 +91,7 @@ function coverCalendar(ctx, opt) {
 
 const normalized = (text) =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-function verifiedEdition(ctx, id, plays) {
+export function verifiedEdition(ctx, id, plays) {
   const list = ctx.tracklists?.get(id);
   if (
     !list?.verified ||
@@ -110,7 +110,9 @@ function catalog(ctx, opt, albums) {
     query = normalized(search);
   const key = albums ? albumKey : (r) => r.artist;
   const groups = Map.groupBy(ctx.rows, key);
-  const journeys = albums ? journeyIndex(ctx, groups) : null;
+  const journeys = albums
+    ? orderedAlbums(ctx, groups, new Set(ctx.rows.map((r) => r.id)))
+    : null;
   const summary = albums
     ? { completedOnly: opt.completedOnly === "1", editions: 0, runs: 0 }
     : null;
@@ -121,9 +123,7 @@ function catalog(ctx, opt, albums) {
     if (
       !id ||
       !label ||
-      !normalized(albums ? label + " " + r.artist + " " + id : label).includes(
-        query,
-      )
+      !normalized(albums ? label + " " + r.artist : label).includes(query)
     )
       continue;
     const journey = journeys?.get(id);
@@ -185,6 +185,9 @@ function artistDetail(ctx, opt) {
     (a, b) => b[1].length - a[1].length,
   );
   const [month, best] = months[0];
+  const [favorite, runnerUp] = [
+    ...Map.groupBy(plays, (r) => r.trackId).values(),
+  ].sort((a, b) => b.length - a.length || a[0].track.localeCompare(b[0].track));
   const byAlbum = Map.groupBy(plays, albumKey);
   const albums = ranking(plays, "album")
     .slice(0, 6)
@@ -206,6 +209,12 @@ function artistDetail(ctx, opt) {
       ...selected,
       evidence: ctx.evidence(label + " · selected plays", plays),
       albums,
+      favorite: {
+        title: favorite[0].track,
+        count: favorite.length,
+        tied: favorite.length === runnerUp?.length,
+        evidence: ctx.evidence(label + " · " + favorite[0].track, favorite),
+      },
       peak: {
         month,
         count: best.length,
@@ -266,6 +275,7 @@ function forgotten(ctx, opt) {
         count: plays.length,
         last: last.day,
         days: daysBetween(last.day, ctx.to),
+        months: wholeMonths(last.day, ctx.to),
         evidence: ctx.evidence(
           last.track + " · history through " + ctx.to,
           plays,
@@ -273,6 +283,14 @@ function forgotten(ctx, opt) {
       };
     }),
   };
+}
+
+function wholeMonths(from, to) {
+  const n =
+    (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 +
+    Number(to.slice(5, 7)) -
+    Number(from.slice(5, 7));
+  return sameMonth(to, -n) < from ? n - 1 : n;
 }
 
 function discoveries(ctx, opt) {
@@ -315,6 +333,7 @@ function discoveries(ctx, opt) {
   const page = pageOf(groups.get(cohort) || [], opt.recordPage);
   return {
     followup,
+    canExpand: ctx.history.some((r) => r.day < ctx.from || r.day > ctx.to),
     cohorts,
     cohort,
     ...page,
@@ -322,6 +341,8 @@ function discoveries(ctx, opt) {
       artist,
       image: first.image || null,
       day: first.day,
+      by: first.profile,
+      againBy: again?.profile,
       track: first.track,
       again: again?.day,
       deadline,
@@ -334,8 +355,9 @@ function discoveries(ctx, opt) {
   };
 }
 
-// Scan sessions once for the whole picker, including the selected detail.
-function journeyIndex(ctx, groups) {
+// The same rules apply to Album journeys and the rediscovery shelves.
+// The former requires selected rows. The latter checks history through ctx.to.
+export function orderedAlbums(ctx, groups, selectedIds) {
   const editions = new Map();
   for (const [id, plays] of groups) {
     if (!verifiedEdition(ctx, id, plays)) continue;
@@ -344,51 +366,99 @@ function journeyIndex(ctx, groups) {
       complete: [],
       stops: new Map(),
       uncertain: 0,
+      attempts: [],
     });
   }
   if (!editions.size) return editions;
-  const selectedIds = new Set(ctx.rows.map((p) => p.id));
-  // Sessions are built before filtering. Never splice in a missing song from
-  // a different profile, zone, session, edition or filtered-out interlude.
-  for (const { rows } of ctx.sessions) {
+  const includes = selectedIds
+    ? (r) => selectedIds.has(r.id)
+    : (r) => r.day <= ctx.to;
+  // Keep the next session in this same listener/room stream for diagnosing
+  // gaps and missing durations. Never append its tracks to the current run.
+  const next = new Map(),
+    tail = new Map();
+  for (const session of ctx.sessions) {
+    const row = session.rows[0];
+    const key = JSON.stringify([
+      row.profileId ?? row.profile,
+      row.zone ?? null,
+    ]);
+    if (tail.has(key)) next.set(tail.get(key), row);
+    tail.set(key, session);
+  }
+  for (const session of ctx.sessions) {
+    const { rows } = session;
     for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].albumId;
-      const edition = editions.get(id);
+      const first = rows[i],
+        edition = editions.get(first.albumId);
       if (
         !edition ||
-        !selectedIds.has(rows[i].id) ||
-        rows[i].trackId !== edition.list.tracks[0].trackId
+        edition.list.expected < 2 ||
+        !includes(first) ||
+        first.trackId !== edition.list.tracks[0].trackId
       )
         continue;
       const { list, complete, stops } = edition;
+      let reason, gap, actual, mismatch;
       const run = [];
-      let ambiguous = false;
-      for (let j = 0; j < list.expected; j++) {
-        const k = i + j,
-          r = rows[k];
-        if (!r || r.albumId !== id || r.trackId !== list.tracks[j].trackId)
-          break;
-        if (
-          !selectedIds.has(r.id) ||
-          !(r.seconds > 0) ||
-          rows[k - 1]?.ms === r.ms ||
-          rows[k + 1]?.ms === r.ms
-        ) {
-          ambiguous = true;
-          break;
+      for (const track of list.tracks) {
+        const k = i + run.length,
+          row = rows[k];
+        mismatch = row || next.get(session);
+        if (!mismatch) reason = "end";
+        else if (
+          row &&
+          (rows[k - 1]?.ms === row.ms || rows[k + 1]?.ms === row.ms)
+        )
+          reason = "tie";
+        else if (!(mismatch.seconds > 0)) reason = "duration";
+        else if (!row) {
+          gap = (mismatch.ms - session.end) / 1000;
+          reason = "gap";
+        } else if (!includes(mismatch)) reason = "filter";
+        else if (row.albumId !== first.albumId) {
+          reason =
+            row.album === first.album && row.artist === first.artist
+              ? "edition"
+              : "album";
+        } else if (row.trackId !== track.trackId) {
+          actual = list.tracks.findIndex((t) => t.trackId === row.trackId) + 1;
+          reason = row.trackId === run.at(-1)?.trackId ? "repeat" : "order";
         }
-        run.push(r);
+        if (reason) break;
+        run.push(row);
       }
-      if (ambiguous) {
-        edition.uncertain++;
+      if (!reason) {
+        complete.push(run);
         continue;
       }
-      if (run.length === list.expected) complete.push(run);
-      else {
+      if (!selectedIds) continue;
+      if (["tie", "filter", "duration"].includes(reason)) edition.uncertain++;
+      else if (run.length) {
         const last = run.at(-1);
         if (!stops.has(last.trackId)) stops.set(last.trackId, []);
         stops.get(last.trackId).push(last);
       }
+      const evidence = [...run];
+      const k = i + run.length;
+      if (reason === "tie" && rows[k - 1]?.ms === mismatch.ms && !run.length)
+        evidence.push(rows[k - 1]);
+      if (mismatch) evidence.push(mismatch);
+      if (
+        (reason === "tie" && rows[k + 1]?.ms === mismatch.ms) ||
+        (reason === "repeat" &&
+          rows[k + 1]?.albumId === first.albumId &&
+          rows[k + 1].trackId === list.tracks[run.length].trackId)
+      )
+        evidence.push(rows[k + 1]);
+      edition.attempts.push({
+        first,
+        reason,
+        gap,
+        actual,
+        matched: run.length,
+        evidence,
+      });
     }
   }
   return editions;
@@ -403,7 +473,9 @@ function journeys(ctx, opt) {
     evidence: ctx.evidence(label + " · selected plays", plays),
   };
   if (!detail) return { picker, summary, album };
-  const { list, complete, stops, uncertain } = detail;
+  const { list, complete, stops, uncertain, attempts } = detail;
+  attempts.sort((a, b) => b.matched - a.matched || b.first.ms - a.first.ms);
+  const ordered = complete.flat();
   const heard = Map.groupBy(plays, (p) => p.trackId);
   return {
     picker,
@@ -416,14 +488,26 @@ function journeys(ctx, opt) {
       heard: heard.size,
       complete: complete.length,
       uncertain,
-      evidence: ctx.evidence("Ordered album runs · " + label, complete.flat()),
+      evidence: ctx.evidence("Played in order · " + label, ordered),
+      unknownRoom: ordered.some((r) => !r.zone),
+      short: ordered.filter((r) => r.seconds < 10).length,
+      attempts: attempts.map(({ first, evidence, ...a }) => ({
+        ...a,
+        at: first.at,
+        profile: first.profile,
+        unknownRoom: !first.zone,
+        entries: evidence.length,
+        evidence: ctx.evidence("Sequence check · " + label, evidence),
+      })),
       runs: complete
         .slice(-5)
         .reverse()
         .map((run) => ({
           at: run[0].at,
           profile: run[0].profile,
-          evidence: ctx.evidence("Ordered run · " + label, run),
+          unknownRoom: !run[0].zone,
+          short: run.some((r) => r.seconds < 10),
+          evidence: ctx.evidence("Played in order · " + label, run),
         })),
       tracks: list.tracks.map((track) => {
         const history = heard.get(track.trackId) || [],
@@ -452,5 +536,13 @@ const panels = new Map([
 ]);
 export function records(ctx, opt = {}) {
   const panel = panels.has(opt.panel) ? opt.panel : "calendar";
-  return { panel, asOf: ctx.asOf, [panel]: panels.get(panel)(ctx, opt) };
+  return {
+    panel,
+    asOf: ctx.asOf,
+    listener:
+      ctx.filters.profile && ctx.filters.profile !== "all"
+        ? ctx.filters.profile
+        : "Your household",
+    [panel]: panels.get(panel)(ctx, opt),
+  };
 }

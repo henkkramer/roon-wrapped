@@ -37,6 +37,8 @@
   border-radius: 9px;
 }
 .patterns aside button span {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
@@ -671,4 +673,44 @@
   .pa-top .eyebrow {
     max-width: 55%;
   }
+}
+.pa-area .pa-answer {
+  font-size: 16px;
+  color: var(--ink);
+  font-weight: 600;
+  padding: 14px 16px;
+  margin: 12px 0 18px;
+  background: #f3eee8;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.pa-answer > span {
+  display: block;
+}
+.pa-method {
+  padding: 12px 0;
+  color: #685960;
+}
+.pa-method summary {
+  font-weight: 600;
+  color: var(--pa-berry);
+  cursor: pointer;
+  padding: 8px 0;
+}
+.patterns :is(button, input, summary, select):focus-visible {
+  outline: 3px solid #755286;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px white;
+}
+.patterns .pa-card > div {
+  max-width: 100%;
+}
+.patterns .pa-columns button {
+  flex-basis: 74px;
+}
+.patterns aside button small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  margin-top: 3px;
 }

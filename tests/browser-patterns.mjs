@@ -54,6 +54,11 @@ export async function testPatterns(browser, local, year) {
       (await area.locator(".pa-wheel svg").textContent()).includes("Sat 18:00"),
     );
     await panel("owl");
+    await choose("Night starts at", "20");
+    await area
+      .locator(".pa-answer")
+      .filter({ hasText: "20:00 and 04:00" })
+      .waitFor();
     await button("Weekends").tap();
     assert.equal(await area.locator(".pa-ribbon circle").count(), 12);
     await evidence();
@@ -64,9 +69,13 @@ export async function testPatterns(browser, local, year) {
     await panel("flow");
     await button("Times expected").tap();
     await choose("Starting genre", "Folk");
+    await area
+      .getByRole("heading", { name: "What usually plays after Folk?" })
+      .waitFor();
     assert.ok((await area.locator(".pa-flow path").count()) > 0);
     await evidence();
     await panel("discovery");
+    assert.ok(!(await area.innerText()).includes(" · 0% scale"));
     await button("First and returning").tap();
     assert.equal(await area.locator(".pa-discovery button").count(), 24);
     await evidence();
@@ -82,10 +91,18 @@ export async function testPatterns(browser, local, year) {
     await button(/^Complete/).tap();
     await evidence();
     await panel("unusual");
+    assert.match(
+      await area.locator("h2").first().innerText(),
+      /How did .* compare with the previous 12/,
+    );
     await button(/^All comparisons/).tap();
     await evidence();
     await panel("growth");
+    await button("Compare all years").tap();
+    await area.locator(".pa-effect").first().waitFor();
     assert.equal(await area.locator(".pa-effect").count(), 3);
+    await page.getByLabel("Listening year").selectOption(String(year));
+    await button("Compare all years").waitFor();
     await evidence();
     await panel("parallel");
     const line = await area.locator(".pa-line .pa-proof").first().boundingBox();
@@ -123,12 +140,17 @@ export async function testPatterns(browser, local, year) {
     await evidence();
     await panel("evening");
     await choose("Group by", "familiar");
+    await area
+      .getByRole("heading", { name: "How do longer sessions unfold?" })
+      .waitFor();
     await button("Closing").tap();
     await evidence(".pa-row");
     await panel("eras");
     await button("Release year").tap();
     await button("Plays").click();
     await evidence("td button:enabled");
+    await button("Compare all listening years").tap();
+    await area.locator("table thead th").nth(2).waitFor();
     await page.setViewportSize({ width: 320, height: 760 });
     await fits();
     await panel("week");

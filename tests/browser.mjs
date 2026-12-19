@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { testOverview } from "./browser-overview.mjs";
 import { testInsights } from "./browser-insights.mjs";
 import { testTrends } from "./browser-trends.mjs";
 import { testCapsules } from "./browser-capsules.mjs";
@@ -64,11 +65,26 @@ try {
   assert.equal(await page.getByLabel("Listening year").inputValue(), year);
   await atLevel("year");
   assert.equal(await wheel.locator(".wheel-slice").count(), 12);
-  await page.locator(".trend-option summary").click();
+  await page.locator(".trend-option > summary").click();
   await page.locator(".chart canvas").waitFor();
   await page.getByLabel("Time grouping").selectOption("hour");
   await page.locator(".chart[aria-label='Listening plays by hour']").waitFor();
-  await page.locator(".trend-option summary").click();
+  await page.getByLabel("Time grouping").selectOption("week");
+  await page.getByText("Show values by week").press("Enter");
+  await page
+    .locator(".trend-option .chart-list button:enabled")
+    .first()
+    .press("Enter");
+  await page.locator("main[aria-busy=false] tbody tr").first().waitFor();
+  assert.match(
+    new URL(page.url()).searchParams.get("atlasWeek"),
+    /^\d{4}-\d\d-\d\d$/,
+  );
+  await page.goBack();
+  await atLevel("year");
+  if (!(await page.locator(".trend-option").evaluate((el) => el.open)))
+    await page.locator(".trend-option > summary").click();
+  await page.locator(".trend-option > summary").click();
   const genre = wheel.locator(".genre-row").first();
   const name = await genre.locator(".genre-name").innerText();
   const duration = await genre.locator(".genre-value").innerText();
@@ -222,7 +238,7 @@ try {
     count,
   );
   assert.equal(new URL(page.url()).searchParams.get("profile"), "Taylor");
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: "Clear extra filters" }).click();
   await page.getByRole("button", { name: "Record Room", exact: true }).click();
   await page.locator(".shelf button").first().click();
   await page.locator("tbody tr").first().waitFor();
@@ -247,7 +263,7 @@ try {
   await page
     .getByText("72 of 240 albums checked · 68 tagged", { exact: false })
     .waitFor();
-  await page.getByText(/More albums are waiting/).waitFor();
+  await page.getByText(/168 albums are waiting/).waitFor();
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -259,6 +275,7 @@ try {
   await page.locator(".filters .genre-progress").waitFor();
   await page.unrouteAll({ behavior: "wait" });
   assert.deepEqual(faults, []);
+  await testOverview(browser, local, year);
   await testInsights(browser, local, year);
   await testTrends(browser, local, year);
   await testCapsules(browser, local, year);

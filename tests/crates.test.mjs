@@ -150,6 +150,7 @@ test("56 • nine months and any tie for fifth rules out the quiet regular", () 
   assert.equal(r.total, 1);
   assert.equal(r.items[0].title, "Quiet");
   assert.equal(r.items[0].months.length, 9);
+  assert.equal(r.items[0].best, 6);
   assert.equal(r.proof(r.items[0].months[2].evidence).plays, 1);
   assert.equal(run(defaultData(rows.slice(11)), "steady").total, 0);
   assert.equal(
@@ -190,6 +191,7 @@ test("57 • highlight overlooked intermediate albums and mark uncertain time", 
     ["Hidden"],
   );
   assert.equal(a.timeline[1].evidence, null);
+  assert.equal(a.timeline[2].missing, true);
 });
 test("58 • whole edition runtimes are independent of play durations", () => {
   const rows = ["Too long", "Fits", "No time", "Oldie"].flatMap((a, i) =>
@@ -208,6 +210,7 @@ test("58 • whole edition runtimes are independent of play durations", () => {
     ["Oldie", "Fits"],
   );
   assert.equal(r.timed, 3);
+  assert.equal(run(d, "minutes", { minutes: 1 }).shortest, 800);
   assert.equal(r.proof(r.items[0].evidence).seconds, 60);
   assert.deepEqual(
     run(d, "minutes", { minutes: 37 }).items.map((a) => a.title),
@@ -231,6 +234,7 @@ test("59 • month-by-month repetition requires distinct years in the selection"
   assert.equal(r.proof(april.years[1].evidence).plays, 2);
   assert.equal(run(d, "seasons", { season: 12 }).total, 0);
   assert.equal(run(d, "seasons", {}, { year: "2024" }).total, 0);
+  assert.equal(run(d, "seasons", {}, { year: "2024" }).canExpand, true);
 });
 test("60 • recurring credits match IDs, merge roles, exclude unknown library status and sort by neglect", () => {
   const credit = { id: "X", name: "Jay", role: "Drums" };
@@ -353,6 +357,7 @@ test("63 • only dated albums absent from the whole household qualify", () => {
   );
   assert.equal(r.total, 1);
   assert.equal(r.items[0].id, "Past");
+  assert.equal(r.historyStart, "2024-04-03");
   assert.equal(r.items[0].evidence, null);
   assert.equal(r.items[0].drawn, true);
   assert.deepEqual(r.genres, ["Jazz", "Rock"]);
@@ -364,6 +369,11 @@ test("64 • original calendar month is preserved outside the period, ties never
   assert.equal(r.items[0].changed, true);
   assert.equal(r.items[0].before.month, "2023-01");
   assert.equal(r.items[0].after.month, "2024-02");
+  assert.equal(
+    run(data, "then", {}, { to: "2024-02-02" }).items[0].after.partial,
+    true,
+  );
+  assert.equal(r.items[0].after.partial, false);
   assert.equal(r.proof(r.items[0].before.evidence).plays, 2);
   const tie = defaultData([...first, ...batch("A", "2024-02-01", [2, 1])]);
   assert.equal(run(tie, "then").items[0].changed, false);
@@ -408,9 +418,108 @@ test("66 • reconstruct peaks across midnight with surrounding records in real 
   const a = r.items[0];
   assert.equal(a.seconds, 120);
   assert.equal(a.day, "2024-04-11");
+  assert.equal(a.tomorrow, "2024-04-12");
+  assert.equal(a.sequence.at(-1).day, a.tomorrow);
   assert.deepEqual(
     a.sequence.map((s) => s.title),
     ["Anchor", "Interlude", "Anchor"],
   );
   assert.equal(r.proof(a.nightEvidence).plays, 3);
+});
+test("a track filter cannot manufacture an 80 percent share", () => {
+  const d = defaultData(batch("Whole", "2024-02-19", [1, 2, 3]));
+  assert.equal(run(d, "trap", {}, { trackId: "Whole/1" }).total, 0);
+});
+test("a single-track record never qualifies for a second date", () => {
+  const d = defaultData(batch("Single", "2024-01-01"), {
+    tracklists: new Map([["Single", pressing("Single", 1)]]),
+  });
+  assert.equal(run(d, "second").total, 0);
+});
+test("a simultaneous start at either end of a pair cannot establish order", () => {
+  for (const ids of [
+    ["z", "a"],
+    ["a", "z"],
+  ]) {
+    const d = defaultData([
+      ...batch("Before", "2024-01-02T18:59:00Z"),
+      ...batch("X", "2024-01-02", [1], { id: ids[0] }),
+      ...batch("Y", "2024-01-02", [1], { id: ids[1] }),
+      ...batch("After", "2024-01-02T19:01:00Z"),
+    ]);
+    assert.equal(run(d, "pair").total, 0);
+  }
+});
+test("a known library album with no selected plays stays in the middle even if previously heard", () => {
+  const catalog = new Map([
+    [
+      "Mid",
+      { album: "Mid", artist: "Foxglove", release: 1995, added: "2022-01-01" },
+    ],
+  ]);
+  for (const previous of [[], batch("Mid", "2023-02-01")]) {
+    const data = defaultData(
+      [
+        ...batch("First", "2024-05-01", [1], { release: 1990 }),
+        ...batch("Last", "2024-05-02", [1], { release: 2000 }),
+        ...previous,
+      ],
+      { catalog },
+    );
+    const mid = run(data, "middle", {}, { year: "2024" }).items[0].timeline[1];
+    assert.equal(mid.id, "Mid");
+    assert.equal(mid.count, 0);
+    assert.equal(mid.lastKnown, previous.length ? "2023-02-01" : undefined);
+    assert.equal(mid.highlight, true);
+  }
+});
+test("a compilation track distinguishes one selected play from all linked listening through that date", () => {
+  const d = defaultData(
+    [
+      ...batch("Hits", "2023-10-10", [3, 3]),
+      ...batch("Hits", "2024-01-01", [3]),
+      ...batch("Hits", "2024-01-02", [3]),
+      ...batch("Studio", "2023-09-10", [2]),
+    ],
+    {
+      catalog: new Map([
+        [
+          "Hits",
+          {
+            originals: [
+              {
+                trackId: "Hits/3",
+                originalId: "Studio",
+                originalTrackId: "Studio/2",
+              },
+            ],
+          },
+        ],
+        ["Studio", { album: "Studio", artist: "Foxglove" }],
+      ]),
+      tracklists: new Map([["Studio", pressing("Studio")]]),
+    },
+  );
+  const r = run(d, "original", {}, { from: "2024-01-01", to: "2024-01-01" });
+  const item = r.items[0];
+  assert.deepEqual(
+    [item.count, item.sourceCount, item.recordingCount],
+    [1, 3, 4],
+  );
+  assert.deepEqual(
+    [item.evidence, item.sourceEvidence, item.recordingEvidence].map(
+      (e) => r.proof(e).plays,
+    ),
+    [1, 3, 4],
+  );
+});
+test("a past challenge month ranks records without using future listening", () => {
+  const d = defaultData([
+    ...batch("A", "2024-02-01"),
+    ...batch("B", "2024-02-02"),
+    ...batch("A", "2024-03-04"),
+  ]);
+  const r = run(d, "challenge", { monthOfPicks: "2024-02" });
+  assert.equal(r.items[0].title, "A");
+  assert.equal(r.items[0].last, "2024-02-01");
 });

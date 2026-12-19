@@ -72,6 +72,8 @@ export async function testCrates(browser, local, year) {
     await page.getByLabel("Minutes available").fill("1");
     await button("Fit my time").click();
     await ready(" .cr-empty");
+    await page.getByRole("button", { name: /Try the shortest record/ }).click();
+    await ready(" .cr-strip");
     await page.getByLabel("Minutes available").fill("38");
     await button("Fit my time").click();
     await ready(" .cr-strip");
@@ -102,7 +104,13 @@ export async function testCrates(browser, local, year) {
     }
     assert.equal(await page.locator(".cr-pick").count(), 5);
     assert.ok(await button("Shelf full").first().isDisabled());
-    await page.locator(".cr-pick").first().tap();
+    // The oldest suggestion may have no plays in the challenge month.
+    // Open a picked record with a session we can review.
+    for (const pick of await page.locator(".cr-pick").all()) {
+      await pick.tap();
+      await ready(" .cr-sessions");
+      if (await page.locator(".cr-note").count()) break;
+    }
     await ready(" .cr-note");
     await proof(page.locator(".cr-note button.cr-proof"));
     await page
@@ -117,8 +125,25 @@ export async function testCrates(browser, local, year) {
     await page.getByText("Saved ·", { exact: false }).first().waitFor();
     await fits();
     await proof(page.locator(".cr-note button.cr-proof"));
+    page.once("dialog", (dialog) => dialog.accept());
+    await button("Remove note").first().click();
+    await page
+      .getByText("5 of 5 picked · 0 reviewed", { exact: true })
+      .waitFor();
     await page.getByLabel("Listener profile").selectOption("Taylor");
     await page.getByText("0 of 5 picked", { exact: false }).waitFor();
+    // Restrict the dates even on New Year's Day, when all the demo's plays
+    // for this listener may still come from the previous year.
+    await page.goto(url + year + "&profile=Taylor&month=3&opt.panel=seasons");
+    await ready('[data-panel="seasons"]');
+    await button("Compare across years").click();
+    await ready('[data-panel="seasons"]');
+    assert.equal(await page.getByLabel("Listening year").inputValue(), "all");
+    assert.equal(new URL(page.url()).searchParams.has("month"), false);
+    assert.equal(
+      await page.getByLabel("Listener profile").inputValue(),
+      "Taylor",
+    );
     await page.setViewportSize({ width: 1340, height: 840 });
     await page.goto(url + "all&opt.panel=seasons");
     await ready('[data-panel="seasons"]');
@@ -146,7 +171,7 @@ export async function testCrates(browser, local, year) {
     await button("A second date").click();
     await ready('[data-panel="second"]');
     await proof(page.locator(".cr-card button.cr-proof"), 4);
-    await button("Always there, never number one").click();
+    await button("Never in the top five").click();
     await ready(" .cr-months");
     assert.equal(await page.locator(".cr-months button").count(), 9);
     await button("The missing middle").click();
@@ -157,6 +182,11 @@ export async function testCrates(browser, local, year) {
     await proof(page.locator(".cr-card .cr-accent"), 8);
     await page.getByLabel("Borrower").selectOption("Sam");
     await ready(" .cr-empty");
+    await button("A second date").click();
+    await ready('[data-panel="second"]');
+    await button("Family lending shelf").click();
+    await ready('[data-panel="lending"]');
+    assert.equal(await page.getByLabel("Borrower").inputValue(), "Sam");
     await fits();
     assert.deepEqual(faults, []);
     console.log(

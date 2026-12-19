@@ -91,10 +91,10 @@ test("the default year drills into January using the actual week start", () => {
 test("year to hour drilldown preserves primary genre, listener and measured seconds", () => {
   let filters = { ...atlas, profile: "Pat", primaryGenre: "Jazz" };
   for (const [level, count, field, key, total] of [
-    ["year", 12, "month", "1", 285],
-    ["month", 5, "atlasWeek", "2025-12-29", 225],
-    ["week", 4, "atlasDay", "2026-01-01", 45],
-    ["day", 24, "hour", "0", 45],
+    ["year", 12, "month", "1", 345],
+    ["month", 5, "atlasWeek", "2025-12-29", 165],
+    ["week", 4, "atlasDay", "2026-01-01", 105],
+    ["day", 24, "hour", "0", 105],
   ]) {
     const report = query(history, filters);
     const { buckets } = report.atlas;
@@ -130,7 +130,7 @@ test("each play contributes to one genre while the legend retains alternatives",
   const report = query(history, filters);
   assert.deepEqual(report.atlas.genres, [
     { name: "Soul", seconds: 900, plays: 1 },
-    { name: "Jazz", seconds: 225, plays: 2 },
+    { name: "Jazz", seconds: 165, plays: 2 },
     { name: "Unknown", seconds: 0, plays: 1 },
   ]);
   for (const bucket of report.atlas.buckets) {
@@ -146,7 +146,7 @@ test("each play contributes to one genre while the legend retains alternatives",
   const soul = query(history, { ...filters, primaryGenre: "Soul" });
   assert.deepEqual(soul.atlas.genres, report.atlas.genres);
   assert.equal(soul.seconds, 900);
-  assert.equal(query(history, { ...filters, genre: "Soul" }).seconds, 1125);
+  assert.equal(query(history, { ...filters, genre: "Soul" }).seconds, 1065);
   assert.equal(
     query(history, { ...filters, primaryGenre: "Unknown" }).known,
     0,
@@ -183,8 +183,8 @@ test("partial weeks retain the Monday key while their date range stays inside th
   assert.equal(jan.to, "2026-01-31");
   assert.equal(feb.from, "2026-02-01");
   assert.equal(feb.to, "2026-02-01");
-  assert.equal(jan.seconds, 180);
-  assert.equal(feb.seconds, 60);
+  assert.equal(jan.seconds, 60);
+  assert.equal(feb.seconds, 180);
   const first = query(history, { ...atlas, year: "2027", month: "1" }).atlas
     .buckets[0];
   assert.equal(first.key, "2026-12-28");
@@ -203,8 +203,8 @@ test("all-time and custom dates show only the applicable years and clipped child
   assert.deepEqual(
     buckets.map((b) => [b.key, b.seconds]),
     [
-      ["2025", 120],
-      ["2026", 945],
+      ["2025", 60],
+      ["2026", 1005],
     ],
   );
   const jan = query(history, { ...filters, year: "2026", month: "1" }).atlas
@@ -212,14 +212,14 @@ test("all-time and custom dates show only the applicable years and clipped child
   assert.equal(jan.length, 1);
   assert.equal(jan[0].from, "2026-01-01");
   assert.equal(jan[0].to, "2026-01-02");
-  assert.equal(jan[0].seconds, 945);
+  assert.equal(jan[0].seconds, 1005);
   assert.deepEqual(
     query(library([]), { ...atlas, year: "all" }).atlas.buckets,
     [],
   );
 });
 
-test("the weekly chart sums selected plays by their local start time", () => {
+test("the weekly chart assigns plays to starts and minutes to each local hour", () => {
   const data = library([
     ["2026-01-04T23:59:00Z", 120],
     ["2026-01-11T23:10:00Z", null],
@@ -238,7 +238,7 @@ test("the weekly chart sums selected plays by their local start time", () => {
   const { weekly, heat, peak, count, seconds, known } = query(data, filters);
   assert.equal(weekly.length, 7);
   assert.ok(weekly.every((day) => day.length === 24));
-  assert.deepEqual(weekly[0][0], { plays: 3, seconds: 120, known: 2 });
+  assert.deepEqual(weekly[0][0], { plays: 3, seconds: 60, known: 2 });
   assert.deepEqual(weekly[4][19], { plays: 1, seconds: 900, known: 1 });
   assert.deepEqual(peak, { weekday: 0, hour: 0, count: 3 });
   assert.deepEqual(
@@ -265,7 +265,7 @@ test("the weekly chart sums selected plays by their local start time", () => {
   assert.equal(detail.known, weekly[0][0].known);
   assert.deepEqual(query(data, atlas).weekly[0][0], {
     plays: 6,
-    seconds: 490,
+    seconds: 430,
     known: 5,
   });
 });
@@ -301,6 +301,53 @@ test("Wrapped and Atlas agree on the weekday breakdown and history at each calen
   }
 });
 
+test("Mondays distinguish two W1s and time drill-downs include just the minutes inside the chosen hour", () => {
+  const events = library([
+    ["2025-01-01T10:00:00Z", 120],
+    ["2025-12-29T10:00:00Z", 120],
+    ["2026-01-01T22:59:00Z", 720],
+  ]);
+  const year = query(events, { ...atlas, year: "2025" });
+  const active = year.periods.week.filter((b) => b.plays);
+  assert.deepEqual(
+    active.map((b) => b.weekStart),
+    ["2024-12-30", "2025-12-29"],
+  );
+  for (const b of active)
+    assert.equal(
+      query(events, { year: "2025", atlasWeek: b.weekStart }).count,
+      1,
+    );
+  const clock = query(events, atlas);
+  assert.deepEqual(clock.weekly[3][23], { plays: 1, seconds: 60, known: 1 });
+  assert.deepEqual(clock.weekly[4][0], { plays: 0, seconds: 660, known: 0 });
+  const slice = query(events, {
+    year: "2026",
+    hour: "0",
+    weekday: "4",
+    timeline: "time",
+  });
+  assert.equal(slice.count, 0);
+  assert.equal(slice.total, 1);
+  assert.equal(slice.plays[0].contribution, 660);
+  assert.equal(slice.plays[0].seconds, 720);
+});
+test("a track through a clock change keeps its elapsed duration and a single start", () => {
+  const dst = library([
+    ["2026-03-29T00:55:00Z", 900],
+    ["2026-10-25T00:55:00Z", 900],
+  ]);
+  const report = query(dst, atlas);
+  assert.deepEqual(
+    report.periods.hour.slice(1, 4).map((b) => [b.plays, b.seconds]),
+    [
+      [1, 300],
+      [1, 900],
+      [0, 600],
+    ],
+  );
+  assert.equal(report.seconds, 1800);
+});
 test("the day view groups the repeated 02:00 hour and leaves the skipped hour empty", () => {
   const dst = library([
     ["2026-03-29T00:15:00Z", 100],

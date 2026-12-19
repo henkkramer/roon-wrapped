@@ -99,6 +99,8 @@ test("artist peak and favorites respect filters, while first play and gaps use t
   assert.equal(a.picker.total, 1);
   assert.deepEqual(a.artist.first.evidence, ["a"]);
   assert.deepEqual(a.artist.peak.evidence, ["d", "e"]);
+  assert.deepEqual(a.artist.favorite.evidence, ["b", "d", "e"]);
+  assert.equal(a.artist.favorite.title, "Opener");
   assert.deepEqual(a.artist.gap.before.evidence, ["c"]);
   assert.deepEqual(a.artist.gap.after.evidence, ["d"]);
   assert.equal(a.artist.gap.seconds, 66 * 86400);
@@ -133,6 +135,7 @@ test("forgotten favorites require three plays, use calendar months and reject fa
   assert.equal(result.total, 1);
   assert.deepEqual(result.items[0].evidence, ["a", "b", "c"]);
   assert.equal(result.items[0].days, 184);
+  assert.equal(result.items[0].months, 6);
   assert.equal(run(rows, "forgotten", {}, filters).forgotten.total, 0);
   assert.equal(
     run(rows, "forgotten", { cutoff: "9" }, { ...filters, profile: "Ana" })
@@ -292,7 +295,10 @@ test("completed albums count whole multi-track runs within the selection and pre
     run(rows, "journeys", opt, filters, tracklists).journeys;
   const normal = get({ albumId: single.albumId });
   assert.equal(normal.picker.total, 5);
-  assert.equal(normal.journey.complete, 1);
+  assert.equal(normal.journey.complete, 0);
+  assert.equal(normal.journey.heard, 1);
+  assert.deepEqual(normal.journey.attempts, []);
+  assert.equal(normal.journey.tracks[0].count, 1);
   assert.deepEqual(normal.summary, {
     completedOnly: false,
     editions: 2,
@@ -402,4 +408,80 @@ test("empty selections and unknown panels remain usable", () => {
     const r = run([], panel);
     assert.ok(r[r.panel]);
   }
+});
+
+test("household discoveries identify the first and returning listeners", () => {
+  const rows = [
+    play("one", "2024-01-02"),
+    play("two", "2024-01-05", { profile: "Bob" }),
+  ];
+  const { discoveries, listener } = run(rows, "discoveries");
+  assert.equal(listener, "Your household");
+  assert.equal(discoveries.items[0].by, "Ana");
+  assert.equal(discoveries.items[0].againBy, "Bob");
+  assert.equal(
+    run(rows, "discoveries", {}, { profile: "Ana" }).discoveries.items[0]
+      .againBy,
+    undefined,
+  );
+});
+test("closest attempt shows a repeated or split entry before the expected track and keeps both pieces", () => {
+  const { attempts, complete } = journey([
+    song(0, 1),
+    song(1, 3),
+    song(2, 1),
+    song(3, 2),
+    song(4, 2),
+    song(5, 3),
+  ]);
+  assert.equal(complete, 0);
+  assert.deepEqual(
+    attempts.map((a) => [a.reason, a.matched, a.actual]),
+    [
+      ["repeat", 2, 2],
+      ["order", 1, 3],
+    ],
+  );
+  assert.deepEqual(attempts[0].evidence, ["p2", "p3", "p4", "p5"]);
+});
+test("one minute is allowed, longer gaps and unmeasured plays start separate sessions", () => {
+  const set = (s) => [
+    song(0, 1),
+    song(2, 2, { at: new Date(Date.UTC(2024, 0, 1, 18, 2, s)).toISOString() }),
+    song(3, 3),
+  ];
+  assert.equal(journey(set(0)).complete, 1);
+  const { attempts } = journey(set(1));
+  assert.equal(attempts[0].reason, "gap");
+  assert.equal(attempts[0].gap, 61);
+  for (const [changes, reason] of [
+    [{ seconds: null }, "duration"],
+    [{ seconds: 0 }, "duration"],
+    [{ genre: "Pop" }, "filter"],
+    [{ albumId: "core/51" }, "edition"],
+    [{ album: "Different", albumId: "core/52" }, "album"],
+    [{ at: song(0, 1).at }, "tie"],
+  ]) {
+    const r = journey([song(0, 1), song(1, 2, changes), song(2, 3)], {
+      genre: "Soul",
+    });
+    assert.equal(r.complete, 0);
+    assert.equal(r.attempts[0].reason, reason);
+    assert.deepEqual(r.attempts[0].evidence, ["p0", "p1"]);
+  }
+});
+test("brief plays and unknown rooms qualify for order only and keep confidence visible", () => {
+  const rows = [song(0, 1), song(1, 2), song(2, 3)].map((r) => ({
+    ...r,
+    seconds: 1,
+  }));
+  const j = journey(rows);
+  assert.equal(j.complete, 1);
+  assert.equal(j.short, 3);
+  assert.equal(j.unknownRoom, true);
+  assert.equal(j.runs[0].short, true);
+  assert.equal(
+    journey(rows.map((r) => ({ ...r, zone: "Desk" }))).unknownRoom,
+    false,
+  );
 });

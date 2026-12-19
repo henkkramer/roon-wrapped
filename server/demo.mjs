@@ -23,6 +23,8 @@ const sleeves = new Map(
     "Early Check-in",
     "The Long Way",
     "Mirror Lake",
+    "After the Last Train",
+    "The Slow Road",
   ].map((name, i) => [name, "sleeve-" + i]),
 );
 // Geometric covers are generated only for the fictional demo library.
@@ -84,6 +86,92 @@ function demoCatalog() {
   ];
   return catalog;
 }
+// Two late-night albums give the demo a discovery in each year, a long
+// uninterrupted side, repeat visits, a loan and an incomplete playthrough.
+// These fictional rows never enter the collector or the live database.
+function evenings(rows, catalog, now) {
+  const editions = [];
+  const year = calendar(now).year;
+  const titles = [
+    "Signal Box",
+    "Old Maps",
+    "A Seat by the Window",
+    "Red Sky",
+    "Northbound",
+    "Crossing",
+    "Still Awake",
+    "Night Orchard",
+    "The Long Bridge",
+    "First Light",
+    "Daybreak",
+    "Home Again",
+  ];
+  for (const [y, album, artist] of [
+    [year - 1, "The Slow Road", "Orchard Street"],
+    [year, "After the Last Train", "Pale Lanterns"],
+  ]) {
+    const id = demoKey(album, artist);
+    const tracks = titles.map((title, i) => ({
+      disc: i < 6 ? 1 : 2,
+      number: (i % 6) + 1,
+      trackId: "night-" + id + "-" + i,
+      title,
+    }));
+    const full = tracks.map((_, i) => i);
+    const start = Date.UTC(y, 1, 6, 22, 31);
+    if (start > now.getTime()) continue;
+    const meta = {
+      artist,
+      album,
+      albumId: id,
+      genre: "Jazz",
+      image: sleeves.get(album),
+      release: 2018,
+    };
+    catalog.set(id, {
+      ...meta,
+      genres: ["Jazz"],
+      added: y + "-02-05",
+      inLibrary: true,
+      source: "Demo",
+      seconds: 5400,
+      credits: [],
+    });
+    editions.push([
+      id,
+      {
+        source: "Demo",
+        verified: now.toISOString(),
+        expected: tracks.length,
+        tracks,
+      },
+    ]);
+    function play(day, profile, order) {
+      order.forEach((index, i) => {
+        const at = start + day * 86400000 + i * 450000;
+        if (at + 450000 > now.getTime()) return;
+        rows.push({
+          ...meta,
+          id: "night-" + y + "-" + day + "-" + i,
+          trackId: tracks[index].trackId,
+          track: tracks[index].title,
+          profile,
+          at: new Date(at).toISOString(),
+          seconds: 450,
+          zone: "Reading room",
+          interval: true,
+          source: "Demo",
+        });
+      });
+    }
+    play(0, "Alex", full);
+    play(3, "Sam", [0]);
+    play(5, "Alex", [0, 1, 2, 2, 3, 4]);
+    if (y === year) play(15, "Alex", full);
+  }
+  return editions;
+}
+
 export function demoData(now = new Date()) {
   let seed = 8123;
   const rand = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
@@ -127,11 +215,14 @@ export function demoData(now = new Date()) {
       }
     }
   }
+  const catalog = demoCatalog();
+  const nights = evenings(rows, catalog, now);
   return {
     rows,
-    catalog: demoCatalog(),
+    catalog,
     artKeys: new Set(sleeves.values()),
     tracklists: new Map([
+      ...nights,
       [
         demoKey("Signals", "Night Arcade"),
         {

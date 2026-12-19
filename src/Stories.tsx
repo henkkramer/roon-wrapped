@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { formatDate as date } from "./timezone";
+import { playCount as plays } from "./format";
 import "./stories.css";
 
 type Handle = string | null;
@@ -42,10 +43,17 @@ type Anthem = Song & {
 type FirstSong = Song & {
   album: string;
   absent: string[];
-  history: { profile: string; at: string; tied: boolean; evidence: string }[];
+  history: {
+    profile: string;
+    at: string;
+    tied: boolean;
+    rank: number;
+    evidence: string;
+  }[];
   evidence: string;
 };
 type Question = {
+  question: string;
   kind: string;
   title: string;
   subtitle: string;
@@ -55,6 +63,7 @@ type Question = {
   evidence: string;
 };
 type Report = {
+  resetYear: string;
   cards: RecapCard[];
   original: Scenario;
   alternative: Scenario;
@@ -100,6 +109,7 @@ type Report = {
   asOf: string;
 };
 type Props = {
+  change?: SetOptions;
   data: Report;
   options: Options;
   setOptions: SetOptions;
@@ -107,7 +117,7 @@ type Props = {
 };
 
 const num = (n: number) => n.toLocaleString("en-GB");
-const plays = (n: number) => num(n) + (n === 1 ? " play" : " plays");
+
 const duration = (seconds: number) => {
   if (seconds < 60) return Math.round(seconds) + "s";
   const minutes = Math.round(seconds / 60);
@@ -156,7 +166,8 @@ function Proof({
 }
 
 function Recap({ cards, inspect }: { cards: RecapCard[]; inspect: Inspect }) {
-  const [index, setIndex] = useState(0);
+  const [position, setIndex] = useState(0);
+  const index = Math.min(position, cards.length - 1);
   const card = cards[index];
   const touch = useRef<{ x: number; y: number } | null>(null);
   const go = (i: number) =>
@@ -414,8 +425,15 @@ function Household({
                 : "No song reached everyone")}
           </h3>
           <p>
-            Ranked by the fewest days any participant played a song, then the
-            combined total of their separate day counts.
+            {anthems.length > 0 && (
+              <>
+                Everyone played this song on at least {anthems[0].minimum}{" "}
+                {anthems[0].minimum === 1 ? "day" : "days"}.{" "}
+              </>
+            )}
+            We rank songs by how often even the least frequent listener came
+            back, counting different days. We add up everyone’s days to break
+            ties.
           </p>
           {anthems.length === 0 && participants.length >= 2 && (
             <p className="st-note">
@@ -443,7 +461,7 @@ function Household({
                 ))}
               </div>
               <Proof inspect={inspect} value={song.evidence}>
-                See plays across {num(song.total)} listener-days
+                See everyone’s plays
               </Proof>
             </details>
           ))}
@@ -493,15 +511,11 @@ function Quiz({
               Score {score} / {count}
             </b>
           </div>
-          <h3>
-            {q.kind === "Habit"
-              ? "Who listened most at this time?"
-              : "Who played this " + q.kind.toLowerCase() + " most?"}
-          </h3>
+          <h3>{q.question}</h3>
           <div className="st-line st-clue">
             {q.image && <Cover image={q.image} />}
             <div>
-              <b>{q.title}</b>
+              {q.kind !== "Habit" && <b>{q.title}</b>}
               <small>{q.subtitle}</small>
             </div>
           </div>
@@ -586,8 +600,8 @@ function Firsts({
       <div className="st-kicker">All profiles · Full recorded history</div>
       <h2>Who played it first?</h2>
       <p>
-        First recorded starts through {date(asOf)}. Matching timestamps share
-        first place. A profile’s history can start later than its first listen.
+        First recorded plays through {date(asOf)}. People who started at the
+        same time share a place. Earlier listening may be missing.
       </p>
       <div className="st-grid st-pair">
         <div className="st-panel st-peach">
@@ -676,13 +690,22 @@ function Firsts({
         <div className="st-panel">
           {selected ? (
             <>
+              <p>
+                {new Intl.ListFormat("en-GB").format(
+                  selected.history
+                    .filter((r) => r.rank === 1)
+                    .map((r) => r.profile),
+                )}{" "}
+                {selected.history[0].tied
+                  ? "shared the first recorded play."
+                  : "had the first recorded play."}
+              </p>
               <ol className="st-history">
                 {selected.history.map((r) => (
                   <li key={r.profile}>
                     <button type="button" onClick={() => inspect(r.evidence)}>
                       <b>
-                        {r.profile}
-                        {r.tied ? " · Tied" : ""}
+                        {r.profile} · {r.tied ? "Joint " : ""}#{r.rank}
                       </b>
                       <span>{date(r.at, true)} ↗</span>
                     </button>
@@ -713,22 +736,33 @@ function Comparison({
 }: Pick<Props, "data" | "inspect">) {
   const [removed, setRemoved] = useState(false),
     [by, setBy] = useState<"artists" | "tracks">("artists");
+  const size = original.artists.length;
+  const group =
+    size === 5
+      ? "top five"
+      : size > 1
+        ? "top " + size + " artists"
+        : "top artist";
   return (
     <section className="st-section" id="st-compare" tabIndex={-1}>
       <div className="st-kicker">One temporary comparison</div>
-      <h2>Without your top five</h2>
+      <h2>Without your {group}</h2>
       <p>
-        Take the five most-played artists out of this comparison. The rest of
-        the dashboard and your Roon library stay unchanged.
+        {size
+          ? "Take the most-played " +
+            (size === 1 ? "artist" : "artists") +
+            " out of this comparison."
+          : "Choose a period with named artists to compare."}{" "}
+        The rest of the dashboard and your Roon library stay unchanged.
       </p>
       <div className="st-links">
         <button
           type="button"
           className="st-pill st-action"
           onClick={() => setRemoved(!removed)}
-          disabled={!original.plays}
+          disabled={!size}
         >
-          {removed ? "Restore top five" : "Remove top five"}
+          {(removed ? "Restore " : "Remove ") + group}
         </button>
         {(["artists", "tracks"] as const).map((key) => (
           <button
@@ -751,12 +785,14 @@ function Comparison({
         {(removed ? [original, alternative] : [original]).map((part, i) => (
           <section key={i} className={"st-panel" + (i ? " st-lilac" : "")}>
             <div className="st-kicker">
-              {i ? "Without the original five" : "Original selection"}
+              {i ? "Without the " + group : "Original selection"}
             </div>
             <div className="st-links">
               <Proof inspect={inspect} value={part.evidence}>
-                {part.known ? duration(part.seconds) : "No duration"} ·{" "}
-                {plays(part.plays)}
+                {part.known || part.seconds > 0
+                  ? duration(part.seconds)
+                  : "No duration"}{" "}
+                · {plays(part.plays)}
               </Proof>
               <Proof inspect={inspect} value={part.ageEvidence}>
                 Music age {part.age.value ?? "unavailable"}
@@ -819,8 +855,52 @@ export default function Stories(props: Props) {
           </button>
         ))}
       </div>
-      <Recap cards={data.cards} inspect={inspect} />
-      <Moments {...props} />
+      {data.cards.length ? (
+        <>
+          <Recap cards={data.cards} inspect={inspect} />
+          <Moments {...props} />
+        </>
+      ) : (
+        <section id="st-moments" tabIndex={-1} className="st-panel">
+          <h3>No plays match this selection.</h3>
+          <p>
+            {data.profiles.length
+              ? "Try a different period or include the whole household."
+              : "Stories will appear once the first plays arrive."}
+          </p>
+          {props.change && data.profiles.length > 0 && (
+            <button
+              className="st-pill"
+              onClick={() =>
+                props.change?.({
+                  profile: "",
+                  from: "",
+                  to: "",
+                  week: "",
+                  weekday: "",
+                  hour: "",
+                  month: "",
+                  atlasDay: "",
+                  atlasWeek: "",
+                  artist: "",
+                  album: "",
+                  trackId: "",
+                  genre: "",
+                  primaryGenre: "",
+                  zone: "",
+                  year: data.resetYear,
+                  view: "stories",
+                })
+              }
+            >
+              {data.resetYear === "all"
+                ? "Show all history"
+                : "Show all of " + data.resetYear}
+            </button>
+          )}
+        </section>
+      )}
+
       <Household {...props} />
       <Firsts {...props} />
       <Comparison {...props} />

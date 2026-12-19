@@ -568,6 +568,17 @@
   padding: 18px;
   font-size: 14px;
 }
+.fn-conflict {
+  border-top: 2px solid var(--ink);
+  padding-top: 16px;
+  margin-top: 12px;
+}
+.fn-conflict > p {
+  margin: 8px 0;
+}
+.fn-conflict .fn-controls {
+  margin-top: 12px;
+}
 .fn-note h3,
 .fn-note .fn-controls {
   margin-top: 10px;

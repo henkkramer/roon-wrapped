@@ -47,6 +47,7 @@
   margin: 0;
 }
 .rr .rr-proof {
+  min-height: 44px;
   padding: 3px 0;
   font-weight: 650;
   line-height: 1.4;
@@ -88,6 +89,8 @@
   font-weight: 600;
 }
 .rr-switch button {
+  flex: 1 1 150px;
+  min-height: 44px;
   padding: 12px;
   border-bottom: 3px solid transparent;
   color: #674d5b;
@@ -274,6 +277,34 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.rr-caption span {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.rr-how summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font-weight: 650;
+  color: var(--berry);
+}
+.rr h3.rr-closest {
+  margin-top: 20px;
+  font-size: 20px;
+}
+.rr-attempt {
+  margin-top: 10px;
+  background: #f7f1e9;
+  padding: 16px 16px 5px;
+  border-radius: 12px;
+}
+.rr-attempt p {
+  margin: 6px 0 0;
+}
+.rr .rr-lead {
+  font-size: 18px;
+  color: var(--ink);
 }
 .rr-columns {
   display: grid;
@@ -496,6 +527,7 @@
     display: none;
   }
   .rr-date {
+    min-height: 44px;
     aspect-ratio: 1;
     border-radius: 6px;
   }
@@ -536,6 +568,10 @@
   .rr-switch button {
     font-size: 13px;
     padding: 10px 7px;
+    flex-basis: 110px;
+  }
+  .rr-switch button small {
+    display: none;
   }
   .rr-search input,
   .rr-heading select {
@@ -560,8 +596,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .rr-arrows button {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
   .rr-calendar-head {
     gap: 9px;

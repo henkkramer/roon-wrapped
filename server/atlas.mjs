@@ -87,7 +87,7 @@ export function groupByGenre(rows) {
     if (!groups.has(name)) groups.set(name, { name, seconds: 0, plays: 0 });
     const group = groups.get(name);
     group.seconds += row.seconds ?? 0;
-    group.plays++;
+    if (row.first !== false) group.plays++;
   }
   return [...groups.values()].sort(
     (a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name, "en"),
@@ -115,17 +115,17 @@ export function buildAtlas(filters, libraryRows, periodRows, selectedRows) {
       }));
       for (const row of rows) {
         const day = weekdays[row.weekday];
-        day.plays++;
+        if (row.first !== false) day.plays++;
         if (row.seconds != null) {
           day.seconds += row.seconds;
-          day.known++;
+          if (row.first !== false) day.known++;
         }
       }
       return {
         ...bucket,
         weekdays,
         seconds: rows.reduce((total, row) => total + (row.seconds ?? 0), 0),
-        plays: rows.length,
+        plays: rows.reduce((n, r) => n + Number(r.first !== false), 0),
         genres: groupByGenre(rows),
       };
     }),

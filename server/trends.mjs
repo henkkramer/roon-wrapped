@@ -1,5 +1,6 @@
 import { calendarDay, primaryGenre } from "./atlas.mjs";
-import { dayMs, matches, measures } from "./core.mjs";
+import { listeningSlices, mergeSlices } from "./hours.mjs";
+import { dayMs, matches, measures, hasArtist } from "./core.mjs";
 
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const valid = (day) =>
@@ -7,15 +8,15 @@ const valid = (day) =>
   Number.isFinite(Date.parse(day)) &&
   iso(day) === day;
 
-function previous({ from, to }) {
+export function previous({ from, to }, calendarYear = false) {
   const start = Date.parse(from);
   const end = Date.parse(to);
   // A single day or arbitrary range uses the preceding equal number of dates.
   // Align calendar months and years by date, including month/year to date.
-  if (from < to && from.endsWith("-01")) {
+  if ((calendarYear || from < to) && from.endsWith("-01")) {
     const y = Number(from.slice(0, 4)),
       m = Number(from.slice(5, 7));
-    if (from.slice(0, 7) === to.slice(0, 7)) {
+    if (!calendarYear && from.slice(0, 7) === to.slice(0, 7)) {
       const priorEnd = start - dayMs;
       const full = iso(end + dayMs).endsWith("-01");
       return {
@@ -34,6 +35,32 @@ function previous({ from, to }) {
     }
   }
   return { from: iso(start - (end - start) - dayMs), to: iso(start - dayMs) };
+}
+
+// All time has no preceding history. Compare equal spans inside recorded
+// history, dropping the oldest day if the length is odd.
+export function halves(from, to) {
+  const end = Date.parse(to);
+  const half = Math.floor(((end - Date.parse(from)) / dayMs + 1) / 2);
+  if (!(half > 0)) return null;
+  return {
+    aFrom: iso(end - (2 * half - 1) * dayMs),
+    aTo: iso(end - half * dayMs),
+    bFrom: iso(end - (half - 1) * dayMs),
+    bTo: to,
+  };
+}
+
+export function wholeYear(f) {
+  return (
+    f.year &&
+    f.year !== "all" &&
+    !f.month &&
+    !f.from &&
+    !f.to &&
+    !f.atlasDay &&
+    !f.atlasWeek
+  );
 }
 
 function summary(ctx, label, list) {
@@ -59,7 +86,7 @@ function scope(ctx, options, key, defaults, warnings) {
   const history =
     profile === "all" ? ctx.all : ctx.indexes.profile.get(profile) || [];
   const earliest = history[0]?.day ?? null,
-    latest = history.at(-1)?.day ?? null;
+    lastSeen = history.at(-1)?.day ?? null;
   // Override the two calendar ranges and profiles independently, retaining
   // day-of-week, hour, room and catalog constraints on both sides.
   const filters = {
@@ -75,24 +102,45 @@ function scope(ctx, options, key, defaults, warnings) {
   const rows = history.filter((row) => matches(row, filters));
   const covered = !!earliest && earliest <= to && from <= to;
   const start = covered && earliest > from ? earliest : from;
+  // Wheel evidence shows the portion of each track heard inside the
+  // selected window. Counts keep their usual meaning of starts in that window.
+  const slices =
+    options.panel === "wheels"
+      ? listeningSlices({ rows: ctx.all, asOf: ctx.asOf }, filters)
+      : null;
+  const contributors = slices && mergeSlices(slices);
+  const label = key + " · " + from + " – " + to;
   const info = {
     key,
     profile,
     from,
     to,
     earliest,
-    latest,
+    latest: rows.at(-1)?.day ?? null,
+    lastSeen,
     covered,
     start,
-    ...summary(ctx, key + " · " + from + " – " + to, rows),
+    ...(contributors
+      ? {
+          ...measures(rows),
+          seconds: measures(contributors).seconds,
+          contributions: contributors.length,
+          evidence: contributors.length
+            ? ctx.evidence(label + " · time within selection", contributors)
+            : null,
+        }
+      : summary(ctx, label, rows)),
   };
-  return { rows, info, filters };
+  return { rows, info, filters, slices };
 }
 
 function waterfall(ctx, sides, field) {
   const dimension = ["artist", "genre", "profile"].includes(field)
     ? field
     : "artist";
+  if (!sides.every(({ info: s }) => s.covered && (!s.plays || s.known))) {
+    return { panel: "change", dimension, difference: null, max: 0, steps: [] };
+  }
   const key =
     dimension === "genre" ? primaryGenre : (row) => row[dimension] || "Unknown";
   const [a, b] = sides.map((s) => Map.groupBy(s.rows, key));
@@ -147,11 +195,12 @@ function clocks(ctx, sides) {
   let maximum = 0,
     peak = 0,
     best = -1;
-  const clocks = sides.map(({ info, rows }) => {
+  const clocks = sides.map(({ info, slices: rows }) => {
     const groups = Map.groupBy(rows, (row) => row.hour);
     return Array.from({ length: 24 }, (_, hour) => {
-      const list = groups.get(hour) || [];
-      const bins = Map.groupBy(list, (row) => row.weekday);
+      const slices = groups.get(hour) || [];
+      const list = mergeSlices(slices);
+      const bins = Map.groupBy(slices, (row) => row.weekday);
       const weekdays = Array.from(
         { length: 7 },
         (_, i) => measures(bins.get(i) || []).seconds,
@@ -159,6 +208,7 @@ function clocks(ctx, sides) {
       maximum = Math.max(maximum, ...weekdays);
       return {
         weekdays,
+        starts: list.filter((r) => r.first).length,
         ...summary(
           ctx,
           info.key + " · " + String(hour).padStart(2, "0") + ":00",
@@ -199,7 +249,8 @@ function months(ctx, side) {
     const list = groups.get(month) || [];
     const end = iso(cursor.getTime() - dayMs);
     const available = info.covered && info.start <= end;
-    const partial = info.start > month + "-01" || info.to < end;
+    const partial =
+      info.start > month + "-01" || info.to < end || end >= ctx.asOf;
     result.push({ list, month, partial, available });
   }
   return result;
@@ -208,8 +259,17 @@ function months(ctx, side) {
 function races(ctx, sides) {
   const races = sides.map((side) => {
     let last = new Map();
+    const first = new Map();
+    const history =
+      side.info.profile === "all"
+        ? ctx.all
+        : ctx.indexes.profile.get(side.info.profile) || [];
+    for (const r of history)
+      if (hasArtist(r) && !first.has(r.artist))
+        first.set(r.artist, r.day.slice(0, 7));
     return months(ctx, side).map(({ list, month, ...info }) => {
-      const sorted = [...Map.groupBy(list, (r) => r.artist || "Unknown")].sort(
+      const named = list.filter(hasArtist);
+      const sorted = [...Map.groupBy(named, (r) => r.artist)].sort(
         ([x, xs], [y, ys]) => ys.length - xs.length || x.localeCompare(y, "en"),
       );
       const current = new Map();
@@ -232,6 +292,7 @@ function races(ctx, sides) {
           rank,
           plays: plays.length,
           evidence: evidence(entry),
+          firstMonth: first.get(artist) === month,
           tied:
             index + 1 !== rank ||
             sorted[index + 1]?.[1].length === plays.length,
@@ -250,6 +311,7 @@ function races(ctx, sides) {
         ...info,
         month,
         top,
+        excluded: list.length - named.length,
         cutTie:
           sorted.length > 10 && sorted[9][1].length === sorted[10][1].length,
       };
@@ -317,7 +379,7 @@ const dayLabels = [
 ];
 function typical(ctx, sides) {
   let maximum = 0;
-  const days = sides.map(({ rows, info, filters }) => {
+  const days = sides.map(({ info, filters }) => {
     const counts = Array(9).fill(0);
     const eligible = new Set();
     if (info.covered)
@@ -341,13 +403,16 @@ function typical(ctx, sides) {
         counts[date.weekday < 5 ? 7 : 8]++;
         eligible.add(day);
       }
-    const included = rows.filter((r) => eligible.has(r.day));
+    const included = listeningSlices(
+      { rows: ctx.all, asOf: ctx.asOf },
+      filters,
+    ).filter((r) => eligible.has(r.day));
     return counts.map((dates, i) => {
       const label = dayLabels[i];
       const list = included.filter((r) =>
         i < 7 ? r.weekday === i : i === 7 ? r.weekday < 5 : r.weekday >= 5,
       );
-      const total = summary(ctx, info.key + " · " + label, list);
+      const total = summary(ctx, info.key + " · " + label, mergeSlices(list));
       const active = new Set(list.map((r) => r.day)).size;
       const mean =
         dates && (!total.plays || total.known) ? total.seconds / dates : null;
@@ -360,12 +425,29 @@ function typical(ctx, sides) {
 
 export function trends(ctx, options = {}) {
   const warnings = [];
-  const b = scope(ctx, options, "B", ctx, warnings);
+  const all =
+    ctx.filters.year === "all" &&
+    !ctx.filters.from &&
+    !ctx.filters.to &&
+    !ctx.filters.atlasWeek &&
+    !ctx.filters.atlasDay &&
+    !options.aFrom &&
+    !options.aTo &&
+    !options.bFrom &&
+    !options.bTo;
+  const split = all && halves(ctx.history[0]?.day ?? ctx.from, ctx.to);
+  const ranges = split ? { ...options, ...split } : options;
+  const b = scope(ctx, ranges, "B", ctx, warnings);
   const a = scope(
     ctx,
-    options,
+    ranges,
     "A",
-    b.info.from <= b.info.to ? previous(b.info) : b.info,
+    b.info.from <= b.info.to
+      ? previous(
+          b.info,
+          wholeYear(ctx.filters) && !options.bFrom && !options.bTo,
+        )
+      : b.info,
     warnings,
   );
   const sides = [a, b];
@@ -381,6 +463,14 @@ export function trends(ctx, options = {}) {
     asOf: ctx.asOf,
     profiles: [...ctx.indexes.profile.keys()].sort(),
     warnings,
+    split: !!split,
+    suggestion:
+      a.info.earliest && b.info.earliest
+        ? halves(
+            [a.info.earliest, b.info.earliest].sort().at(-1),
+            [a.info.lastSeen, b.info.lastSeen].sort()[0],
+          )
+        : null,
     sides: sides.map((s) => s.info),
     ...render(ctx, sides, options.dimension),
   };

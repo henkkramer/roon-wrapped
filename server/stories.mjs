@@ -2,11 +2,13 @@ import {
   albumKey,
   dayMs,
   hasRelease,
+  hasArtist,
   measures,
   musicAge,
   ranking,
 } from "./core.mjs";
 import { recapMilestone, recapOpener } from "./sessions.mjs";
+import { listeningSlices, mergeSlices } from "./hours.mjs";
 import { timeZone } from "./timezone.mjs";
 
 const songInfo = (row) => ({
@@ -17,6 +19,16 @@ const songInfo = (row) => ({
 });
 const fmt = (n) => n.toLocaleString("en-GB");
 const plays = (n) => fmt(n) + (n === 1 ? " play" : " plays");
+const duration = (seconds) => {
+  if (seconds < 60) return Math.round(seconds) + "s";
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60
+    ? fmt(minutes) + "m"
+    : fmt(Math.floor(minutes / 60)) +
+        "h " +
+        String(minutes % 60).padStart(2, "0") +
+        "m";
+};
 const shortDay = (day) =>
   new Date(day).toLocaleDateString("en-GB", {
     day: "numeric",
@@ -48,7 +60,8 @@ function alterEgo(ctx, tracks, artists, dated) {
             plays(rows.length) +
             " across " +
             fmt(tracks.length) +
-            " distinct tracks. The title appears after 20 plays.",
+            (tracks.length === 1 ? " track." : " different tracks.") +
+            " Your listening nickname unlocks after 20 plays.",
           evidence: link(ctx, "Opening act", rows),
         },
       ],
@@ -95,9 +108,9 @@ function alterEgo(ctx, tracks, artists, dated) {
   facts.push({
     text:
       fmt(tracks.length) +
-      " distinct tracks and " +
+      (tracks.length === 1 ? " track and " : " different tracks and ") +
       fmt(artists.length) +
-      " artists in " +
+      (artists.length === 1 ? " named artist in " : " named artists in ") +
       plays(rows.length) +
       ". " +
       (explorer
@@ -110,12 +123,12 @@ function alterEgo(ctx, tracks, artists, dated) {
 
 // A start instant on a local wall clock can be 23 or 25 hours from
 // yesterday. Slide over ISO day labels, keeping all seven dates in scope.
-export function obsession(ctx) {
+export function obsession(ctx, slices = ctx.rows) {
   const first = dayIndex(ctx.from),
     last = dayIndex(ctx.to) - 6;
   if (last < first || ctx.rows.length < 20) return null;
   const windows = new Map();
-  for (const row of ctx.rows) {
+  for (const row of slices) {
     const date = dayIndex(row.day);
     for (
       let start = Math.max(first, date - 6);
@@ -125,10 +138,10 @@ export function obsession(ctx) {
       if (!windows.has(start))
         windows.set(start, { plays: 0, seconds: 0, artists: new Map() });
       const w = windows.get(start);
-      w.plays++;
+      if (row.first !== false) w.plays++;
       const seconds = row.seconds ?? 0;
       w.seconds += seconds;
-      if (row.artist && seconds > 0)
+      if (hasArtist(row) && seconds > 0)
         w.artists.set(row.artist, (w.artists.get(row.artist) || 0) + seconds);
     }
   }
@@ -155,8 +168,8 @@ export function obsession(ctx) {
     }
   }
   if (!winner) return null;
-  const week = ctx.rows.filter(
-    (r) => r.day >= winner.from && r.day <= winner.to,
+  const week = mergeSlices(
+    slices.filter((r) => r.day >= winner.from && r.day <= winner.to),
   );
   return {
     ...winner,
@@ -300,6 +313,13 @@ function firstPlays(ctx, profiles, options, defaultTrack) {
   const first = [...Map.groupBy(events, (r) => r.profile).values()]
     .map((group) => group[0])
     .sort(byTime);
+  const byStart = Map.groupBy(first, (r) => r.ms);
+  const ranks = new Map();
+  let place = 1;
+  for (const [ms, group] of byStart) {
+    ranks.set(ms, place);
+    place += group.length;
+  }
   const absent = profiles.filter(
     (profile) => !first.some((r) => r.profile === profile),
   );
@@ -312,7 +332,8 @@ function firstPlays(ctx, profiles, options, defaultTrack) {
       history: first.map((r) => ({
         profile: r.profile,
         at: r.at,
-        tied: first.some((t) => t !== r && r.ms === t.ms),
+        rank: ranks.get(r.ms),
+        tied: byStart.get(r.ms).length > 1,
         evidence: ctx.evidence(r.profile + " · First recorded play", [r]),
       })),
       evidence: ctx.evidence("First recorded plays across profiles", first),
@@ -338,7 +359,12 @@ function quiz(ctx, rows, participants, tracks) {
     [
       "Habit",
       Map.groupBy(rows, (r) => r.weekday * 24 + r.hour),
-      (r) => weekdays[r.weekday] + " at " + clock(r.hour),
+      (r) =>
+        weekdays[r.weekday] +
+        "s between " +
+        clock(r.hour) +
+        " and " +
+        clock((r.hour + 1) % 24),
       () => timeZone,
     ],
   ];
@@ -362,6 +388,12 @@ function quiz(ctx, rows, participants, tracks) {
       return {
         kind,
         title: title(item),
+        question:
+          kind === "Habit"
+            ? "Who started the most songs on " + title(item) + "?"
+            : kind === "Album"
+              ? "Who played the most tracks from this album?"
+              : "Who played this song most often?",
         subtitle: subtitle(item),
         image: kind === "Habit" ? null : item.image || null,
         scores,
@@ -375,7 +407,7 @@ function quiz(ctx, rows, participants, tracks) {
   ).flat();
 }
 
-function scenario(ctx, rows, artists, tracks, dated, label) {
+function scenario(ctx, rows, artists, tracks, dated, label, slices) {
   function top(groups, key) {
     return groups.slice(0, 5).map((g) => ({
       label: g.label,
@@ -391,181 +423,172 @@ function scenario(ctx, rows, artists, tracks, dated, label) {
   }
   return {
     ...measures(rows),
+    seconds: measures(slices).seconds,
     age: musicAge(rows, Number(ctx.to.slice(0, 4))),
     artists: top(artists, "artist"),
     tracks: top(tracks, "trackId"),
-    evidence: link(ctx, label, rows),
+    evidence: link(ctx, label, mergeSlices(slices)),
     ageEvidence: link(ctx, label + " · Music age", dated),
   };
 }
 
-function recap(ctx, base, ego, week, returning, opener, milestone) {
+function recap(ctx, base, ego, week, returning, opener, milestone, slices) {
+  if (!base.plays) return [];
   const track = base.tracks[0],
-    artist = base.artists[0];
-  const hours = [...Map.groupBy(ctx.rows, (r) => r.hour)].map(
-    ([hour, events]) => ({ hour, events, ...measures(events) }),
-  );
-  hours.sort((a, b) => b.seconds - a.seconds || a.hour - b.hour);
+    artist = base.artists[0],
+    age = base.age;
+  const hours = Array.from(
+    Map.groupBy(slices, (r) => r.hour),
+    ([hour, events]) => ({ hour, events, seconds: measures(events).seconds }),
+  ).sort((a, b) => b.seconds - a.seconds || a.hour - b.hour);
   const peak = hours[0]?.seconds > 0 ? hours[0] : null;
-  const duration = base.known
-    ? fmt(Math.round(base.seconds / 60)) + " minutes"
-    : "No measured time";
-  const age = base.age;
-  const noFinding = (title, text) => ({
-    title,
-    headline: "No match yet",
-    text,
-    evidence: base.evidence,
-    link: "Check selected plays",
-  });
-  return [
+  const cards = [
     {
-      title: "Your soundtrack",
-      headline: duration,
-      text:
-        plays(base.plays) +
-        " in the selection. " +
-        fmt(base.known) +
-        " have recorded durations.",
+      title: "Listening time",
+      headline: base.known ? duration(base.seconds) : plays(base.plays),
+      text: base.known
+        ? plays(base.plays) +
+          " in this selection." +
+          (base.plays === base.known
+            ? ""
+            : " Durations missing for " + plays(base.plays - base.known) + ".")
+        : "No durations were recorded for these plays.",
       evidence: base.evidence,
     },
-    peak
-      ? {
-          title: "Peak hour",
-          headline: clock(peak.hour),
-          text:
-            plays(peak.plays) +
-            " starting in that hour added up to " +
-            fmt(Math.round(peak.seconds / 60)) +
-            " minutes. Times use " +
-            timeZone +
-            ".",
-          evidence: ctx.evidence("Peak hour", peak.events),
-        }
-      : noFinding("Peak hour", "A measured listening duration is needed."),
-    track
-      ? {
-          title: "Top track",
-          headline: track.label,
-          image: track.image,
-          text:
-            track.artist +
-            " · " +
-            plays(track.count) +
-            (track.count > 1 ? ". You knew where the replay button was." : "."),
-          evidence: track.evidence,
-        }
-      : noFinding("Top track", "No track in this selection."),
-    artist
-      ? {
-          title: "Top artist",
-          headline: artist.label,
-          image: artist.image,
-          text: plays(artist.count) + " in this selection.",
-          evidence: artist.evidence,
-        }
-      : noFinding("Top artist", "No artist in this selection."),
-    age.value != null
-      ? {
-          title: "Music age",
-          headline: fmt(age.value) + " years",
-          text:
-            "Your ears landed in " +
-            age.median +
-            ". Age 16 plus " +
-            age.year +
-            " minus " +
-            age.median +
-            ", based on " +
-            plays(age.count) +
-            ".",
-          evidence: base.ageEvidence,
-        }
-      : noFinding("Music age", "No play has a usable release year."),
-    week
-      ? {
-          title: "Seven days, one obsession",
-          headline: week.artist,
-          text:
-            (100 * week.share).toFixed(1) +
-            "% of measured listening time, " +
-            shortDay(week.from) +
-            " – " +
-            shortDay(week.to) +
-            ".",
-          evidence: week.evidence,
-        }
-      : noFinding(
-          "Seven days, one obsession",
-          "Find seven days with at least two hours and 20 plays.",
-        ),
-    returning
-      ? {
-          title: "The comeback tour",
-          headline: returning.track,
-          image: returning.image,
-          text:
-            returning.artist +
-            " returned after " +
-            fmt(returning.gap) +
-            " days between recorded plays of this track. " +
-            plays(returning.renewed) +
-            " since its return. Includes earlier history.",
-          evidence: returning.evidence,
-        }
-      : noFinding(
-          "The comeback tour",
-          "A return needs two earlier plays, a break of 90 days, and two plays in the new run.",
-        ),
-    opener
-      ? {
-          title: "Opening act",
-          headline: opener.track,
-          image: opener.image,
-          text:
-            opener.artist +
-            " opened " +
+  ];
+  if (peak) {
+    const timed = mergeSlices(peak.events.filter((r) => r.seconds));
+    cards.push({
+      title:
+        hours[1]?.seconds === peak.seconds ? "Joint peak hour" : "Peak hour",
+      headline: clock(peak.hour),
+      text:
+        duration(peak.seconds) +
+        " of listening between " +
+        clock(peak.hour) +
+        " and " +
+        clock((peak.hour + 1) % 24) +
+        " (" +
+        timeZone +
+        "). Each minute counts in the hour it played.",
+      evidence: ctx.evidence("Listening during the peak hour", timed),
+    });
+  }
+  if (track)
+    cards.push({
+      title:
+        base.tracks[1]?.count === track.count ? "Joint top track" : "Top track",
+      headline: track.label,
+      image: track.image,
+      text:
+        (hasArtist(track) ? track.artist + " · " : "") +
+        plays(track.count) +
+        (track.count > 1 ? ". Someone knew where the replay button was." : "."),
+      evidence: track.evidence,
+    });
+  if (artist)
+    cards.push({
+      title:
+        base.artists[1]?.count === artist.count
+          ? "Joint top artist"
+          : "Top artist",
+      headline: artist.label,
+      image: artist.image,
+      text: plays(artist.count) + " in this selection.",
+      evidence: artist.evidence,
+    });
+  if (age.value != null)
+    cards.push({
+      title: "Music age",
+      headline: fmt(age.value) + " years",
+      text:
+        "The middle release year across " +
+        plays(age.count) +
+        " was " +
+        age.median +
+        ". Imagine being 16 back then.",
+      evidence: base.ageEvidence,
+    });
+  if (week)
+    cards.push({
+      title: "Seven days, one obsession",
+      headline: week.artist,
+      text:
+        (100 * week.share).toFixed(1) +
+        "% of measured listening time, " +
+        shortDay(week.from) +
+        " – " +
+        shortDay(week.to) +
+        ".",
+      evidence: week.evidence,
+    });
+  if (returning)
+    cards.push({
+      title: "The comeback tour",
+      headline: returning.track,
+      image: returning.image,
+      text:
+        "Back after " +
+        fmt(returning.gap) +
+        " days between recorded plays of this track. " +
+        plays(returning.renewed) +
+        " since its return. Includes earlier history.",
+      evidence: returning.evidence,
+    });
+  if (opener)
+    cards.push({
+      title: "Opening act",
+      headline: opener.track,
+      image: opener.image,
+      text:
+        (opener.qualified === 1
+          ? "This song opened the only long session."
+          : "This song opened " +
             fmt(opener.count) +
             " of " +
             fmt(opener.qualified) +
-            " estimated sessions lasting 30 minutes or more with at least three plays." +
-            (opener.tied ? " Tied for first." : ""),
-          evidence: opener.evidence,
-        }
-      : noFinding(
-          "Opening act",
-          "No estimated session starts with a matching play and lasts at least 30 minutes across three or more plays.",
-        ),
-    milestone
-      ? {
-          title: "Milestone",
-          headline: "Play " + fmt(milestone.count),
-          text:
-            milestone.track +
-            " by " +
-            milestone.artist +
-            " reached this milestone in your selection." +
-            (milestone.tied ? " Same-time plays were ordered by ID." : ""),
-          image: milestone.image,
-          evidence: milestone.evidence,
-        }
-      : noFinding("Milestone", "Start with a period that has recorded plays."),
-    {
-      title: "Your listening alter ego",
+            " long sessions.") +
+        " We counted sessions of at least 30 minutes with three or more plays." +
+        (opener.tied ? " Tied for first." : ""),
+      evidence: opener.evidence,
+    });
+  if (milestone)
+    cards.push({
+      title: "Milestone",
+      headline: "Play " + fmt(milestone.count),
+      text: milestone.tied
+        ? "Several plays started at the same time, including “" +
+          milestone.track +
+          "”. Their exact order is unknown."
+        : "“" +
+          milestone.track +
+          "”" +
+          (hasArtist(milestone) ? " by " + milestone.artist : "") +
+          " reached this milestone in the selection.",
+      image: milestone.image,
+      evidence: milestone.evidence,
+    });
+  if (base.plays >= 20)
+    cards.push({
+      title: "Listening alter ego",
       headline: ego.title,
       text: ego.facts[0].text,
       evidence: ego.facts[0].evidence,
-    },
-  ];
+    });
+  return cards;
 }
 
 export function stories(ctx, options = {}) {
   const { rows } = ctx;
   const tracks = ranking(rows, "trackId"),
-    artists = ranking(rows, "artist");
+    artists = ranking(rows.filter(hasArtist), "artist");
   const dated = rows.filter(hasRelease);
   const ego = alterEgo(ctx, tracks, artists, dated);
-  const week = obsession(ctx),
+  const slices = listeningSlices(
+    { rows: ctx.all, asOf: ctx.asOf },
+    ctx.filters,
+  );
+  const week = obsession(ctx, slices),
     returning = comeback(ctx);
   const original = scenario(
     ctx,
@@ -574,16 +597,18 @@ export function stories(ctx, options = {}) {
     tracks,
     dated,
     "Original selection",
+    slices,
   );
   const frozen = new Set(artists.slice(0, 5).map((g) => g.value));
   const remaining = rows.filter((r) => !frozen.has(r.artist || "Unknown"));
   const alternative = scenario(
     ctx,
     remaining,
-    ranking(remaining, "artist"),
+    ranking(remaining.filter(hasArtist), "artist"),
     ranking(remaining, "trackId"),
     remaining.filter(hasRelease),
     "Without the original top five",
+    slices.filter((r) => !frozen.has(r.artist)),
   );
   const profiles = [...new Set(ctx.all.map((r) => r.profile))].sort((a, b) =>
     a.localeCompare(b, "en"),
@@ -610,6 +635,9 @@ export function stories(ctx, options = {}) {
     ctx.filters.trackId || anthems[0]?.id || tracks[0]?.value,
   );
   return {
+    resetYear: ctx.all.some((r) => String(r.year) === ctx.filters.year)
+      ? ctx.filters.year
+      : "all",
     cards: recap(
       ctx,
       original,
@@ -618,6 +646,7 @@ export function stories(ctx, options = {}) {
       returning,
       recapOpener(ctx),
       recapMilestone(ctx),
+      slices,
     ),
     original,
     alternative,

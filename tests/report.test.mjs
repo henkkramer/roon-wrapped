@@ -45,6 +45,23 @@ test("calendar bins agree with the contributing plays across DST and ISO week 53
     );
   }
 });
+test("Console choices include the whole song contributing across midnight, counted once", () => {
+  const d = prepare({
+    asOf: "2026-01-03",
+    rows: [make("Midnight", 0, { at: "2026-01-01T22:59:00Z", seconds: 720 })],
+  });
+  const f = { tab: "Listening Console", from: "2026-01-02", timeline: "time" };
+  const q = query(d, f);
+  assert.equal(q.count, 0);
+  assert.equal(q.total, 1);
+  assert.equal(q.seconds, 660);
+  assert.deepEqual(q.choices.artist, [{ value: "Midnight", count: 1 }]);
+  assert.deepEqual(q.choices.genre, [{ value: "Indie", count: 1 }]);
+  const [row] = query(d, { ...f, trackId: q.plays[0].trackId }).plays;
+  assert.equal(row.contribution, 660);
+  assert.equal(row.seconds, 720);
+});
+
 test("On repeat ranks the top five tracks for the selected period and profile", () => {
   const history = prepare({
     asOf: "2026-12-31",
@@ -106,7 +123,51 @@ test("concurrent rooms count once for continuity and unknown gaps stay labelled"
   assert.equal(query(data).stories.quiet.value, 180);
   assert.equal(
     query({ ...data, coverage: [] }).stories.quiet.kind,
-    "Between recorded plays",
+    "Estimated gap",
+  );
+});
+test("estimated gaps begin at the furthest end and never bridge missing duration", () => {
+  const detail = (rows) =>
+    query(
+      prepare({
+        coverage: [],
+        rows: rows.map((r) => ({ ...r, interval: false })),
+      }),
+    ).stories;
+  const consecutive = [
+    make("A", 0, { seconds: 1800 }),
+    make("B", 30, { seconds: 600 }),
+  ];
+  assert.equal(detail(consecutive).continuous.value, 2400);
+  assert.equal(detail(consecutive).quiet, null);
+  const overlapping = [...consecutive, make("C", 32), make("D", 42)];
+  assert.equal(detail(overlapping).quiet.value, 120);
+  assert.equal(
+    detail([
+      ...consecutive,
+      make("unknown", 40, { seconds: null }),
+      make("D", 140),
+    ]).quiet,
+    null,
+  );
+});
+test("console menus retain alternatives, story totals remain explicitly separate and missing artists cannot win", () => {
+  const d = prepare({
+    ...data,
+    rows: rows.map((r, i) => (i < 3 ? { ...r, artist: "Unknown artist" } : r)),
+  });
+  const q = query(d, { artist: "A", tab: "Listening Console" });
+  assert.equal(q.choices.artist.length, 3);
+  assert.equal(q.ranked.artist.length, 1);
+  assert.equal(query(d).topArtist.label, "A");
+  const proof = query(d, { evidence: "quiet", order: "asc" });
+  assert.equal(proof.count, 5);
+  assert.equal(proof.total, 2);
+  assert.equal(proof.detailFrom, rows[3].at);
+  assert.equal(proof.detailTo, rows[4].at);
+  assert.deepEqual(
+    proof.plays.map((p) => p.id),
+    ["id3", "id7"],
   );
 });
 test("a short live observation does not mask a longer estimated session in history", () => {

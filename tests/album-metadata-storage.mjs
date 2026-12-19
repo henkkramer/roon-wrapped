@@ -127,7 +127,14 @@ async function verify({ pool, schema, saveBatch, getMeta, putMeta, dataset }) {
   assert.equal(tracksOnly.length, 10);
   assert.equal(tracksOnly[0].key, "core/8");
   assert.ok(tracksOnly.every((t) => t.tracks && !t.genres));
-  const { genreChecks } = await dataset();
+  const synced = Date.UTC(2025, 11, 12, 14);
+  await putMeta("syncState", { lastSyncedAt: synced });
+  const { genreChecks, tagCheckedAt, lastSyncedAt } = await dataset();
+  assert.equal(lastSyncedAt, synced);
+  const recent = await pool.query(
+    "SELECT max(checked) AS latest FROM album_info",
+  );
+  assert.equal(tagCheckedAt, recent.rows[0].latest.getTime());
   assert.equal(genreChecks.size, 10);
   assert.equal(genreChecks.get("core/1"), 1);
   assert.equal(genreChecks.get("core/2"), 0);

@@ -57,6 +57,23 @@ test("smoke checks retry a changed snapshot and cover populated demo data", asyn
   assert.equal(mode, "demo");
 });
 
+test("the fictional library demonstrates a midnight album, a discovery and sessions of at least an hour", () => {
+  const d = prepare({ ...demoData(new Date(now)), asOf });
+  const params = { year: "2024", view: "patterns", "opt.panel": "lasting" };
+  const session = insights(d, params).result.longest;
+  assert.ok(session.seconds >= 5400);
+  const night = d.rows.filter(
+    (r) => r.album === "After the Last Train" && r.profile === "Alex",
+  );
+  assert.ok(new Set(night.map((r) => r.day)).size >= 4);
+  assert.ok(
+    insights(d, {
+      year: "2024",
+      view: "records",
+      "opt.panel": "discoveries",
+    }).result.discoveries.cohorts.some((c) => c.total > 0),
+  );
+});
 test("smoke checks reject credentials, paths and non-HTTP destinations before requests", async () => {
   for (const url of [
     "https://user@dashboard.example",
