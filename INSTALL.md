@@ -121,12 +121,29 @@ For a moved album, Wrapped can show archived Loom plays under a current edition.
 
 ### Correct the dashboard
 
-Open **Admin** at [the default local address](http://127.0.0.1:3120/?admin=1) or add `/?admin=1` to the dashboard host.
+Choose **Admin** next to **Listening Console**. Open it at [the default local address](http://127.0.0.1:3120/?admin=1) or add `/?admin=1` to the dashboard host.
 
 - **Group editions.** Select two or more copies of a record and choose the main edition. The group applies to all listeners. Individual tracks are matched only when both verified tracklists agree.
+- **Review songs.** Open [the song queue](http://127.0.0.1:3120/?admin=1&panel=songs) to see songs with no confirmed album, missing artist or album credits, or a track that could not be matched to the linked edition. One song can have more than one reason. Choose **Keep as is** if the credits are correct. Use **All songs** to find an unflagged entry.
+- **Correct a song.** Search the cached library and listening history. Choose an album and optionally the exact disc and track. An album-only correction keeps the song title and cannot establish a track position on a different edition. Check the performer on compilations. Use **Enter details** for an artist and album that Wrapped cannot find. Changes cover every listener and future plays with the same original album and track identifiers. **Already reviewed** lets you revise a choice.
+- **Missing genres.** Open [the genre queue](http://127.0.0.1:3120/?admin=1&panel=genres), filter by reason, select an album and choose or type a genre. The preview counts only plays that lack a genre. A local fallback applies across listeners until a usable Roon tag is available.
 - **Move plays.** Choose the original listener and narrow the list by date or search. Select individual plays or **Choose a range**, then pick the new listener. The household total stays the same.
 
 Preview the affected plays before saving. **Undo** reverses the newest correction first, across the household. Corrections use the saved play or edition identifiers, so they may not carry over to another provider. Wrapped leaves the original imports and Roon untouched.
+
+### Where genres come from
+
+With Loom, Wrapped reads album tags from Roon and uses the first tag as the primary genre. If the original album has no tags, Wrapped can use a genre on the history row and then tags from the linked edition. A manual genre in Wrapped fills the remaining gaps. It never writes to Roon. Genre lookup counts show Roon's cached album tags, so a manual choice does not increase the number of albums tagged by Roon.
+
+| Reason in Admin | What it means |
+| --- | --- |
+| Awaiting lookup | Leave Rhythm Atlas visible while playback is idle. Wrapped checks albums in small batches. |
+| No tags returned | The reader returned a loaded album without usable tags. |
+| Lookup failed | The album request failed or the reader did not return usable album data in time. |
+| No current album link | Check the song credits and link the album where possible. Some sources lack a usable edition ID. |
+| Previous check inconclusive | Older caches recorded an empty result for both failed and untagged lookups. A fresh check can distinguish them. |
+
+Empty or failed lookups for active Loom albums become eligible for retry after a day. Editing a genre in Admin leaves the collector schedule unchanged.
 
 ## 4. Open the dashboard from another device
 

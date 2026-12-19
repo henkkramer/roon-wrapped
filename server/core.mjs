@@ -38,6 +38,27 @@ export function prepare(data) {
     .sort((a, b) => a.ms - b.ms || a.id.localeCompare(b.id));
   const revision = createHash("sha256").update(timeZone).update(asOf);
   for (const r of rows) revision.update(JSON.stringify(r));
+  // A corrected track can point to an album with no plays yet. Expire
+  // previews if its cached track positions or credits change.
+  if (data.mode === "live") {
+    for (const [id, list] of [...(data.tracklists || [])].sort(([a], [b]) =>
+      a.localeCompare(b),
+    ))
+      revision.update(JSON.stringify([id, list.tracks]));
+    for (const [id, meta] of [...(data.catalog || [])].sort(([a], [b]) =>
+      a.localeCompare(b),
+    ))
+      revision.update(
+        JSON.stringify([
+          id,
+          meta.album,
+          meta.artist,
+          meta.image,
+          meta.release,
+          meta.inLibrary,
+        ]),
+      );
+  }
   const indexes = Object.fromEntries(
     ["profile", "trackId", "artist", "album", "day", "month"].map((k) => [
       k,

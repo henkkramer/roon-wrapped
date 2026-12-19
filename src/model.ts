@@ -38,6 +38,8 @@ export interface Play {
   archived?: boolean;
   relinked?: boolean;
   grouped?: boolean;
+  remapped?: boolean;
+  genreOverride?: boolean;
   contribution?: number | null;
 }
 export interface ArchiveCounts {

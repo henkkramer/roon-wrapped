@@ -91,4 +91,46 @@ export async function checkAdminStorage({ pool, schema, dataset }) {
   assert.equal(undone.correctionVersion, initial.correctionVersion + 2);
   assert.deepEqual(undone.rows, initial.rows);
   await submit(create(), change, 409);
+  const request = async (action, params = {}) => {
+    const { version, revision } = await submit(create(), {
+      action: "overview",
+    });
+    return submit(create(), { action, version, revision, ...params });
+  };
+  const tracks = await request("tracks", { filter: "all" });
+  const source = tracks.tracks[0].id;
+  await request("apply", {
+    change: {
+      kind: "track",
+      source,
+      artist: "Demo artist",
+      album: "New title",
+    },
+  });
+  const waiting = await request("genres", { search: "New title" });
+  assert.equal(waiting.plays, tracks.tracks[0].count);
+  await request("apply", {
+    change: { kind: "genre", target: waiting.albums[0].id, genre: "Folk" },
+  });
+  await schema();
+  const updated = await report();
+  assert.equal(updated.rows.length, initial.rows.length);
+  assert.equal(
+    updated.rows.filter(
+      (r) =>
+        r.artist === "Demo artist" && r.genre === "Folk" && r.genreOverride,
+    ).length,
+    waiting.plays,
+  );
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT count(*)::int AS n FROM plays WHERE body->>'artist'='Demo artist' OR body ? 'genreOverride'",
+      )
+    ).rows[0].n,
+    0,
+  );
+  await request("undo");
+  await request("undo");
+  assert.deepEqual((await report()).rows, initial.rows);
 }

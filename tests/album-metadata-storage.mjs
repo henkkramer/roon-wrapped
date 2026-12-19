@@ -56,6 +56,7 @@ try {
   }
   await verify(db);
   await checkHistory(db.pool);
+  await verifyGenreChecks(db);
   console.log(
     "Album schema, isolated batches, refresh and retry checks passed",
   );
@@ -65,6 +66,57 @@ try {
   await rm(dir, { recursive: true, force: true });
 }
 
+async function verifyGenreChecks({
+  pool,
+  saveBatch,
+  dataset,
+  putMeta,
+  schema,
+}) {
+  await putMeta("historyProvider", "Loom");
+  const work = ["501", "502", "503"].map((key) => ({
+    key: "core/" + key,
+    genres: true,
+    tracks: false,
+  }));
+  await saveBatch(
+    "plays",
+    work.map(({ key }, i) => ({
+      id: "genre-" + i,
+      albumId: key,
+      trackId: "core/9" + i,
+      genre: "Unknown",
+      source: "Loom",
+    })),
+  );
+  const read = (albumDetails) =>
+    enrichAlbums(pool, { core: "core", albumDetails }, work);
+  await read((key) =>
+    key === "501"
+      ? { key, status: "Loaded", genres: [] }
+      : key === "502"
+        ? null
+        : { key, status: "Loaded", genres: ["Pop"] },
+  );
+  await schema();
+  const status = async () => {
+    const { genreStatus } = await dataset();
+    return work.map((w) => genreStatus.get(w.key));
+  };
+  assert.deepEqual(await status(), ["empty", "failed", "tagged"]);
+  await assert.rejects(
+    read(() => {
+      throw Error("reader offline");
+    }),
+    /reader offline/,
+  );
+  assert.deepEqual(await status(), ["failed", "failed", "tagged"]);
+  await read((key) => ({ key, status: "Loaded", genres: ["Ambient"] }));
+  assert.deepEqual(await status(), ["tagged", "tagged", "tagged"]);
+  const { rows } = await dataset();
+  assert.equal(rows.find((r) => r.id === "genre-2").genre, "Pop");
+  assert.equal(rows.find((r) => r.id === "genre-1").genre, "Ambient");
+}
 async function verify({ pool, schema, saveBatch, getMeta, putMeta, dataset }) {
   const fullWork = () => albumWork(pool, { albums: true, genres: true });
   await schema();

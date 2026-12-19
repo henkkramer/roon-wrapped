@@ -53,6 +53,19 @@ Open **Admin** (`/?admin=1`) to select those plays and move them to another list
 
 ![Three fictional plays selected in Admin for a move from Alex to Sam](docs/admin-demo.png)
 
+### Which songs need a second look?
+
+**Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Choose the album, match the exact song if you know it or keep the current credits. **Missing genres** explains each gap and lets you supply a genre until Roon has one.
+
+<details>
+<summary>See how to correct a track or fill a missing genre</summary>
+
+![Choosing the right edition and track for North Window](docs/song-review-demo.png)
+
+![Choosing a local fallback for an album without genre tags](docs/genre-review-demo.png)
+
+</details>
+
 ## Visual tour
 
 These screenshots and short clips come from the [fictional demo household](#try-the-demo). The [feature guide](docs/ROUND-TWO.md) covers the games, 15 ways to rediscover records and 15 listening analyses.
@@ -120,7 +133,7 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 **When do you tune in?** Compare hours of the day by time and play count.
 
-![Two synchronized listening wheels comparing hours with fictional data](docs/wheels-demo.png)
+![Listening time by month and hour, with 16:00 at the top and 04:00 at the bottom](docs/wheels-demo.png)
 
 **What comes after Indie?** Follow the ribbons between consecutive songs in the same session.
 

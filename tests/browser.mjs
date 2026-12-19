@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { testOverview } from "./browser-overview.mjs";
+import { testReview } from "./browser-review.mjs";
 import { testAdmin } from "./browser-admin.mjs";
 import { testInsights } from "./browser-insights.mjs";
 import { testTrends } from "./browser-trends.mjs";
@@ -58,6 +59,21 @@ try {
   await page
     .getByRole("combobox", { name: "Listener profile" })
     .selectOption("Taylor");
+  const adminLink = page.locator("nav a[href='?admin=1']");
+  assert.equal(
+    await adminLink.evaluate((el) => el.previousElementSibling.textContent),
+    "Listening Console",
+  );
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(
+      await adminLink.evaluate(
+        (el) =>
+          el.getBoundingClientRect().right <= innerWidth &&
+          el.getBoundingClientRect().height >= 44,
+      ),
+    );
+  }
   const wheel = page.locator("main[aria-busy=false] .listening-wheel");
   const atLevel = async (level) =>
     page
@@ -159,6 +175,10 @@ try {
   await top.first().waitFor();
   const miniatures = page.locator(".cart-preview");
   assert.equal(await miniatures.count(), 3);
+  assert.deepEqual(
+    await miniatures.nth(2).locator(".cart-sector text").allTextContents(),
+    ["01", "04", "07", "10", "13", "16", "19", "22"],
+  );
   await page.setViewportSize({ width: 320, height: 780 });
   await page.evaluate(() => document.fonts.ready);
   assert.ok(
@@ -186,6 +206,22 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const panel = page.locator(".cart-panel");
   assert.equal(await panel.locator("#tune-in .cart-label").count(), 24);
+  for (const [hour, y] of [
+    [4, 152],
+    [16, -152],
+  ]) {
+    const sector = panel.locator("#tune-in .cart-sector").nth(hour);
+    const text = sector.locator("text").first();
+    assert.equal(Number(await text.getAttribute("y")), y);
+    assert.ok(Math.abs(Number(await text.getAttribute("x"))) < 0.001);
+    assert.equal(await text.textContent(), String(hour).padStart(2, "0"));
+    await sector.locator(".cart-label").focus();
+    assert.equal(
+      await panel.locator("#tune-in .cart-center strong").innerText(),
+      String(hour).padStart(2, "0") + ":00",
+    );
+    await sector.locator(".cart-label").blur();
+  }
   assert.deepEqual(await panel.locator("h2").allTextContents(), [
     "Listening over time",
     "When you tune in",
@@ -287,6 +323,7 @@ try {
   await testFamily(browser, local, year);
   await testSync(browser, local, year);
   await testAdmin(browser, local, year);
+  await testReview(browser, local, year);
   console.log(
     "Passed cart-wheel drilldowns, home previews, genre and weekday filters, On repeat top five, profile persistence, album details and 375px layout.",
   );

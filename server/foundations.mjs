@@ -23,8 +23,10 @@ const steps = {
 // listed. Linking a play to a current edition never adds a second play.
 export function archiveCounts(rows, evidence) {
   const archived = rows.filter((r) => r.archived);
-  const relinked = archived.filter((r) => r.relinked && !r.grouped);
-  const grouped = archived.filter((r) => r.grouped);
+  const relinked = archived.filter(
+    (r) => r.relinked && !r.grouped && !r.remapped,
+  );
+  const grouped = archived.filter((r) => r.grouped || r.remapped);
   return {
     imported: rows.length - archived.length,
     archived: archived.length,
@@ -32,7 +34,7 @@ export function archiveCounts(rows, evidence) {
     ...(grouped.length > 0 && {
       grouped: grouped.length,
       ...(evidence && {
-        groupedEvidence: evidence("Manually grouped archived plays", grouped),
+        groupedEvidence: evidence("Manually corrected archived plays", grouped),
       }),
     }),
     ...(evidence &&
@@ -47,7 +49,7 @@ export function archiveCounts(rows, evidence) {
         ),
         originalEvidence: evidence(
           "Archived plays with original album details",
-          archived.filter((r) => !r.relinked && !r.grouped),
+          archived.filter((r) => !r.relinked && !r.grouped && !r.remapped),
         ),
       }),
   };
