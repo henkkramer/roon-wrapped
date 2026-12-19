@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calendar, prepare, query } from "../server/analytics.mjs";
+import { insights } from "../server/insights.mjs";
 import { allowedRequest } from "../collector/official.mjs";
 import { normalizeLoom } from "../collector/loom.mjs";
 import { observer } from "../collector/observe.mjs";
@@ -45,14 +46,73 @@ test("calendar bins agree with the contributing plays across DST and ISO week 53
     );
   }
 });
+test("Console and counts explain saved history for the selected listener and year, without double counting matches", () => {
+  const d = prepare({
+    asOf: "2026-12-31",
+    rows: [
+      make("Imported", 0),
+      make("Original", 1, { archived: true }),
+      make("Matched", 2, { archived: true, relinked: true }),
+      make("Other listener", 3, { profile: "B", archived: true }),
+      make("Earlier", 4, { at: "2025-12-01T10:00:00Z", archived: true }),
+    ],
+  });
+  const filters = { tab: "Listening Console", profile: "A", year: "2026" };
+  const report = query(d, filters);
+  assert.equal(report.count, 3);
+  assert.deepEqual(report.archive, { imported: 1, archived: 2, relinked: 1 });
+  assert.deepEqual(query(d, { year: "all" }).archive, {
+    imported: 1,
+    archived: 4,
+    relinked: 1,
+  });
+  const params = { ...filters, view: "counts" };
+  const { importedEvidence, originalEvidence, relinkedEvidence, ...counts } =
+    insights(d, params).result.archive;
+  assert.deepEqual(counts, report.archive);
+  const ids = (inspect) =>
+    insights(d, { ...params, inspect }).proof.rows.map((r) => r.id);
+  assert.deepEqual(ids(importedEvidence), ["id0"]);
+  assert.deepEqual(ids(originalEvidence), ["id1"]);
+  assert.deepEqual(ids(relinkedEvidence), ["id2"]);
+  assert.deepEqual(
+    insights(d, { ...params, artist: "Imported" }).result.archive,
+    {
+      imported: 1,
+      archived: 0,
+      relinked: 0,
+    },
+  );
+});
+test("a manual archived album overrides automatic matching in the Console", () => {
+  const d = prepare({
+    asOf: "2026-12-31",
+    rows: [
+      make("Grouped", 0, { archived: true, grouped: true, relinked: true }),
+    ],
+  });
+  const archive = insights(d, { year: "all", view: "counts" }).result.archive;
+  assert.equal(archive.grouped, 1);
+  assert.equal(archive.relinked, 0);
+  assert.ok(archive.groupedEvidence);
+  assert.ok(!archive.originalEvidence);
+});
 test("Console choices include the whole song contributing across midnight, counted once", () => {
   const d = prepare({
     asOf: "2026-01-03",
-    rows: [make("Midnight", 0, { at: "2026-01-01T22:59:00Z", seconds: 720 })],
+    rows: [
+      make("Midnight", 0, {
+        at: "2026-01-01T22:59:00Z",
+        seconds: 720,
+        archived: true,
+      }),
+    ],
   });
   const f = { tab: "Listening Console", from: "2026-01-02", timeline: "time" };
   const q = query(d, f);
   assert.equal(q.count, 0);
+  assert.equal(q.archive.archived, 0);
+  assert.equal(q.plays[0].archived, true);
   assert.equal(q.total, 1);
   assert.equal(q.seconds, 660);
   assert.deepEqual(q.choices.artist, [{ value: "Midnight", count: 1 }]);

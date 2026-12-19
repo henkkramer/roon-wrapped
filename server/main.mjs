@@ -1,3 +1,4 @@
+import { createAdmin, readCorrections, applyCorrections } from "./admin.mjs";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -15,16 +16,37 @@ if (!demo) await schema();
 let cached,
   until = 0,
   pending;
-const sync = handleSync(demo ? null : pool, () => {
+let generation = 0;
+function invalidate() {
+  generation++;
   until = 0;
-});
+  pending = undefined;
+}
+const sync = handleSync(demo ? null : pool, invalidate);
+const admin = createAdmin({ pool, report, invalidate, demo });
+async function loadReport() {
+  if (!demo) return prepare(await dataset());
+  const data = demoData(),
+    corrections = await readCorrections(null);
+  return prepare({
+    ...data,
+    rows: applyCorrections(data.rows, corrections, data.tracklists),
+    correctionVersion: corrections.version,
+  });
+}
 async function report() {
   if (cached && Date.now() < until) return cached;
-  pending ??= (async () => {
-    cached = prepare(demo ? demoData() : await dataset());
-    until = Date.now() + 15000;
-    return cached;
-  })().finally(() => (pending = null));
+  const started = generation;
+  pending ??= loadReport()
+    .then((data) => {
+      if (started !== generation) return report();
+      cached = data;
+      until = Date.now() + 15000;
+      return cached;
+    })
+    .finally(() => {
+      if (started === generation) pending = undefined;
+    });
   return pending;
 }
 const store = householdStore(demo ? null : pool);
@@ -64,6 +86,7 @@ http
   .createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/admin") return await admin(req, res);
       if (url.pathname === "/api/sync") return await sync(req, res);
       if (url.pathname === "/api/household")
         return await contributions(req, res, url);

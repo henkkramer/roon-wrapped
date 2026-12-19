@@ -15,6 +15,7 @@ import "@fontsource/bricolage-grotesque/latin-700.css";
 import "./style.css";
 import { Insight, views, type Analysis } from "./Insights";
 const tabs = ["Wrapped", "Record Room", "Rhythm Atlas", "Listening Console"];
+const Admin = React.lazy(() => import("./Admin"));
 const Chart = React.lazy(async () => ({
   default: (await import("./Chart")).Chart,
 }));
@@ -496,6 +497,13 @@ function App() {
                 <option key={y}>{y}</option>
               ))}
             </select>
+            <a
+              href="?admin=1"
+              className="admin-link"
+              title="Group editions or move plays"
+            >
+              Admin
+            </a>
           </div>
         </div>
         {menu.length > 0 && (
@@ -945,4 +953,12 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  new URLSearchParams(location.search).get("admin") === "1" ? (
+    <React.Suspense fallback={<main role="status">Opening admin…</main>}>
+      <Admin />
+    </React.Suspense>
+  ) : (
+    <App />
+  ),
+);

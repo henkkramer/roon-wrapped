@@ -34,7 +34,7 @@ docker compose up -d --build
 
 Run `sh scripts/check-install.sh` to verify the running services and dashboard calculations without installing Node.js on the host. A new database can pass this check before the first sync.
 
-**Keep the dashboard private.** It has no built-in sign-in. Anyone who can reach the web port can view all profiles. The default configuration binds to the host’s loopback interface. The [installation guide](INSTALL.md) covers phone and remote access, settings, backups, upgrades, restores and troubleshooting.
+**Share only with trusted household members.** The dashboard and Admin have no login or password. Anyone who can reach the web port can view every profile, change album groups and move plays between listeners. The default configuration limits access to the host. See the [installation guide](INSTALL.md) for private phone access, backups and upgrades.
 
 ## Explore your library
 
@@ -43,9 +43,15 @@ Run `sh scripts/check-install.sh` to verify the running services and dashboard c
 | Wrapped | Swipe through up to ten stories backed by your plays. Find your music age, first songs, favorite openers, milestones and comeback tracks. Play the household quiz, explore Sunday recaps or export a poster. |
 | Record Room | Open a date’s soundtrack on the cover calendar. Follow an artist’s history, look up forgotten favorites and see which discoveries stuck. |
 | Rhythm Atlas | Drill from year to month, week, day and hour. Compare two periods or profiles, follow an artist ranking race and see changes in genre shares. |
-| Listening Console | Choose a custom date range, inspect individual plays and reconcile your filtered count with the full import. |
+| Listening Console | Choose a date range, inspect individual plays and see which came from the latest import or the archive. |
 
 The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. **Clear extra filters** keeps the listener, year and view. **Reset dashboard** returns to the household overview. Story evidence opens in chronological order. On a phone, expand a play’s timestamp for its album, duration and source. If an import changes the history, close the expired result and select it again.
+
+### Played an album under the wrong profile?
+
+Open **Admin** (`/?admin=1`) to select those plays and move them to another listener. If two editions of a record appear separately, you can also group them under one main edition for everyone. Preview each change before saving. **Undo** reverses the most recent household correction. These edits affect Wrapped only. Roon stays read-only.
+
+![Three fictional plays selected in Admin for a move from Alex to Sam](docs/admin-demo.png)
 
 ## Visual tour
 
@@ -124,6 +130,7 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 ## How listening is counted
 
+- **Saved history.** If a successful import leaves out earlier plays, Wrapped keeps them in its archive. This can include plays someone intentionally removed from Roon. Open **Listening Console → Where did my plays go?** to see how the latest import and archived plays add up for your selection. An archived play matched to a current album still counts once. [Learn how matching works](INSTALL.md#check-saved-history).
 - **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Loom records the end of each play, so Wrapped subtracts its measured duration to estimate the start. Plays count on the local start date. Clock charts split time at hour and date boundaries. A 12-minute track starting at 23:59 counts as one start, with one minute on the first day and eleven on the next. The time view shows that track on both days with the relevant duration. Weeks begin on Monday. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
 - **Comparisons.** Periods outside saved history and plays with missing durations are labelled. The app can’t infer silence before the first saved play. In **Compare & explore**, All time compares two equal spans of saved history.
 - **Music age.** Add 16 to the difference between the period-end year and the median release year. Each eligible play gets one vote. Even-sized samples use the lower middle. Invalid years and releases later than the play are excluded.
@@ -138,7 +145,7 @@ The collector reads Roon’s Browse, Image and Transport services through the [R
 
 When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. The dashboard opens from its local cache. While visible, it can request a history update, check missing metadata for the active view and fetch visible covers. **Refresh** requests a new history check. Playback takes priority. Leave the tab visible to try again after two quiet minutes. **Status overdue** means Wrapped hasn’t heard from its collector recently. The dashboard still shows saved history. The collector also allows one nightly reconciliation by default. Use one collector per Roon Server and [adjust its workload](INSTALL.md#reduce-roon-server-load) if needed.
 
-The browser reads from the dashboard’s own web service and PostgreSQL database. The database and pairing state live in separate Docker volumes. Back up these volumes and `.env` privately. Posters are generated locally in the browser with profile names hidden by default.
+The browser reads from the dashboard’s own web service and PostgreSQL database. A [full backup](INSTALL.md#back-up-before-upgrading) preserves the archive, Admin changes, pairing state and `.env`. Keep it private. Posters are generated locally in the browser with profile names hidden by default.
 
 Votes, scrapbook memories and five-record challenges are saved in Wrapped’s database. Anyone with dashboard access can contribute as any profile. Use a trusted private network. The demo keeps contributions in memory until its service restarts.
 

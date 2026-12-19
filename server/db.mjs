@@ -1,4 +1,6 @@
 import pg from "pg";
+import { relinkArchived } from "./edition-links.mjs";
+import { adminSchema, readCorrections, applyCorrections } from "./admin.mjs";
 import { catalogFor } from "./catalog.mjs";
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -11,6 +13,13 @@ export async function schema() {
     await c.query("SELECT pg_advisory_xact_lock(28476211)");
     await c.query(`
  CREATE TABLE IF NOT EXISTS plays(id text PRIMARY KEY, body jsonb NOT NULL);
+ CREATE TABLE IF NOT EXISTS play_archive(
+   id text PRIMARY KEY, body jsonb NOT NULL,
+   archived_at timestamptz NOT NULL DEFAULT now(),
+   CHECK (body->>'id'=id)
+ );
+ CREATE INDEX IF NOT EXISTS play_archive_scope ON play_archive ((body->>'sourceScope'));
+ ${adminSchema}
  CREATE TABLE IF NOT EXISTS segments(id text PRIMARY KEY, body jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(key text PRIMARY KEY, body jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS household(
@@ -65,8 +74,13 @@ export async function dataset() {
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const p = await client.query(
-      "SELECT p.body,a.genres,a.checked FROM plays p LEFT JOIN album_info a ON a.key=p.body->>'albumId' WHERE p.body->>'source'=COALESCE((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')",
+      `SELECT p.body,p.archived,a.genres,a.checked FROM (
+          SELECT body,false AS archived FROM plays
+          UNION ALL SELECT body,true FROM play_archive
+        ) p LEFT JOIN album_info a ON a.key=p.body->>'albumId'
+        WHERE p.body->>'source'=COALESCE((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')`,
     );
+    const corrections = await readCorrections(client);
     const s = await client.query("SELECT body FROM segments");
     const editions = await client.query(
       "SELECT key,tracks,expected,verified,source,details FROM album_tracklists WHERE (verified IS NOT NULL AND jsonb_array_length(tracks)=expected) OR details IS NOT NULL",
@@ -87,9 +101,20 @@ export async function dataset() {
     const segments = s.rows
       .map((r) => ({ ...r.body, ms: Date.parse(r.body.at) }))
       .sort((a, b) => a.ms - b.ms);
-    const history = p.rows.map(({ body, genres }) =>
-      genres?.length ? { ...body, genres, genre: genres[0] } : body,
-    );
+    const names = new Map();
+    for (const { body, archived } of p.rows)
+      if (!archived && body.sourceScope)
+        names.set(body.sourceScope, body.profile);
+    const raw = p.rows.map(({ body, genres, archived }) => ({
+      ...body,
+      ...(genres?.length ? { genres, genre: genres[0] } : {}),
+      ...(archived
+        ? {
+            archived: true,
+            profile: names.get(body.sourceScope) || body.profile,
+          }
+        : {}),
+    }));
     // Browse history lacks comparable Loom edition keys. Never classify the
     // whole library as untouched just because a provider changed.
     const compatible = historyProvider === "Loom";
@@ -103,11 +128,25 @@ export async function dataset() {
       }
     }
     const owned = new Set(compatible ? libraryIndex?.albums || [] : []);
+    // An explicit choice takes priority if better match evidence arrives later.
+    const manual = new Set(
+      corrections.changes.flatMap((c) =>
+        c.kind === "albums" ? [c.target, ...c.sources] : [],
+      ),
+    );
+    const linked = relinkArchived(raw, editions.rows, owned, manual);
+    const history = applyCorrections(linked, corrections, editions.rows);
     const relevant = new Set([...owned, ...history.map((r) => r.albumId)]);
+    // A grouped edition must not reappear as an unplayed record in Rediscover.
+    for (const change of corrections.changes)
+      if (change.kind === "albums") {
+        for (const source of change.sources) relevant.delete(source);
+      }
     const known = editions.rows.filter((e) => relevant.has(e.key));
-    // Roon owns the play count. Transport segments provide independent continuity evidence.
+    // Transport segments provide continuity evidence without adding plays.
     return {
       rows: history,
+      correctionVersion: corrections.version,
       genreChecks,
       lastSyncedAt: syncState?.lastSyncedAt || null,
       tagCheckedAt:

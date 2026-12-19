@@ -5,7 +5,7 @@ export class SubmissionError extends Error {
   }
 }
 
-export async function submission(req, header, limit) {
+export async function submission(req, header, limit, headerName = "x-wrapped") {
   // Custom header, JSON and same-origin fetch. There is deliberately no CORS opt-in.
   const origin = req.headers.origin;
   let same = true;
@@ -23,7 +23,7 @@ export async function submission(req, header, limit) {
     !same ||
     (req.headers["sec-fetch-site"] &&
       req.headers["sec-fetch-site"] !== "same-origin") ||
-    req.headers["x-wrapped"] !== header ||
+    req.headers[headerName] !== header ||
     req.headers["content-type"]?.split(";")[0] !== "application/json"
   )
     throw new SubmissionError(403, "Use the dashboard on this host.");

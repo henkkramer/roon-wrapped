@@ -71,13 +71,24 @@ try {
   const app = await import(pathToFileURL(path.resolve("server/db.mjs")));
   pool = app.pool;
   await app.schema();
-  const { importSocket, syncLoom } = await import(
+  const { importSocket, importSource, syncLoom } = await import(
     pathToFileURL(path.resolve("collector/import.mjs"))
   );
   await new Promise((resolve) => server.listen(socket, resolve));
   await assert.rejects(importSocket(socket), /disconnected/);
   const n = async (name) =>
     (await pool.query("SELECT count(*)::int AS n FROM " + name)).rows[0].n;
+  // Check storage as well as what the dashboard actually receives. A duplicate
+  // in both tables must not disappear behind a DISTINCT in the reporting path.
+  const history = async (live, archived) => {
+    assert.equal(await n("plays"), live);
+    assert.equal(await n("play_archive"), archived);
+    const { rows: saved } = await app.dataset();
+    assert.equal(saved.length, live + archived);
+    assert.equal(new Set(saved.map((r) => r.id)).size, saved.length);
+    assert.equal(saved.filter((r) => r.archived === true).length, archived);
+    return saved;
+  };
   assert.equal(await n("plays"), 0);
   assert.equal(await n("import_stage"), 100);
   disconnect = false;
@@ -144,10 +155,18 @@ try {
   reads.length = 0;
   await importSocket(socket);
   assert.ok(reads.some(([start, count]) => start === 100 && count === 10));
-  assert.equal(await n("plays"), 110);
-  rows.splice(0, 2);
+  await history(110, 0);
+  const removed = rows.splice(0, 2);
   await importSocket(socket);
-  assert.equal(await n("plays"), 108);
+  const missing = (saved) =>
+    saved
+      .filter((r) => r.archived)
+      .map((r) => r.at)
+      .sort();
+  const missingTimes = removed.map((r) => r.playedAt).sort();
+  assert.deepEqual(missing(await history(108, 2)), missingTimes);
+  await importSocket(socket, undefined, { full: true });
+  assert.deepEqual(missing(await history(108, 2)), missingTimes);
 
   // A pause during staging must leave all previously visible plays in place.
   rows[0].title = "Revised";
@@ -160,29 +179,133 @@ try {
     { code: "SYNC_PAUSED" },
   );
   assert.equal(await n("import_stage"), 100);
-  assert.equal(await n("plays"), 108);
+  assert.deepEqual(missing(await history(108, 2)), missingTimes);
   assert.equal(await trackCount("Revised"), 0);
   await importSocket(socket);
   assert.equal(await n("import_stage"), 0);
   assert.equal(await trackCount("Revised"), 1);
-  assert.equal(await n("plays"), 108);
+  assert.deepEqual(missing(await history(108, 2)), missingTimes);
 
   const sockets = process.env.LOOM_SOCKETS;
   try {
     process.env.LOOM_SOCKETS = JSON.stringify([socket]);
     assert.equal(await syncLoom(), true);
-    rows.length = 0;
+    const retained = rows.splice(0);
     await assert.rejects(importSocket(socket), /empty history/);
     assert.equal(await syncLoom(), false);
-    assert.equal(await n("plays"), 108);
+    assert.deepEqual(missing(await history(108, 2)), missingTimes);
+    rows.push(...retained);
     process.env.LOOM_SOCKETS = "[]";
     assert.equal(await syncLoom(), false);
   } finally {
     if (sockets === undefined) delete process.env.LOOM_SOCKETS;
     else process.env.LOOM_SOCKETS = sockets;
   }
+
+  // The older missing event comes back under a different track and edition
+  // key. A verified prefix append must retire its archive copy immediately.
+  rows.unshift({ ...removed[1], trackKey: "81", albumKey: "99" });
+  reads.length = 0;
+  await importSocket(socket);
+  assert.deepEqual(reads, [
+    [0, 100],
+    [100, 1],
+    [0, 100],
+  ]);
+  const appended = await history(109, 1);
+  assert.deepEqual(missing(appended), [removed[0].playedAt]);
+  const moved = appended.find((r) => r.at === removed[1].playedAt);
+  assert.equal(moved.trackId, "test/81");
+  assert.equal(moved.albumId, "test/99");
+  assert.ok(!moved.archived);
+
+  // Exact IDs beat duration matches. A corrected duration replaces the old
+  // value even when an archived copy reports a different listening time.
+  rows.unshift({ ...removed[0], secondsPlayed: 19 });
+  await importSocket(socket, undefined, { full: true });
+  const restored = await history(110, 0);
+  assert.equal(restored.find((r) => r.at === removed[0].playedAt).seconds, 19);
+
+  // Three genuine plays share a timestamp. Two get new keys while one is
+  // missing. Each new row may retire only one old row of the same duration.
+  const first = rows.findIndex((r) => r.playedAt === recent.playedAt);
+  const twins = rows.splice(first, 3);
+  assert.deepEqual(
+    twins.map((r) => r.secondsPlayed),
+    [30, 12, 30],
+  );
+  rows.splice(
+    first,
+    0,
+    { ...twins[0], trackKey: "82" },
+    { ...twins[1], trackKey: "83" },
+  );
+  for (let pass = 0; pass < 2; pass++) {
+    await importSocket(socket, undefined, { full: true });
+    const saved = await history(109, 1);
+    const [left] = saved.filter((r) => r.archived);
+    assert.equal(left.at, recent.playedAt);
+    assert.equal(left.seconds, 30);
+    assert.equal(left.trackId, "test/42");
+  }
+
+  // Another listener's simultaneous play cannot consume the missing event.
+  await importSource({
+    core: "test",
+    profileId: "f2",
+    profile: "Other listener",
+    total: 1,
+    get: async () => [{ ...twins[2], trackKey: "82" }],
+  });
+  assert.equal((await history(110, 1)).find((r) => r.archived).profileId, "f1");
+
+  // Matching a timestamp alone must not erase the old 30-second play.
+  rows.splice(first + 2, 0, {
+    ...twins[2],
+    trackKey: "84",
+    secondsPlayed: 25,
+  });
+  await importSocket(socket, undefined, { full: true });
+  assert.equal((await history(111, 1)).find((r) => r.archived).seconds, 30);
+  rows.splice(first + 2, 0, { ...twins[2], trackKey: "82" });
+  await importSocket(socket, undefined, { full: true });
+  const complete = await history(112, 0);
+  const together = complete.filter(
+    (r) => r.at === recent.playedAt && r.profileId === "f1",
+  );
+  assert.deepEqual(together.map((r) => r.trackId).sort(), [
+    "test/82",
+    "test/82",
+    "test/83",
+    "test/84",
+  ]);
+  const { checkAdminStorage } = await import(
+    pathToFileURL(path.resolve("tests/admin-storage.mjs"))
+  );
+  await checkAdminStorage(app);
+  const { recover } = await import("../server/recover.mjs");
+  const client = await pool.connect();
+  try {
+    const selected = {
+      ...complete[0],
+      id: "a".repeat(64),
+      at: "2023-01-01T10:00:00.000Z",
+    };
+    const snapshot = { format: "wrapped-plays-v1", rows: [selected] };
+    assert.equal((await recover(client, snapshot)).missing, 1);
+    await assert.rejects(
+      recover(client, snapshot, 2),
+      /Unexpected recovery count/,
+    );
+    await history(112, 0);
+    assert.equal((await recover(client, snapshot, 1)).inserted, 1);
+    assert.equal((await recover(client, snapshot)).missing, 0);
+    await history(112, 1);
+  } finally {
+    client.release();
+  }
   console.log(
-    "Passed PostgreSQL interruption, resume, verified append, duplicate timestamps, full reconciliation and read failure checks.",
+    "Passed PostgreSQL interruption, resume, verified append, archive recovery, duplicate timestamps, full reconciliation, read failures, concurrent correction and undo checks.",
   );
 } finally {
   server.close();
