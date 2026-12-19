@@ -1,6 +1,7 @@
 import { elapsed, playCount, count } from "./format";
 import React, { useState } from "react";
-import type { Filters, ListeningStats } from "./model";
+import type { ArchiveCounts, Filters, ListeningStats } from "./model";
+import { ArchiveSummary } from "./History";
 import { formatDate, timeZone } from "./timezone";
 
 type Inspect = (key: string) => void;
@@ -42,6 +43,12 @@ type Split = {
   evidence: Handle;
 };
 type CountReport = {
+  archive: ArchiveCounts & {
+    importedEvidence?: Handle;
+    relinkedEvidence?: Handle;
+    groupedEvidence?: Handle;
+    originalEvidence?: Handle;
+  };
   lastSyncedAt?: number | null;
   total: number;
   profile: number;
@@ -389,6 +396,39 @@ export function Counts({ data: d, inspect }: Props<CountReport>) {
           ))}
         </section>
       </div>
+      {d.archive?.archived > 0 && (
+        <section className="panel archive-breakdown">
+          <h2>Where these plays came from</h2>
+          <ArchiveSummary archive={d.archive} />
+          <div className="f-actions">
+            {d.archive.importedEvidence && (
+              <Proof id={d.archive.importedEvidence} inspect={inspect}>
+                {fmt(d.archive.imported)} from the latest import
+              </Proof>
+            )}
+            {d.archive.relinkedEvidence && (
+              <Proof id={d.archive.relinkedEvidence} inspect={inspect}>
+                {fmt(d.archive.relinked)} matched to current albums
+              </Proof>
+            )}
+            {d.archive.groupedEvidence && (
+              <Proof id={d.archive.groupedEvidence} inspect={inspect}>
+                {fmt(d.archive.grouped || 0)} manually grouped
+              </Proof>
+            )}
+            {d.archive.originalEvidence && (
+              <Proof id={d.archive.originalEvidence} inspect={inspect}>
+                {fmt(
+                  d.archive.archived -
+                    d.archive.relinked -
+                    (d.archive.grouped || 0),
+                )}{" "}
+                with original album details
+              </Proof>
+            )}
+          </div>
+        </section>
+      )}
       <details className="panel data-note">
         <summary>Still missing something?</summary>
         <p>

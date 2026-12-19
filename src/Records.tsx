@@ -100,7 +100,11 @@ type Discoveries = Page & {
     evidence: string;
   }[];
 };
-type Album = Choice & { evidence: string };
+type Album = Choice & {
+  evidence: string;
+  unmatched: number;
+  unmatchedEvidence: Handle;
+};
 type RunSummary = { completedOnly: boolean; editions: number; runs: number };
 type Attempt = {
   at: string;
@@ -937,6 +941,16 @@ function JourneyView({
         inspect={inspect}
         caption={"Album journey · " + album.artist}
       />
+      {album.unmatched > 0 && (
+        <p>
+          The album total includes{" "}
+          <Proof id={album.unmatchedEvidence} inspect={inspect}>
+            {plays(album.unmatched)}
+          </Proof>{" "}
+          from other editions. Only tracks we can match to the main edition
+          count toward an ordered run.
+        </p>
+      )}
       {!j ? (
         <section className="rr-box">
           <h3>Tracklist unavailable</h3>
@@ -950,8 +964,10 @@ function JourneyView({
           <div className="rr-kicker">Single · Tracklist matched</div>
           <h3>{j.tracks[0].title}</h3>
           <p>
-            <Proof id={album.evidence} inspect={inspect}>
-              {album.count === 1 ? "One recorded play" : plays(album.count)}
+            <Proof id={j.tracks[0].evidence} inspect={inspect}>
+              {j.tracks[0].count === 1
+                ? "One recorded play"
+                : plays(j.tracks[0].count)}
             </Proof>{" "}
             in this selection. Single-track releases stay out of the album
             total.

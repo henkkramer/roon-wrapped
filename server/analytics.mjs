@@ -1,4 +1,5 @@
 import { listeningSlices } from "./hours.mjs";
+import { archiveCounts } from "./foundations.mjs";
 import { buildAtlas, calendarDay } from "./atlas.mjs";
 import { buildSessions } from "./sessions.mjs";
 import {
@@ -342,6 +343,7 @@ export function query(data, f = {}) {
       ]),
     ].sort((a, b) => b - a),
     count: rows.length,
+    archive: archiveCounts(rows),
     seconds: slices.reduce((s, r) => s + (r.seconds || 0), 0),
     choices,
     topDays,

@@ -1,3 +1,4 @@
+import { lockHistory } from "../server/archive.mjs";
 import { pool, schema, saveBatch, getMeta, putMeta } from "../server/db.mjs";
 import { official, inspectBrowse } from "./official.mjs";
 import { syncLoom, checkSync } from "./import.mjs";
@@ -100,6 +101,12 @@ async function updateHistory(options) {
         const client = await pool.connect();
         try {
           await client.query("BEGIN");
+          // Browse has stable play IDs. Preserve its previous snapshot until
+          // the replacement is verified and committed in the same transaction.
+          await lockHistory(client);
+          await client.query(
+            "INSERT INTO play_archive(id,body) SELECT id,body FROM plays WHERE body->>'source'='Roon History' ON CONFLICT(id) DO NOTHING",
+          );
           await client.query(
             "DELETE FROM plays WHERE body->>'source'='Roon History'",
           );
@@ -148,8 +155,11 @@ async function updateHistory(options) {
               );
           }
           if (offset !== total) throw Error("Official history count changed");
+          await client.query(
+            "DELETE FROM play_archive a USING plays p WHERE a.id=p.id AND p.body->>'source'='Roon History'",
+          );
           const missing = await client.query(
-            "SELECT 1 FROM plays GROUP BY body->>'profileId' HAVING count(*) FILTER(WHERE body->>'source'='Loom')>count(*) FILTER(WHERE body->>'source'='Roon History') LIMIT 1",
+            "SELECT 1 FROM (SELECT body FROM plays UNION ALL SELECT body FROM play_archive) history GROUP BY body->>'profileId' HAVING count(*) FILTER(WHERE body->>'source'='Loom')>count(*) FILTER(WHERE body->>'source'='Roon History') LIMIT 1",
           );
           if (missing.rowCount)
             throw Error(

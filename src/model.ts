@@ -35,7 +35,16 @@ export interface Play {
   zone: string | null;
   at: string;
   source: string;
+  archived?: boolean;
+  relinked?: boolean;
+  grouped?: boolean;
   contribution?: number | null;
+}
+export interface ArchiveCounts {
+  imported: number;
+  archived: number;
+  relinked: number;
+  grouped?: number;
 }
 export interface Summary {
   timeZone: string;
@@ -47,6 +56,7 @@ export interface Summary {
   profiles: string[];
   years: number[];
   count: number;
+  archive: ArchiveCounts;
   seconds: number;
   known: number;
   tagCheckedAt?: number | null;

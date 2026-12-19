@@ -4,6 +4,7 @@ import { prepare, selection } from "../server/core.mjs";
 import { buildSessions } from "../server/sessions.mjs";
 import { insights } from "../server/insights.mjs";
 import { records } from "../server/records.mjs";
+import { applyCorrections } from "../server/admin.mjs";
 import { orderedTracks } from "../collector/album-metadata.mjs";
 
 const play = (id, at, overrides = {}) => ({
@@ -263,6 +264,86 @@ test("verified multi-disc journeys count complete ordered runs, stops and unhear
   const fragmented = journey([song(0, 1), song(3, 2), song(6, 3)]);
   assert.equal(fragmented.heard, 3);
   assert.equal(fragmented.complete, 0);
+});
+test("grouping another pressing preserves real runs but never joins tracks across an unmatched play", () => {
+  const other = { albumId: "core/51", archived: true };
+  const rows = applyCorrections(
+    [
+      song(0, 1),
+      song(1, 2),
+      song(2, 3),
+      song(3, 4, other),
+      song(4, 1),
+      song(5, 2, other), // Shared track ID, unverified pressing.
+      song(6, 2),
+      song(7, 3),
+      song(8, 1, other),
+      song(9, 2),
+      song(10, 3),
+    ],
+    {
+      changes: [
+        {
+          kind: "albums",
+          sources: [other.albumId],
+          target: "core/50",
+          album: "Home",
+        },
+      ],
+    },
+    lists,
+  );
+  const {
+    album,
+    journey: j,
+    summary,
+  } = run(rows, "journeys", {}, {}, lists).journeys;
+  assert.equal(album.count, 11);
+  assert.equal(album.unmatched, 3);
+  assert.deepEqual(album.unmatchedEvidence, ["p3", "p5", "p8"]);
+  assert.equal(summary.runs, 1);
+  assert.deepEqual(j.evidence, ["p0", "p1", "p2"]);
+  assert.equal(j.heard, 3);
+  assert.deepEqual(
+    j.tracks.map((t) => t.count),
+    [2, 3, 3],
+  );
+  assert.deepEqual(
+    j.attempts.map((a) => a.reason),
+    ["edition"],
+  );
+  assert.deepEqual(j.attempts[0].evidence, ["p4", "p5"]);
+  assert.equal(journey(rows.filter((r) => r.archived)), undefined);
+
+  const data = prepare({ rows, tracklists: lists, asOf: "2024-12-31" });
+  const shelf = insights(data, {
+    view: "crates",
+    year: "all",
+    "opt.panel": "second",
+  }).result;
+  assert.equal(shelf.total, 1);
+  assert.equal(shelf.items[0].run.count, 3);
+});
+test("matched groups can complete a run and a single only credits its matched plays", () => {
+  const rows = [song(0, 1), song(1, 2), song(2, 3)].map((r) => ({
+    ...r,
+    grouped: true,
+  }));
+  assert.equal(journey(rows).complete, 1);
+  const singles = new Map([
+    ["core/50", { ...verified, expected: 1, tracks: ordered.slice(0, 1) }],
+  ]);
+  const { album, journey: j } = run(
+    [rows[0], { ...rows[1], unmatchedEdition: true }],
+    "journeys",
+    {},
+    {},
+    singles,
+  ).journeys;
+  assert.equal(album.count, 2);
+  assert.equal(j.tracks[0].count, 1);
+  assert.deepEqual(j.tracks[0].evidence, ["p0"]);
+  assert.deepEqual(album.unmatchedEvidence, ["p1"]);
 });
 test("completed albums count whole multi-track runs within the selection and preserve single-track details", () => {
   const away = { albumId: "core/51", album: "Away", profile: "Ben" };

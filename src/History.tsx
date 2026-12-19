@@ -1,4 +1,4 @@
-import type { Filters, Summary, Play } from "./model";
+import type { ArchiveCounts, Filters, Summary, Play } from "./model";
 import { GenreProgress } from "./ListeningWheel";
 import { time } from "./radial";
 import { count, elapsed, playCount } from "./format";
@@ -171,6 +171,42 @@ function Duration({ play: p }: { play: Play }) {
     </>
   );
 }
+
+export function ArchiveSummary({ archive }: { archive: ArchiveCounts }) {
+  if (!archive?.archived) return null;
+  return (
+    <p className="archive-summary">
+      <strong>
+        {playCount(archive.imported)} from the latest import ·{" "}
+        {count(archive.archived, "archived play")}
+      </strong>
+      Your total includes earlier plays missing from the latest import.{" "}
+      {archive.relinked
+        ? `Wrapped matched ${count(archive.relinked, "archived play")} to albums in your current library.`
+        : !archive.grouped &&
+          "These plays still use their original album details."}
+      {!!archive.grouped &&
+        " You manually grouped " +
+          count(archive.grouped, "archived play") +
+          "."}
+    </p>
+  );
+}
+
+function ArchiveLabel({ play }: { play: Play }) {
+  if (!play.archived) return null;
+  return (
+    <small className="archive-label">
+      Archived ·{" "}
+      {play.grouped
+        ? "Manually grouped"
+        : play.relinked
+          ? "Matched to current album"
+          : "Original album details"}
+    </small>
+  );
+}
+
 function Pager({ data, filters, go }: Pick<Props, "data" | "filters" | "go">) {
   function move(n: number) {
     go({ ...filters, page: String(n) });
@@ -216,6 +252,7 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
               <>· {count(d.count - d.known, "missing duration")}</>
             )}
           </p>
+          <ArchiveSummary archive={d.archive} />
           {listening && (
             <p className="muted">
               Includes music already playing when this period began. Only the
@@ -325,7 +362,10 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
                   <td>
                     <Duration play={p} />
                   </td>
-                  <td>{p.source}</td>
+                  <td>
+                    {p.source}
+                    <ArchiveLabel play={p} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -338,6 +378,7 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
                 {track(p)}
                 <br />
                 {p.artist}
+                <ArchiveLabel play={p} />
               </div>
               <details>
                 <summary>

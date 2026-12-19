@@ -19,6 +19,40 @@ const steps = {
   trackId: "Track",
 };
 
+// Count starts before evidence, clock slices or pagination change what is
+// listed. Linking a play to a current edition never adds a second play.
+export function archiveCounts(rows, evidence) {
+  const archived = rows.filter((r) => r.archived);
+  const relinked = archived.filter((r) => r.relinked && !r.grouped);
+  const grouped = archived.filter((r) => r.grouped);
+  return {
+    imported: rows.length - archived.length,
+    archived: archived.length,
+    relinked: relinked.length,
+    ...(grouped.length > 0 && {
+      grouped: grouped.length,
+      ...(evidence && {
+        groupedEvidence: evidence("Manually grouped archived plays", grouped),
+      }),
+    }),
+    ...(evidence &&
+      archived.length > 0 && {
+        importedEvidence: evidence(
+          "Latest import",
+          rows.filter((r) => !r.archived),
+        ),
+        relinkedEvidence: evidence(
+          "Archived plays matched to current albums",
+          relinked,
+        ),
+        originalEvidence: evidence(
+          "Archived plays with original album details",
+          archived.filter((r) => !r.relinked && !r.grouped),
+        ),
+      }),
+  };
+}
+
 export function counts({
   all,
   rows,
@@ -90,6 +124,7 @@ export function counts({
     total: all.length,
     profile: history.length,
     visible: rows.length,
+    archive: archiveCounts(rows, evidence),
     stages,
     evidence: evidence("Selected plays", rows),
     byProfile: breakdown("profile").sort((a, b) => b.total - a.total),

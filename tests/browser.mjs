@@ -1,5 +1,6 @@
 import { chromium } from "playwright-core";
 import { testOverview } from "./browser-overview.mjs";
+import { testAdmin } from "./browser-admin.mjs";
 import { testInsights } from "./browser-insights.mjs";
 import { testTrends } from "./browser-trends.mjs";
 import { testCapsules } from "./browser-capsules.mjs";
@@ -285,6 +286,7 @@ try {
   await testCrates(browser, local, year);
   await testFamily(browser, local, year);
   await testSync(browser, local, year);
+  await testAdmin(browser, local, year);
   console.log(
     "Passed cart-wheel drilldowns, home previews, genre and weekday filters, On repeat top five, profile persistence, album details and 375px layout.",
   );

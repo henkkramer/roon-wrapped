@@ -91,6 +91,9 @@ function coverCalendar(ctx, opt) {
 
 const normalized = (text) =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+// A manual album group may contain another pressing whose tracks could
+// not be mapped to the main edition, even if a track ID happens to match.
+const editionPlay = (r) => !r.unmatchedEdition;
 export function verifiedEdition(ctx, id, plays) {
   const list = ctx.tracklists?.get(id);
   if (
@@ -102,7 +105,9 @@ export function verifiedEdition(ctx, id, plays) {
   const keys = new Set(list.tracks.map((t) => t.trackId));
   return (
     keys.size === list.expected &&
-    plays.every((p) => p.albumId === id && keys.has(p.trackId))
+    plays.every(
+      (p) => editionPlay(p) && p.albumId === id && keys.has(p.trackId),
+    )
   );
 }
 function catalog(ctx, opt, albums) {
@@ -360,7 +365,10 @@ function discoveries(ctx, opt) {
 export function orderedAlbums(ctx, groups, selectedIds) {
   const editions = new Map();
   for (const [id, plays] of groups) {
-    if (!verifiedEdition(ctx, id, plays)) continue;
+    // Keep every play in the session stream so an incompatible edition
+    // interrupts a run without invalidating other runs of the main edition.
+    const matched = plays.filter(editionPlay);
+    if (!matched.length || !verifiedEdition(ctx, id, matched)) continue;
     editions.set(id, {
       list: ctx.tracklists.get(id),
       complete: [],
@@ -394,6 +402,7 @@ export function orderedAlbums(ctx, groups, selectedIds) {
       if (
         !edition ||
         edition.list.expected < 2 ||
+        !editionPlay(first) ||
         !includes(first) ||
         first.trackId !== edition.list.tracks[0].trackId
       )
@@ -421,7 +430,8 @@ export function orderedAlbums(ctx, groups, selectedIds) {
             row.album === first.album && row.artist === first.artist
               ? "edition"
               : "album";
-        } else if (row.trackId !== track.trackId) {
+        } else if (!editionPlay(row)) reason = "edition";
+        else if (row.trackId !== track.trackId) {
           actual = list.tracks.findIndex((t) => t.trackId === row.trackId) + 1;
           reason = row.trackId === run.at(-1)?.trackId ? "repeat" : "order";
         }
@@ -448,6 +458,7 @@ export function orderedAlbums(ctx, groups, selectedIds) {
         (reason === "tie" && rows[k + 1]?.ms === mismatch.ms) ||
         (reason === "repeat" &&
           rows[k + 1]?.albumId === first.albumId &&
+          editionPlay(rows[k + 1]) &&
           rows[k + 1].trackId === list.tracks[run.length].trackId)
       )
         evidence.push(rows[k + 1]);
@@ -468,15 +479,18 @@ function journeys(ctx, opt) {
   const { picker, selected, plays, summary, detail } = catalog(ctx, opt, true);
   if (!selected) return { picker, summary };
   const { label } = selected;
+  const unmatched = plays.filter((p) => p.unmatchedEdition);
   const album = {
     ...selected,
     evidence: ctx.evidence(label + " · selected plays", plays),
+    unmatched: unmatched.length,
+    unmatchedEvidence: ctx.evidence(label + " · other editions", unmatched),
   };
   if (!detail) return { picker, summary, album };
   const { list, complete, stops, uncertain, attempts } = detail;
   attempts.sort((a, b) => b.matched - a.matched || b.first.ms - a.first.ms);
   const ordered = complete.flat();
-  const heard = Map.groupBy(plays, (p) => p.trackId);
+  const heard = Map.groupBy(plays.filter(editionPlay), (p) => p.trackId);
   return {
     picker,
     summary,

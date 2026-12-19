@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { prepare, query } from "../server/analytics.mjs";
+import { insights } from "../server/insights.mjs";
 
 export async function testOverview(browser, local, year) {
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
@@ -122,9 +124,84 @@ export async function testOverview(browser, local, year) {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    // Keep saved plays private and isolated from the shared demo database.
+    const snapshot = prepare({
+      mode: "demo",
+      asOf: year + "-12-31",
+      rows: ["Atlas", "Sun", "Moon"].map((track, i) => ({
+        id: "demo" + i,
+        trackId: "song" + i,
+        track,
+        artist: "Demo",
+        album: "Record",
+        genre: "Jazz",
+        profile: "Alex",
+        at: year + "-01-0" + (i + 1) + "T16:00:00Z",
+        seconds: 180,
+        source: "Loom",
+        archived: i !== 0,
+        relinked: i === 2,
+      })),
+    });
+    await page.route(/\/api\/(report|insights)\?/, async (route) => {
+      const url = new URL(route.request().url());
+      const run = url.pathname === "/api/report" ? query : insights;
+      await route.fulfill({
+        json: run(snapshot, Object.fromEntries(url.searchParams)),
+      });
+    });
+    await open({ tab: "Listening Console" });
+    await wait(".archive-summary");
+    const summary = "1 play from the latest import · 2 archived plays";
+    assert.equal(
+      await page.locator(".filters .archive-summary strong").innerText(),
+      summary,
+    );
+    const labels = [
+      "Archived · Matched to current album",
+      "Archived · Original album details",
+    ];
+    assert.deepEqual(
+      await page
+        .locator(".mobile-history .archive-label:visible")
+        .allTextContents(),
+      labels,
+    );
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    assert.deepEqual(
+      await page
+        .locator(".table-scroll .archive-label:visible")
+        .allTextContents(),
+      labels,
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+    await open({ tab: "Listening Console", view: "counts" });
+    await wait(".archive-breakdown");
+    assert.equal(
+      await page
+        .locator(".archive-breakdown .archive-summary strong")
+        .innerText(),
+      summary,
+    );
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await page
+      .getByRole("button", { name: /matched to current albums/ })
+      .press("Enter");
+    await page.locator("dialog.proof li").first().waitFor();
+    assert.equal(await page.locator("dialog.proof li").count(), 1);
+    assert.match(await page.locator("dialog.proof li").innerText(), /Moon/);
     assert.deepEqual(errors, []);
     console.log(
-      "Passed phone story counts, profile retention, ranked search, editable dates and midnight track drill-down.",
+      "Passed phone story counts, profile retention, ranked search, editable dates, midnight track drill-down and archive breakdown.",
     );
   } finally {
     await page.close();

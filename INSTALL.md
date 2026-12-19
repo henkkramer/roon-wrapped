@@ -111,9 +111,26 @@ On later visits, the collector checks history when the cache is stale or there h
 
 Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader checks the library album index at most once a day while an album view is open. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
 
+### Check saved history
+
+When a successful import returns fewer plays, Wrapped automatically keeps omitted plays in its archive. **Deleting a play in Roon can leave a copy in Wrapped and its backups.** Wrapped cannot tell whether a removal was intentional. If a matching play returns, Wrapped counts it once.
+
+Open **Listening Console → Where did my plays go?** for the selected listener and dates. The latest import plus archived plays gives the total. You can inspect which archived plays matched current albums and which kept their original details. Wrapped stores Loom and Roon History records separately and reports on one provider at a time. Switching providers can change the totals.
+
+For a moved album, Wrapped can show archived Loom plays under a current edition. It needs one clear match with the same album title, artist and verified track order, compatible release years and similar album lengths. If the match becomes ambiguous, Wrapped uses the original details again. The saved play stays intact.
+
+### Correct the dashboard
+
+Open **Admin** at [the default local address](http://127.0.0.1:3120/?admin=1) or add `/?admin=1` to the dashboard host.
+
+- **Group editions.** Select two or more copies of a record and choose the main edition. The group applies to all listeners. Individual tracks are matched only when both verified tracklists agree.
+- **Move plays.** Choose the original listener and narrow the list by date or search. Select individual plays or **Choose a range**, then pick the new listener. The household total stays the same.
+
+Preview the affected plays before saving. **Undo** reverses the newest correction first, across the household. Corrections use the saved play or edition identifiers, so they may not carry over to another provider. Wrapped leaves the original imports and Roon untouched.
+
 ## 4. Open the dashboard from another device
 
-**The dashboard has no login.** Anyone who can reach the web port can view all profiles. The database password does not control browser access. Keep the default loopback binding and use a private, access-controlled connection. Avoid publishing this port to the internet.
+**The dashboard and Admin have no login or password.** Anyone who can reach the web port can view all profiles, change or undo corrections, submit votes and edit memories. The database password does not control browser access. Keep the default loopback binding and grant access only to trusted household members over a private connection. Keep the port off the public internet.
 
 ### Another computer
 
@@ -127,7 +144,7 @@ ssh -N -L 127.0.0.1:3120:127.0.0.1:3120 USER@HOST
 
 Configure an authenticated reverse proxy or a private VPN service with a host-side proxy to `http://127.0.0.1:3120`. Connect the phone to that private network and open the proxy’s URL. On a phone, `127.0.0.1` refers to the phone itself.
 
-The family chart, scrapbook and monthly challenge use the shared Wrapped database. Everyone with dashboard access can submit votes and edit memories. Only grant access to trusted household members. Configure a reverse proxy to preserve the incoming Host header including any port, Origin and the `X-Wrapped` request header. Allow same-origin JSON POST requests to `/api/household` and `/api/sync`. Roon access stays read-only.
+Configure a reverse proxy to preserve the incoming Host header including any port, Origin, `X-Wrapped` and `X-Wrapped-Admin`. Allow same-origin JSON POST requests to `/api/household`, `/api/sync` and `/api/admin`.
 
 ## 5. Maintain the installation
 
@@ -160,7 +177,7 @@ Use `docker compose up -d` again after editing `.env` so Compose applies the cha
 
 ### Back up before upgrading
 
-With all services running, save a PostgreSQL snapshot, pairing data and your settings outside the repository. These files contain private listening records and credentials. Store a protected copy off the host.
+With all services running, save the entire Wrapped database, pairing data and your settings outside the repository. The database dump includes archived plays, Admin corrections, household submissions and pending votes. These files contain private listening records and credentials. Store a protected copy off the host.
 
 ```sh
 (
@@ -182,6 +199,8 @@ The last checks read the archive indexes. A test restore on a separate host give
 
 ### Upgrade
 
+Back up first. Use the existing project directory, `.env` and Docker volumes. Upgrade the collector and web services together. Startup adds the archive and corrections tables to the existing Wrapped database automatically. Avoid `docker compose down -v`, which removes the volumes.
+
 ```sh
 git pull --ff-only
 docker compose config --quiet
@@ -192,7 +211,28 @@ sh scripts/check-install.sh
 
 Check the Listening Console again. If an updated configuration template adds settings, copy only the relevant entries to your existing `.env`.
 
-The upgrade for Family night adds the `household` table and a details column on the dashboard’s cached album editions. Startup applies these additions automatically. Upgrade the collector and web services together. Your regular PostgreSQL backup includes household submissions and pending votes, so keep it private.
+The archive protects plays still saved when you upgrade. Plays already missing from both Wrapped and Roon require an earlier backup to recover.
+
+### Recover missing plays from an older Loom backup
+
+For a working, upgraded installation, make a **new backup first**. Use only a trusted Wrapped dump from the same Roon Server and profiles. This process only reads the old `plays` table. It leaves current imports, household entries and corrections intact. A full restore is still necessary to transfer an old archive or saved corrections to a fresh host.
+
+Run this in Bash from the project directory. Keep the output piped directly to the recovery tool because it contains private listening data.
+
+```bash
+set -o pipefail
+earlier=/path/to/older/history.dump
+recover_plays() {
+  docker compose exec -T db pg_restore --data-only -t plays -f - < "$earlier" |
+    docker compose run --rm --no-deps -T -v "$PWD/scripts:/tools:ro" web node /tools/export-history.mjs |
+    docker compose exec -T web node server/recover.mjs "$@"
+}
+recover_plays
+```
+
+The preview shows the selected, missing and inserted counts. Inserted must be zero. Confirm the missing count is plausible, including any plays you intentionally deleted in Roon. To retain those plays in Wrapped, run `recover_plays --apply NUMBER` in the same shell, replacing `NUMBER` with that exact positive count. A different count cancels the transaction. Run `recover_plays` again and check for zero missing. Refresh the dashboard after 15 seconds.
+
+The tool matches saved IDs first. For changed track IDs it pairs plays one to one by profile scope, exact end time and recorded duration. Those fields cannot distinguish two different songs that finished simultaneously with the same duration. A different end time or missing duration can prevent a match. Unknown profile scopes stop recovery.
 
 ### Restore on a fresh host
 

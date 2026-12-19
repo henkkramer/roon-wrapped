@@ -1,3 +1,4 @@
+import { lockHistory, preserveProfile } from "../server/archive.mjs";
 import { pool, getMeta, putMeta } from "../server/db.mjs";
 import { readLoom, digest, normalizeLoom } from "./loom.mjs";
 const pageSize = 100;
@@ -128,12 +129,17 @@ export async function importSource(
     if (delta) {
       await verifyHead();
       await client.query("BEGIN");
+      await lockHistory(client);
       const inserted = await client.query(
         "INSERT INTO plays SELECT x->>'id', x FROM jsonb_array_elements($1::jsonb) x ON CONFLICT(id) DO NOTHING",
         [JSON.stringify(delta)],
       );
       appended = inserted.rowCount === delta.length;
       if (!appended) await client.query("ROLLBACK");
+      else {
+        checkSync(shouldYield);
+        await preserveProfile(client, scope, delta);
+      }
     }
     if (!appended) {
       let offset = 0,
@@ -187,12 +193,14 @@ export async function importSource(
       await verifyHead();
       checkSync(shouldYield);
       await client.query("BEGIN");
+      await lockHistory(client);
       const staged = await client.query(
         "SELECT count(*)::int AS n FROM import_stage WHERE scope=$1",
         [scope],
       );
       if (staged.rows[0].n !== source.total)
         throw Error("Incomplete staged history");
+      await preserveProfile(client, scope);
       await client.query("DELETE FROM plays WHERE body->>'sourceScope'=$1", [
         scope,
       ]);
