@@ -133,7 +133,7 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 **When do you tune in?** Compare hours of the day by time and play count.
 
-![Listening time by month and hour, with noon at the top and midnight at the bottom](docs/wheels-demo.png)
+![Listening time by month and hour, with 16:00 at the top and 04:00 at the bottom](docs/wheels-demo.png)
 
 **What comes after Indie?** Follow the ribbons between consecutive songs in the same session.
 

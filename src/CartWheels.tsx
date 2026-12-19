@@ -220,7 +220,7 @@ function CartWheel({
                     },
                   })}
                 />
-                {(!mini || !clock || i % 3 === 0) && (
+                {(!mini || !clock || mid % 45 === 0) && (
                   <text
                     x={x}
                     y={y}

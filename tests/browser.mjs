@@ -175,6 +175,10 @@ try {
   await top.first().waitFor();
   const miniatures = page.locator(".cart-preview");
   assert.equal(await miniatures.count(), 3);
+  assert.deepEqual(
+    await miniatures.nth(2).locator(".cart-sector text").allTextContents(),
+    ["01", "04", "07", "10", "13", "16", "19", "22"],
+  );
   await page.setViewportSize({ width: 320, height: 780 });
   await page.evaluate(() => document.fonts.ready);
   assert.ok(
@@ -203,8 +207,8 @@ try {
   const panel = page.locator(".cart-panel");
   assert.equal(await panel.locator("#tune-in .cart-label").count(), 24);
   for (const [hour, y] of [
-    [0, 152],
-    [12, -152],
+    [4, 152],
+    [16, -152],
   ]) {
     const sector = panel.locator("#tune-in .cart-sector").nth(hour);
     const text = sector.locator("text").first();
