@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { Filters, ListeningStats } from "./model";
 import { arc, point, number, time } from "./radial";
+import { count, elapsed } from "./format";
 import { formatDate, timeZone } from "./timezone";
 import "./patterns.css";
 
@@ -20,6 +21,10 @@ type Daily = {
   b: Stat;
   added: number;
   removed: number;
+  before: string;
+  after: string;
+  incoming: Key;
+  out: Key;
 };
 type Mover = { artist: string; before: number; after: number; evidence: Key };
 type Shift = {
@@ -40,6 +45,9 @@ type Album = {
   kind: string;
   early: number;
   late: number;
+  active: number;
+  firstDay: number;
+  returned: number | null;
   curve: number[];
   evidence: Key;
 };
@@ -60,6 +68,7 @@ type Side = {
   seconds: number;
   n: number;
   partial: boolean;
+  covered: boolean;
   evidence: Key;
 };
 type Totals = { listener: number; union: number };
@@ -70,12 +79,13 @@ type Repeats = {
   label: string;
   n: number;
   median: number | null;
-  bins: Sample[];
+  bins: (Sample & { outside: number })[];
 };
 type Period = {
   label: string;
   total: number;
   cumulative: number;
+  before: number;
   count: number;
   artists: number;
   evidence: Key;
@@ -83,8 +93,19 @@ type Period = {
 type PageInfo = { page: number; total: number; pages: number; search: string };
 type Page<T> = PageInfo & { items: T[] };
 type Reports = {
-  week: { weeks: number; slots: (Stat & { weeks: number })[] };
+  week: { weeks: number; slots: (Stat & { weeks: number; starts: number })[] };
   owl: {
+    night: number;
+    profiles: {
+      profile: string;
+      months: {
+        label: string;
+        total: number;
+        seconds: number;
+        share: number;
+        evidence: Key;
+      }[];
+    }[];
     months: { label: string; splits: ((Stat & { q: number[] }) | null)[] }[];
   };
   midnight: Page<Daily> & {
@@ -92,8 +113,18 @@ type Reports = {
     peaks: (Daily | null)[];
     busiest: (Daily | null)[];
   };
-  flow: { source: string; sources: string[]; total: number; links: Link[] };
-  discovery: { hours: { fresh: Stat; known: Stat }[]; excluded: number };
+  flow: {
+    requested: string;
+    source: string;
+    sources: string[];
+    total: number;
+    links: Link[];
+  };
+  discovery: {
+    household: boolean;
+    hours: { fresh: Stat; known: Stat }[];
+    excluded: number;
+  };
   shifts: Page<Shift>;
   affinity: Page<Album> & {
     partial: boolean;
@@ -106,7 +137,13 @@ type Reports = {
     comparisons: Comparison[];
     covered: boolean;
   };
-  growth: { sides: Side[]; length: number; all: boolean; parts: number[] };
+  growth: {
+    equal: boolean;
+    sides: Side[];
+    length: number;
+    all: boolean;
+    parts: number[];
+  };
   parallel: Totals & {
     dates: string[];
     day?: Totals & { label: string };
@@ -123,6 +160,9 @@ type Reports = {
     tied: number;
     overall: Milestone[];
     longest: {
+      finalTrack: string;
+      end: string;
+      next: { gap: number; measured: boolean } | null;
       start: string;
       profile: string;
       seconds: number;
@@ -132,6 +172,7 @@ type Reports = {
   };
   gaps: Page<Repeats> & { dimension: string; overall: Repeats };
   rotation: {
+    excluded: number;
     threshold: number;
     months: Period[];
     selected?: string;
@@ -144,6 +185,7 @@ type Reports = {
     bands: { seconds: number; evidence: Key }[][];
   };
   eras: {
+    undated: Key;
     years: boolean;
     columns: number[];
     entries: { label: string; total: Stat; cells: Stat[] }[];
@@ -157,6 +199,7 @@ type Props = {
   data: Report;
   options: Filters;
   setOptions: Update;
+  change: Update;
   inspect: (key: string) => void;
 };
 
@@ -167,9 +210,9 @@ const topics = {
     "Each spoke is an hour of the week. Height shows measured listening time. The inner ring lights up with the number of different weeks you returned.",
   ],
   owl: [
-    "First sessions",
-    "When did I become a night owl?",
-    "Track the first measured session start each day. The line follows the median local start time and the ribbon covers the middle half of active days.",
+    "Night listening",
+    "How much do we listen at night?",
+    "Night listening counts measured time from the hour you choose until 04:00. Each profile has its own monthly share. First starts use a 04:00 day boundary so neighbouring times around midnight stay together.",
   ],
   midnight: [
     "Day boundary",
@@ -178,7 +221,7 @@ const topics = {
   ],
   flow: [
     "Genre paths",
-    "Where does jazz lead?",
+    "What usually plays next?",
     "Follow the primary genre from one song to the very next in a session. Choose any starting genre to explore its usual destinations.",
   ],
   discovery: [
@@ -188,7 +231,7 @@ const topics = {
   ],
   shifts: [
     "Turning points",
-    "The week everything changed",
+    "Which artists changed your routine?",
     "Compare each full week’s artist mix with its previous eight weeks. The score is the total share of plays gained by rising artists. See how many weeks they held at least half that gain.",
   ],
   affinity: [
@@ -198,7 +241,7 @@ const topics = {
   ],
   unusual: [
     "Unusual days",
-    "A very unusual Tuesday",
+    "What was unusual about this day?",
     "Compare a listening date with the previous twelve matching weekdays. See how time by hour, primary genre and typical session length differs from your routine.",
   ],
   growth: [
@@ -213,7 +256,7 @@ const topics = {
   ],
   lasting: [
     "Session starters",
-    "What keeps a session going?",
+    "Which opening artists were followed by longer sessions?",
     "See how long you kept listening, then compare the artists, albums or genres that opened each session. Every session counts at each milestone it reached.",
   ],
   gaps: [
@@ -228,7 +271,7 @@ const topics = {
   ],
   evening: [
     "Session shape",
-    "The shape of an evening",
+    "How do longer sessions unfold?",
     "Align sessions of at least three tracks and 30 measured minutes. Each column covers one fifth of the session, from the first song to the closing stretch.",
   ],
   eras: [
@@ -260,7 +303,7 @@ const color = (n: number) => palette[n % palette.length];
 const two = (n: number) => String(n).padStart(2, "0");
 const hour = (h: number) => two(h) + ":00";
 const stamp = (m: number) =>
-  two(Math.floor(Math.round(m) / 60)) + ":" + two(Math.round(m) % 60);
+  two(Math.floor(Math.round(m) / 60) % 24) + ":" + two(Math.round(m) % 60);
 const percent = (f: number) => Number((100 * f).toFixed(1)) + "%";
 const mean = (s: number, n: number) => (n ? Number((s / n).toFixed(1)) : "—");
 const duration = (x: Stat) =>
@@ -283,8 +326,9 @@ const clock = new Intl.DateTimeFormat("en-GB", {
 });
 const Context = React.createContext<{
   update: Update;
+  change: Update;
   inspect: Props["inspect"];
-}>({ update: () => {}, inspect: () => {} });
+}>({ update: () => {}, change: () => {}, inspect: () => {} });
 function Proof({
   id,
   children,
@@ -472,133 +516,197 @@ function Week({ slots, weeks }: Reports["week"]) {
   const label = (n: number) => weekday[Math.floor(n / 24)] + " " + hour(n % 24);
   const step = 360 / 168;
   return (
-    <div className="pa-wheel pa-ink">
-      <svg
-        viewBox="-250 -250 500 500"
-        aria-label="Weekly listening wheel"
-        role="img"
-      >
-        {[138, 178, 218].map((r) => (
-          <circle
-            key={r}
-            r={r}
-            fill="none"
-            stroke="#fff3"
-            strokeDasharray="1 4"
-          />
-        ))}
-        {slots.map((s, n) => {
-          const angle = n * step,
-            c = color(Math.floor(n / 24)),
-            share = s.seconds / max;
-          return (
-            <g key={n} onClick={() => pick(n)}>
-              <title>
-                {label(n)} · {duration(s)} · {s.weeks} weeks
-              </title>
-              <path
-                d={arc(angle + 0.1, angle + step - 0.1, 119, 132)}
-                fill={c}
-                opacity={s.weeks ? 0.2 + (0.8 * s.weeks) / (weeks || 1) : 0.05}
-              />
-              <path
-                d={arc(angle + 0.1, angle + step - 0.1, 138, 139 + share * 79)}
-                fill={c}
-                opacity={share ? 1 : 0.3}
-              />
-              <path
-                d={arc(angle, angle + step, 114, 221)}
-                fill={i === n ? "#fff3" : "transparent"}
-                stroke={i === n ? "#fff" : "none"}
-              />
-            </g>
-          );
-        })}
-        {weekday.map((name, n) => {
-          const [x, y] = point((n * 24 + 12) * step, 232);
-          return (
-            <text key={name} x={x} y={y + 4} fill={color(n)}>
-              {name}
-            </text>
-          );
-        })}
-        <text y={-30}>{label(i)}</text>
-        <text className="pa-big" y={8}>
-          {duration(chosen)}
-        </text>
-        <text y={36}>{plays(chosen.plays)}</text>
-      </svg>
-      <div className="pa-readout">
-        <div className="eyebrow">Explore an hour</div>
-        <div className="pa-tools">
-          <Choice
-            label="Day"
-            choices={weekday.map((v, k) => [String(k), v])}
-            value={String(day)}
-            change={(v) => pick(Number(v) * 24 + (i % 24))}
-          />
-          <Choice
-            label="Hour"
-            value={String(i % 24)}
-            choices={slots.slice(0, 24).map((_, k) => [String(k), hour(k)])}
-            change={(v) => pick(day * 24 + Number(v))}
-          />
-        </div>
-        <h3>
-          {chosen.weeks} of {weeks} active weeks
-        </h3>
-        <Meter share={chosen.weeks / (weeks || 1)} tone={day} />
-        <p>
-          {chosen.weeks
-            ? time(chosen.seconds / chosen.weeks) +
-              " per week with a play at this hour."
-            : "No visits to this hour yet."}
-        </p>
-        <Proof id={chosen.evidence}>
-          {plays(chosen.plays)} · {duration(chosen)}
-        </Proof>
-        <div className="pa-mini">
-          {slots.slice(24 * day, 24 * day + 24).map((s, k) => (
-            <button
-              key={k}
-              aria-label={label(day * 24 + k)}
-              aria-pressed={k === i % 24}
-              onClick={() => pick(day * 24 + k)}
-            >
-              <i
-                style={{
-                  height: percent(s.seconds / max),
-                  background: color(day),
-                }}
-              />
-            </button>
+    <>
+      <p className="pa-answer">
+        {weeks
+          ? label(i) +
+            " · " +
+            duration(chosen) +
+            " of listening in " +
+            chosen.weeks +
+            " of " +
+            count(weeks, "active week") +
+            "."
+          : "No listening recorded in these dates."}
+      </p>
+      <div className="pa-wheel pa-ink">
+        <svg
+          viewBox="-250 -250 500 500"
+          aria-label="Weekly listening wheel"
+          role="img"
+        >
+          {[138, 178, 218].map((r) => (
+            <circle
+              key={r}
+              r={r}
+              fill="none"
+              stroke="#fff3"
+              strokeDasharray="1 4"
+            />
           ))}
-        </div>
-        <div className="pa-between">
-          <span>00</span>
-          <span>06</span>
-          <span>12</span>
-          <span>18</span>
-          <span>24</span>
+          {slots.map((s, n) => {
+            const angle = n * step,
+              c = color(Math.floor(n / 24)),
+              share = s.seconds / max;
+            return (
+              <g key={n} onClick={() => pick(n)}>
+                <title>
+                  {label(n)} · {duration(s)} · {s.weeks} weeks
+                </title>
+                <path
+                  d={arc(angle + 0.1, angle + step - 0.1, 119, 132)}
+                  fill={c}
+                  opacity={
+                    s.weeks ? 0.2 + (0.8 * s.weeks) / (weeks || 1) : 0.05
+                  }
+                />
+                <path
+                  d={arc(
+                    angle + 0.1,
+                    angle + step - 0.1,
+                    138,
+                    139 + share * 79,
+                  )}
+                  fill={c}
+                  opacity={share ? 1 : 0.3}
+                />
+                <path
+                  d={arc(angle, angle + step, 114, 221)}
+                  fill={i === n ? "#fff3" : "transparent"}
+                  stroke={i === n ? "#fff" : "none"}
+                />
+              </g>
+            );
+          })}
+          {weekday.map((name, n) => {
+            const [x, y] = point((n * 24 + 12) * step, 232);
+            return (
+              <text key={name} x={x} y={y + 4} fill={color(n)}>
+                {name}
+              </text>
+            );
+          })}
+          <text y={-30}>{label(i)}</text>
+          <text className="pa-big" y={8}>
+            {duration(chosen)}
+          </text>
+          <text y={36}>{count(chosen.starts, "start")}</text>
+        </svg>
+        <div className="pa-readout">
+          <div className="eyebrow">Explore an hour</div>
+          <div className="pa-tools">
+            <Choice
+              label="Day"
+              choices={weekday.map((v, k) => [String(k), v])}
+              value={String(day)}
+              change={(v) => pick(Number(v) * 24 + (i % 24))}
+            />
+            <Choice
+              label="Hour"
+              value={String(i % 24)}
+              choices={slots.slice(0, 24).map((_, k) => [String(k), hour(k)])}
+              change={(v) => pick(day * 24 + Number(v))}
+            />
+          </div>
+          <h3>
+            {chosen.weeks} of {weeks} active weeks
+          </h3>
+          <Meter share={chosen.weeks / (weeks || 1)} tone={day} />
+          <p>
+            {chosen.weeks
+              ? time(chosen.seconds / chosen.weeks) +
+                " per active week at this hour."
+              : "No visits to this hour yet."}
+          </p>
+          <Proof id={chosen.evidence}>
+            {count(chosen.plays, "contributing track")} · {duration(chosen)}
+          </Proof>
+          <div className="pa-mini">
+            {slots.slice(24 * day, 24 * day + 24).map((s, k) => (
+              <button
+                key={k}
+                aria-label={label(day * 24 + k)}
+                aria-pressed={k === i % 24}
+                onClick={() => pick(day * 24 + k)}
+              >
+                <i
+                  style={{
+                    height: percent(s.seconds / max),
+                    background: color(day),
+                  }}
+                />
+              </button>
+            ))}
+          </div>
+          <div className="pa-between">
+            <span>00</span>
+            <span>06</span>
+            <span>12</span>
+            <span>18</span>
+            <span>24</span>
+          </div>
         </div>
       </div>
-    </div>
+      <small>
+        Time is split at the hour. A song can start in one hour and contribute
+        time to the next.
+      </small>
+    </>
   );
 }
 
-function Owl({ months }: Reports["owl"]) {
-  const { inspect } = React.useContext(Context);
+function Owl({ months, night, profiles }: Reports["owl"]) {
+  const { inspect, update } = React.useContext(Context);
   const [index, pick] = useState(0);
   const w = months.length * 74,
     x = (i: number) => i * 74 + 52,
-    y = (m: number) => 246 - m / 6;
-  if (!months.length)
-    return <Empty>No measured sessions opened in this selection.</Empty>;
+    y = (m: number) => 246 - (m - 240) / 6;
+  if (!profiles.length)
+    return <Empty>No measured listening in this selection.</Empty>;
   const points = months.flatMap((m, i) =>
     m.splits[index] ? [{ ...m.splits[index], i, label: m.label }] : [],
   );
   return (
     <>
+      <p className="pa-answer">
+        {profiles.map((p) => {
+          const late = sum(p.months.map((m) => m.seconds)),
+            total = sum(p.months.map((m) => m.total));
+          return (
+            <span key={p.profile}>
+              {p.profile} spent {time(late)} of {time(total)} listening between{" "}
+              {hour(night)} and 04:00 ({percent(late / total)}).{" "}
+            </span>
+          );
+        })}
+      </p>
+      <Choice
+        label="Night starts at"
+        choices={[18, 19, 20, 21, 22, 23].map((h) => [String(h), hour(h)])}
+        value={String(night)}
+        change={(night) => update({ night })}
+      />
+      <div className="pa-grid">
+        {profiles.map((p) => (
+          <div key={p.profile} className="pa-card">
+            <strong>{p.profile} · share of time at night</strong>
+            {p.months.map((m) => (
+              <div key={m.label}>
+                <Proof id={m.evidence}>
+                  {monthName(m.label)} · {percent(m.share)} · {time(m.seconds)}{" "}
+                  of {time(m.total)}
+                </Proof>
+                <Meter share={m.share} />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <h3>When does the first music of the day start?</h3>
+      <p>
+        Each day starts at 04:00. The line shows the middle start time across
+        the selected profiles. Shading covers the middle half of active days.
+      </p>
       <Switch
         labels={["All days", "Weekdays", "Weekends"]}
         index={index}
@@ -617,11 +725,11 @@ function Owl({ months }: Reports["owl"]) {
               role="img"
               aria-label="Median start time with 25th to 75th percentiles"
             >
-              {[0, 6, 12, 18, 24].map((h) => (
+              {[4, 10, 16, 22, 28].map((h) => (
                 <g key={h}>
                   <path stroke="#fff3" d={"M40 " + y(h * 60) + "h" + w} />
                   <text x={16} y={y(h * 60) + 6}>
-                    {two(h)}
+                    {two(h % 24)}
                   </text>
                 </g>
               ))}
@@ -658,7 +766,7 @@ function Owl({ months }: Reports["owl"]) {
                     {stamp(q[1])}
                   </text>
                   <text x={x(i)} y={274}>
-                    {label}
+                    {monthName(label)}
                   </text>
                 </g>
               ))}
@@ -687,8 +795,22 @@ function Midnight(data: Reports["midnight"]) {
   const { update } = React.useContext(Context);
   const times = ["Midnight", hour(data.cut)];
   const [mode, pick] = useState(0);
+  const [before, after] = mode ? data.busiest : data.peaks;
   return (
     <>
+      {before && after && (
+        <p className="pa-answer">
+          Moving the cutoff to {hour(data.cut)}{" "}
+          {before.label === after.label
+            ? "keeps " + formatDate(before.label) + " in first place."
+            : "moves first place from " +
+              formatDate(before.label) +
+              " to " +
+              formatDate(after.label) +
+              "."}{" "}
+          This preview only changes this chart.
+        </p>
+      )}
       <Choice
         label="New day starts at"
         value={String(data.cut)}
@@ -696,7 +818,7 @@ function Midnight(data: Reports["midnight"]) {
         change={(cut) => update({ cut })}
       />
       <Switch
-        labels={["Longest day", "Most plays"]}
+        labels={["Most listening time", "Most plays"]}
         index={mode}
         onChange={pick}
       />
@@ -706,7 +828,7 @@ function Midnight(data: Reports["midnight"]) {
           return (
             <div key={i} className="pa-card">
               <small>
-                {mode ? "Most plays" : "Longest day"} · {times[i]}
+                {mode ? "Most plays" : "Most listening time"} · {times[i]}
               </small>
               <h3>{peak ? formatDate(peak.label) : "—"}</h3>
               {stats && (
@@ -732,16 +854,25 @@ function Midnight(data: Reports["midnight"]) {
               {duration(d.b)} · {plays(d.b.plays)}
             </Proof>
           </div>
-          <span>
-            {d.added} in · {d.removed} out
-          </span>
+          <div className="pa-tools">
+            {d.added > 0 && (
+              <Proof id={d.incoming}>
+                {plays(d.added)} moved here from {formatDate(d.after)}
+              </Proof>
+            )}
+            {d.removed > 0 && (
+              <Proof id={d.out}>
+                {plays(d.removed)} moved to {formatDate(d.before)}
+              </Proof>
+            )}
+          </div>
         </div>
       ))}
     </>
   );
 }
 
-function Flow({ source, sources, total, links }: Reports["flow"]) {
+function Flow({ source, sources, total, links, requested }: Reports["flow"]) {
   const { update } = React.useContext(Context);
   const [mode, pick] = useState(0),
     [choice, choose] = useState(0);
@@ -751,12 +882,21 @@ function Flow({ source, sources, total, links }: Reports["flow"]) {
     .sort((a, b) => score(b) - score(a) || b.count - a.count)
     .slice(0, 12);
   const selected = sorted[choice] ?? sorted[0];
-  if (!total)
+  if (!selected)
     return (
-      <Empty>
-        Try a period with more consecutive, tagged tracks. Both neighbors must
-        match the filters.
-      </Empty>
+      <>
+        <Empty>
+          No consecutive tagged songs{source ? " starting with " + source : ""}{" "}
+          in these sessions.
+        </Empty>
+        {total > 0 && (
+          <div className="pa-tools">
+            <button onClick={() => update({ source: "all" })}>
+              Explore all starting genres
+            </button>
+          </div>
+        )}
+      </>
     );
   const headings = (side: "from" | "to") =>
     Array.from(new Set(sorted.map((l) => l[side])));
@@ -808,6 +948,16 @@ function Flow({ source, sources, total, links }: Reports["flow"]) {
     b = nodes(right, "to", 1);
   return (
     <>
+      <p className="pa-answer">
+        {selected.to} followed {selected.from} {count(selected.count, "time")}{" "}
+        in the same session.
+      </p>
+      {requested && (
+        <p>
+          Your genre filter sets the initial starting genre. The next song can
+          be from any genre.
+        </p>
+      )}
       <div className="pa-tools">
         <Choice
           label="Starting genre"
@@ -818,7 +968,7 @@ function Flow({ source, sources, total, links }: Reports["flow"]) {
           ]}
           change={(source) => {
             choose(0);
-            update({ source });
+            update({ source: source || "all" });
           }}
         />
         <Switch
@@ -881,21 +1031,46 @@ function Flow({ source, sources, total, links }: Reports["flow"]) {
   );
 }
 
-function Discovery({ hours, excluded }: Reports["discovery"]) {
+function Discovery({ hours, excluded, household }: Reports["discovery"]) {
   const total = (i: number) => hours[i].fresh.plays + hours[i].known.plays;
   const ratio = (i: number) => hours[i].fresh.plays / (total(i) || 1);
   const [display, toggle] = useState(0);
   const max = Math.max(...hours.map((_, i) => ratio(i)));
-  const [index, pick] = useState(() =>
-    hours.reduce(
-      (best, _, i) =>
-        ratio(i) > ratio(best) || (!total(best) && total(i)) ? i : best,
-      0,
-    ),
+  const peak = hours.reduce(
+    (best, row, i) =>
+      row.fresh.plays > hours[best].fresh.plays || (!total(best) && total(i))
+        ? i
+        : best,
+    0,
   );
+  const [index, pick] = useState(peak);
+  const { change } = React.useContext(Context);
   const { fresh, known } = hours[index];
   return (
     <>
+      <p className="pa-answer">
+        {max
+          ? "Your busiest hour for discoveries started at " +
+            hour(peak) +
+            ". " +
+            count(hours[peak].fresh.plays, "artist") +
+            " appeared for the first time in " +
+            (household ? "your household’s" : "this profile’s") +
+            " saved history."
+          : hours.some((_, i) => total(i))
+            ? "Every named artist in this selection already appears in " +
+              (household ? "your household’s" : "this profile’s") +
+              " earlier history."
+            : "There are no named artists in this selection."}
+      </p>
+      {!max && (
+        <div className="pa-tools">
+          <button onClick={() => change(allYears)}>
+            Check all listening years
+          </button>
+          {household && <span>Or choose one listener.</span>}
+        </div>
+      )}
       <Switch
         labels={["First plays", "First and returning"]}
         index={display}
@@ -903,7 +1078,7 @@ function Discovery({ hours, excluded }: Reports["discovery"]) {
       />
       <div className="pa-ink">
         <div className="pa-between">
-          <span>First plays · {percent(display ? 1 : max)} scale</span>
+          <span>First plays · {percent(display ? 1 : max || 1)} scale</span>
           <strong>
             {hour(index)} · {total(index) ? percent(ratio(index)) : "—"}
           </strong>
@@ -960,13 +1135,26 @@ function Discovery({ hours, excluded }: Reports["discovery"]) {
 }
 
 function Shifts(data: Reports["shifts"]) {
+  const change = data.items[0],
+    artist = change?.up[0];
   return (
     <>
-      <p>
-        Weeks with sustained changes come first. Each needs four plays and a
-        baseline of 16 plays in at least four of the preceding eight weeks.
-        Missing or sparse weeks end a run.
-      </p>
+      {artist && (
+        <p className="pa-answer">
+          In the week of {formatDate(change.label)}, {artist.artist} rose from{" "}
+          {percent(artist.before)} of plays over the previous eight weeks to{" "}
+          {percent(artist.after)}.
+        </p>
+      )}
+      <details className="pa-method">
+        <summary>How we rank changes</summary>
+        <p>
+          Weeks with sustained changes come first. Each needs four plays and a
+          baseline of 16 plays in at least four of the preceding eight weeks.
+          Missing or sparse weeks end a run. The score adds up the gains in play
+          share across rising artists.
+        </p>
+      </details>
       <PageBar info={data} filter="Find a Monday" />
       {!data.total && (
         <Empty>
@@ -982,8 +1170,10 @@ function Shifts(data: Reports["shifts"]) {
             <Meter share={s.distance} tone={s.run > 1 ? 1 : 2} />
           </summary>
           <div className="pa-tools">
-            <Proof id={s.a.evidence}>Baseline · {plays(s.a.plays)}</Proof>
-            <Proof id={s.b.evidence}>Change · {plays(s.b.plays)}</Proof>
+            <Proof id={s.a.evidence}>
+              Previous eight weeks · {plays(s.a.plays)}
+            </Proof>
+            <Proof id={s.b.evidence}>This week · {plays(s.b.plays)}</Proof>
             {s.sustained && <Proof id={s.sustained}>Following weeks</Proof>}
           </div>
           <div className="pa-grid">
@@ -1004,11 +1194,27 @@ function Shifts(data: Reports["shifts"]) {
   );
 }
 
+function returnVisit(x: Album) {
+  return x.returned === null
+    ? plays(x.firstDay) +
+        " on day one. No return on a later date " +
+        (x.kind === "In progress" ? "yet." : "in 90 days.")
+    : "You returned " +
+        count(x.returned, "day") +
+        " later and listened on " +
+        count(x.active, "date") +
+        " in total.";
+}
 function Affinity(data: Reports["affinity"]) {
   const { update } = React.useContext(Context);
   const max = Math.max(1, ...data.items.map((x) => x.curve.at(-1)!));
   return (
     <>
+      {data.items[0] && (
+        <p className="pa-answer">
+          {data.items[0].label} · {returnVisit(data.items[0])}
+        </p>
+      )}
       <Switch
         labels={[
           "Complete · " + data.complete,
@@ -1030,6 +1236,7 @@ function Affinity(data: Reports["affinity"]) {
               {formatDate(x.start)} · {x.kind}
             </small>
             <strong>{x.label}</strong>
+            <p>{returnVisit(x)}</p>
             <svg
               role="img"
               aria-label={"Cumulative plays over " + x.age + " days"}
@@ -1066,7 +1273,9 @@ function Affinity(data: Reports["affinity"]) {
         ))}
       </div>
       <small>
-        Equal scale within this page. Instant favorites have at least three
+        The first 90 days start on the first saved play and can extend beyond
+        your dates. Favorites and slow burners need three listening dates.
+        Instant favorites have a return within a week and at least three
         first-week plays accounting for half or more of their total. Slow
         burners get at least three plays after day 30 and more than twice their
         first month’s count.
@@ -1079,8 +1288,17 @@ function Unusual({ dates, date, comparisons, covered }: Reports["unusual"]) {
   const [show, pick] = useState(0);
   const outliers = comparisons.filter((x) => x.exceptional);
   const list = show ? comparisons : outliers;
+  const lead = list[0];
   return (
     <>
+      {lead && date && (
+        <p className="pa-answer">
+          {formatDate(date)} · {lead.label} was {time(lead.today)}, compared
+          with an average of {time(lead.avg)} over{" "}
+          {count(lead.n, "earlier date")}.
+        </p>
+      )}
+      <small>Only completed dates are compared.</small>
       {date && <Dates dates={dates} date={date} />}
       {!covered ? (
         <Empty>
@@ -1130,18 +1348,56 @@ function Unusual({ dates, date, comparisons, covered }: Reports["unusual"]) {
   );
 }
 
-function Growth({ all, sides, parts, length }: Reports["growth"]) {
+function Growth({ all, sides, parts, equal }: Reports["growth"]) {
+  const { update, change } = React.useContext(Context);
   if (!sides.length) return <Empty>Choose at least two days to compare.</Empty>;
   const [a, b] = sides,
     max = Math.max(1, ...parts.map(Math.abs));
   return (
     <>
+      {parts.length ? (
+        <p className="pa-answer">
+          {a.active === b.active
+            ? "Both periods had " + count(a.active, "listening day") + "."
+            : "You listened on " +
+              count(
+                Math.abs(b.active - a.active),
+                b.active > a.active ? "more day" : "fewer day",
+              ) +
+              " in the later period."}{" "}
+          {a.n > 0 &&
+            b.n > 0 &&
+            "Your average session went from " +
+              time(a.seconds / a.n) +
+              " to " +
+              time(b.seconds / b.n) +
+              "."}
+        </p>
+      ) : (
+        <>
+          <Empty>
+            There’s no earlier history for this comparison. Try splitting all
+            saved history into two halves.
+          </Empty>
+          <div className="pa-tools">
+            <button onClick={() => change(allYears)}>Compare all years</button>
+          </div>
+        </>
+      )}
+      {!all && (
+        <Switch
+          labels={["Match Compare & explore", "Previous equal span"]}
+          index={Number(equal)}
+          onChange={(i) => update({ baseline: i ? "equal" : "" })}
+        />
+      )}
       <p>
         {all
           ? "Two equal halves of recorded history, dropping the earliest date when needed."
-          : "This selection and the equally long period immediately before it."}{" "}
-        {length} days per side. Full measured sessions count on their opening
-        date.
+          : equal
+            ? "The same number of days immediately before your selection."
+            : "The default comparison uses last year, last month or an equally long earlier period."}{" "}
+        Whole sessions count on their opening date.
       </p>
       <div className="pa-grid">
         {sides.map((x) => (
@@ -1149,50 +1405,63 @@ function Growth({ all, sides, parts, length }: Reports["growth"]) {
             <strong>
               {formatDate(x.start)} – {formatDate(x.end)}
             </strong>
-            <h3>{time(x.seconds)}</h3>
-            <small>
-              {x.active} active days · {mean(x.n, x.active)} sessions a day ·{" "}
-              {x.n ? time(x.seconds / x.n) : "—"} per session
-            </small>
+            <h3>{x.covered ? time(x.seconds) : "Unavailable"}</h3>
+            {x.covered && (
+              <small>
+                {x.active} active days · {mean(x.n, x.active)} sessions a day ·{" "}
+                {x.n ? time(x.seconds / x.n) : "—"} per session
+              </small>
+            )}
             {x.partial && <small>Period starts before recorded history.</small>}
-            <Proof id={x.evidence}>{number(x.n)} sessions</Proof>
+            {x.covered && <Proof id={x.evidence}>{sessions(x.n)}</Proof>}
           </div>
         ))}
       </div>
-      <div className="pa-ink">
-        <div className="pa-between">
-          <b>
-            {a.partial || b.partial
-              ? "Recorded change · partial coverage"
-              : "Total change"}
-          </b>
-          <h3>{delta(b.seconds - a.seconds)}</h3>
-        </div>
-        {parts.map((n, i) => (
-          <div key={i} className="pa-effect">
+      {parts.length > 0 && (
+        <>
+          {" "}
+          <div className="pa-ink">
             <div className="pa-between">
-              <span>
-                {["Active days", "Sessions per day", "Minutes per session"][i]}
-              </span>
-              <strong>{delta(n)}</strong>
+              <b>
+                {a.partial || b.partial
+                  ? "Recorded change · partial coverage"
+                  : "Total change"}
+              </b>
+              <h3>{delta(b.seconds - a.seconds)}</h3>
             </div>
-            <div>
-              <i
-                style={{
-                  background: color(n >= 0 ? 1 : 0),
-                  width: percent(Math.abs(n) / max / 2),
-                  left: percent(0.5 + Math.min(n, 0) / max / 2),
-                }}
-              />
-            </div>
+            {parts.map((n, i) => (
+              <div key={i} className="pa-effect">
+                <div className="pa-between">
+                  <span>
+                    {
+                      [
+                        "Active days",
+                        "Sessions per day",
+                        "Minutes per session",
+                      ][i]
+                    }
+                  </span>
+                  <strong>{delta(n)}</strong>
+                </div>
+                <div>
+                  <i
+                    style={{
+                      background: color(n >= 0 ? 1 : 0),
+                      width: percent(Math.abs(n) / max / 2),
+                      left: percent(0.5 + Math.min(n, 0) / max / 2),
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <small>
-        The order above determines how shared effects are attributed. If one
-        period has no measured sessions, all change goes to active days. Missing
-        history can look like silence.
-      </small>
+          <small>
+            The order above determines how shared effects are attributed. If one
+            period has no measured sessions, all change goes to active days.
+            Missing history can look like silence.
+          </small>
+        </>
+      )}
     </>
   );
 }
@@ -1215,9 +1484,18 @@ function Parallel({
   const active = lines.find((line) => line.bars.includes(bar))!;
   return (
     <>
+      <p className="pa-answer">
+        Music played for {time(union)}. Adding time for each profile gives{" "}
+        {time(listener)}.
+      </p>
+      <p>
+        When two profiles play together for ten minutes, that adds up to 20
+        profile minutes and ten minutes with music playing. Profiles don’t tell
+        us who was in the room.
+      </p>
       <div className="pa-grid">
         <div className="pa-card">
-          <small>Summed listener time</small>
+          <small>Time across profiles</small>
           <h3>{time(listener)}</h3>
         </div>
         <div className="pa-card">
@@ -1227,7 +1505,8 @@ function Parallel({
       </div>
       <div className="pa-tools">
         <Proof id={evidence}>
-          All timed plays · {time(listener - union)} extra listener time
+          All timed plays · {time(listener - union)} counted across overlapping
+          profiles
         </Proof>
       </div>
       <Dates date={day.label} dates={dates} />
@@ -1264,7 +1543,11 @@ function Parallel({
             value={String(bars.indexOf(bar))}
             choices={bars.map((b, i) => [
               String(i),
-              clock.format(b.start) + " – " + clock.format(b.end),
+              lines.find((l) => l.bars.includes(b))!.profile +
+                " · " +
+                clock.format(b.start) +
+                " – " +
+                clock.format(b.end),
             ])}
             change={(v) => pick(Number(v))}
           />
@@ -1280,9 +1563,10 @@ function Parallel({
         </p>
       </div>
       <small>
-        Starts on this date, including tails past midnight. Totals above merge
-        across dates too. Extra listener time counts each additional profile
-        while music overlaps.
+        Timelines include the part of each track heard on this date. Tracks
+        spanning midnight appear on both dates. Overlapping rooms within a
+        profile count once. Play details show the time inside the selected
+        dates.
       </small>
     </>
   );
@@ -1304,6 +1588,20 @@ function Lasting(data: Reports["lasting"]) {
   const seconds = Math.floor(longest.seconds % 60);
   return (
     <>
+      <p className="pa-answer">
+        {number(overall.find((s) => s.minutes === 30)!.n)} of {sessions(total)}{" "}
+        reached 30 minutes. The longest lasted {elapsed(longest.seconds)}.
+      </p>
+      <p>
+        The last recorded track in that session was {longest.finalTrack}.{" "}
+        {longest.next
+          ? longest.next.measured
+            ? "The next play in the same profile and room started " +
+              elapsed(longest.next.gap) +
+              " later."
+            : "The next play has no measured duration."
+          : "There is no later play in the same profile and room."}
+      </p>
       <section
         className="pa-ink pa-sessions"
         aria-label="All sessions in this selection"
@@ -1464,10 +1762,30 @@ const bins = [
   "1 – 5 years",
   "5+ years",
 ];
+function waitTime(seconds: number) {
+  const days = Math.floor(seconds / 86400),
+    remainder = seconds % 86400;
+  return days
+    ? count(days, "day") + (remainder ? " " + elapsed(remainder) : "")
+    : elapsed(seconds);
+}
 function Gaps(data: Reports["gaps"]) {
   const { inspect } = React.useContext(Context);
+  const first = data.items[0];
   return (
     <>
+      {first && first.median !== null && (
+        <p className="pa-answer">
+          {first.label} ·{" "}
+          {first.n === 1
+            ? "The same listener played the song again after " +
+              waitTime(first.median) +
+              "."
+            : "Half the repeats happened within " +
+              waitTime(first.median) +
+              " of that listener’s previous play of the same song."}
+        </p>
+      )}
       <Dimension
         value={data.dimension}
         choices={[
@@ -1488,11 +1806,7 @@ function Gaps(data: Reports["gaps"]) {
           <details key={i} open={!i} className="pa-detail">
             <summary>
               {r.label} · {number(r.n)} repeats{" "}
-              {r.median !== null &&
-                " · median " +
-                  (r.median >= 86400
-                    ? Number((r.median / 86400).toFixed(1)) + " days"
-                    : time(r.median))}
+              {r.median !== null && " · median " + waitTime(r.median)}
               <span className="pa-rug">
                 {r.bins.map((b, k) => (
                   <i
@@ -1509,7 +1823,16 @@ function Gaps(data: Reports["gaps"]) {
                 className="pa-row"
                 onClick={() => b.evidence && inspect(b.evidence)}
               >
-                <span>{bins[k]}</span>
+                <span>
+                  {bins[k]}
+                  {b.outside > 0 && (
+                    <small>
+                      {" "}
+                      · {count(b.outside, "earlier play")} outside this
+                      selection
+                    </small>
+                  )}
+                </span>
                 <Meter share={b.n / (r.n || 1)} tone={k} />
                 <span>
                   {number(b.n)} · {percent(b.n / (r.n || 1))} {b.n ? "↗" : ""}
@@ -1534,6 +1857,27 @@ function Rotation(data: Reports["rotation"]) {
   }
   return (
     <>
+      {current && (
+        <p className="pa-answer">
+          {current.count} of {count(current.artists, "artist")} accounted for{" "}
+          {percent(current.cumulative / current.total)} of listening in{" "}
+          {monthName(current.label)}.{" "}
+          {current.count > 1 &&
+            "The first " +
+              (current.count - 1) +
+              " accounted for " +
+              percent(current.before / current.total) +
+              ", below the " +
+              data.threshold +
+              "% target."}
+        </p>
+      )}
+      {data.excluded > 0 && (
+        <small>
+          Only named artists count towards this share. {plays(data.excluded)}{" "}
+          with no artist name excluded.
+        </small>
+      )}
       <div className="pa-tools">
         <label className="pa-choice">
           Listening share · {drag ?? data.threshold}%
@@ -1572,7 +1916,7 @@ function Rotation(data: Reports["rotation"]) {
                       background: color(m === current ? 1 : 2),
                     }}
                   />
-                  {m.label}
+                  {monthName(m.label)}
                 </button>
               ))}
             </div>
@@ -1620,8 +1964,25 @@ function Evening({ dimension, n, names, bands }: Reports["evening"]) {
   const [index, pick] = useState(0);
   const total = sum(bands[index].map((b) => b.seconds));
   const stages = ["Opening", "Early", "Middle", "Late", "Closing"];
+  const leader = (i: number) =>
+    names[
+      bands[i].reduce(
+        (best, b, j) => (b.seconds > bands[i][best].seconds ? j : best),
+        0,
+      )
+    ];
   return (
     <>
+      {n > 0 && (
+        <p className="pa-answer">
+          Across {sessions(n)}, {leader(0)} accounted for the most opening time.{" "}
+          {leader(4)} led in the closing stage.
+        </p>
+      )}
+      <p>
+        Each stage covers one fifth of the listening time in a session. Sessions
+        need at least three tracks and 30 minutes, at any time of day.
+      </p>
       <Dimension
         value={dimension}
         choices={[
@@ -1696,16 +2057,41 @@ function Evening({ dimension, n, names, bands }: Reports["evening"]) {
   );
 }
 
-function Eras({ years, columns, entries, excluded }: Reports["eras"]) {
-  const { update, inspect } = React.useContext(Context);
+function Eras({ years, columns, entries, excluded, undated }: Reports["eras"]) {
+  const { update, inspect, change } = React.useContext(Context);
   const [mode, pick] = useState(0);
   const max = Math.max(
     1,
     ...entries.flatMap((r) => r.cells.map((c) => (mode ? c.plays : c.seconds))),
   );
+  const lead = entries
+    .flatMap((entry) =>
+      entry.cells.map((cell, i) => ({
+        cell,
+        year: columns[i],
+        release: entry.label,
+      })),
+    )
+    .filter((x) => (mode ? x.cell.plays : x.cell.seconds))
+    .sort((a, b) =>
+      mode ? b.cell.plays - a.cell.plays : b.cell.seconds - a.cell.seconds,
+    )[0];
   return (
     <>
+      {lead && (
+        <p className="pa-answer">
+          In {lead.year},{" "}
+          {mode
+            ? "you recorded " + plays(lead.cell.plays) + " of music"
+            : "you spent " + duration(lead.cell) + " listening to music"}{" "}
+          from {years ? "" : "the "}
+          {lead.release}.
+        </p>
+      )}
       <div className="pa-tools">
+        <button onClick={() => change(allYears)}>
+          Compare all listening years
+        </button>
         <Switch
           labels={["Decade", "Release year"]}
           index={Number(years)}
@@ -1771,8 +2157,10 @@ function Eras({ years, columns, entries, excluded }: Reports["eras"]) {
         </div>
       )}
       <small>
-        Deeper shades mark higher totals. {number(excluded)} plays with missing
-        or inconsistent release years excluded.
+        Deeper shades mark higher totals.{" "}
+        <Proof id={undated}>
+          {plays(excluded)} with missing or inconsistent release years excluded.
+        </Proof>
       </small>
     </>
   );
@@ -1812,10 +2200,37 @@ function Body({ data: d }: { data: Report }) {
       return <Eras {...d} />;
   }
 }
+const allYears = {
+  year: "all",
+  from: "",
+  to: "",
+  week: "",
+  month: "",
+  atlasDay: "",
+  atlasWeek: "",
+};
+function question(d: Report) {
+  if (d.panel === "flow" && d.source)
+    return "What usually plays after " + d.source + "?";
+  if (d.panel === "unusual" && d.date) {
+    const name = new Date(d.date).toLocaleDateString("en-GB", {
+      weekday: "long",
+      timeZone: "UTC",
+    });
+    return "How did " + name + " compare with the previous 12 " + name + "s?";
+  }
+  if (d.panel === "lasting")
+    return (
+      "Which opening " + d.dimension + "s were followed by longer sessions?"
+    );
+  return topics[d.panel][1];
+}
+
 export default function Patterns({
   data,
   options,
   setOptions,
+  change,
   inspect,
 }: Props) {
   const { panel } = data,
@@ -1842,7 +2257,10 @@ export default function Patterns({
                 aria-pressed={id === panel}
               >
                 <span>{two(1 + i * 5 + j)}</span>
-                {topics[id][0]}
+                <div>
+                  {topics[id][0]}
+                  <small>{topics[id][1]}</small>
+                </div>
               </button>
             ))}
           </div>
@@ -1879,27 +2297,31 @@ export default function Patterns({
             </button>
           </div>
         </div>
-        <h2>{topics[panel][1]}</h2>
-        <p>{topics[panel][2]}</p>
+        <h2>{question(data)}</h2>
         <Context.Provider
           value={{
+            change,
             update: (changes) => setOptions({ page: "", ...changes }),
             inspect,
           }}
         >
           <Body key={panel} data={data} />
         </Context.Provider>
-        {["owl", "flow", "unusual", "growth", "lasting", "evening"].includes(
-          panel,
-        ) && (
-          <small className="pa-note">
-            Sessions are estimates per profile and room when known. A gap over
-            one minute or an unknown duration starts a new session.{" "}
-            {panel === "flow"
-              ? "Both plays must match the selection. Simultaneous starts and missing genre tags are excluded."
-              : "Session filters apply to the opener."}
-          </small>
-        )}
+        <details className="pa-method" key={panel}>
+          <summary>How we worked this out</summary>
+          <p>{topics[panel][2]}</p>
+          {["owl", "flow", "unusual", "growth", "lasting", "evening"].includes(
+            panel,
+          ) && (
+            <small className="pa-note">
+              Sessions are estimates per profile and room when known. A gap over
+              one minute or an unknown duration starts a new session.{" "}
+              {panel === "flow"
+                ? "Genre applies to the starting song only. Both plays must match the other filters. Simultaneous starts and missing genres are excluded."
+                : "Session filters apply to the opener."}
+            </small>
+          )}
+        </details>
         {data.missing > 0 && (
           <small className="pa-note">
             {plays(data.missing)} without positive duration in this selection.

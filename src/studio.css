@@ -25,12 +25,15 @@
   background: #f9ddc9;
 }
 .studio-print label {
+  min-height: 44px;
+  overflow-wrap: anywhere;
   display: flex;
   gap: 8px;
   align-items: center;
   font-size: 14px;
 }
 .studio-print input {
+  flex-shrink: 0;
   accent-color: var(--ink);
   width: 18px;
   height: 18px;

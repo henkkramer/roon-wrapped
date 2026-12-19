@@ -8,7 +8,13 @@ type State<T> = {
   error: string;
 };
 function useHousehold<T, Input>(kind: string, scope: string, initial: T) {
-  const url = "/api/household?" + new URLSearchParams({ kind, scope });
+  const url =
+    "/api/household?" +
+    new URLSearchParams({
+      kind,
+      scope,
+      ...(kind === "ballot" ? { catalog: "1" } : {}),
+    });
   const empty = { url, value: initial, busy: true, version: -1, error: "" };
   const [current, setCurrent] = useState<State<T>>(empty);
   const state = current.url === url ? current : empty;
@@ -18,7 +24,7 @@ function useHousehold<T, Input>(kind: string, scope: string, initial: T) {
       const n = ++sequence.current;
       setCurrent((prev) => ({ ...prev, busy: true, error: "" }));
       try {
-        const response = await fetch(url, {
+        let response = await fetch(url, {
           ...(input === undefined
             ? {}
             : {
@@ -33,6 +39,15 @@ function useHousehold<T, Input>(kind: string, scope: string, initial: T) {
           redirect: "error",
           cache: "no-store",
         });
+        // A stale scrapbook edit must be compared with the latest note
+        // before any further save. Keep the editor's draft in the component.
+        const stale = kind === "scrapbook" && response.status === 409;
+        if (stale)
+          response = await fetch(url, {
+            signal: AbortSignal.timeout(15000),
+            redirect: "error",
+            cache: "no-store",
+          });
         const result = await response.json();
         if (n !== sequence.current) return false;
         if (!response.ok) {
@@ -49,9 +64,11 @@ function useHousehold<T, Input>(kind: string, scope: string, initial: T) {
           value: result.value ?? prev.value,
           version: result.version,
           busy: false,
-          error: "",
+          error: stale
+            ? "Someone else saved a change. Check the latest memories before trying again."
+            : "",
         }));
-        return true;
+        return !stale;
       } catch {
         if (n === sequence.current)
           setCurrent((prev) => ({
@@ -63,7 +80,7 @@ function useHousehold<T, Input>(kind: string, scope: string, initial: T) {
         return false;
       }
     },
-    [url],
+    [url, kind],
   );
   const reload = useCallback(() => submit(), [submit]);
   useEffect(() => {
@@ -97,7 +114,16 @@ export function useJournal<T>(
 type Ballot = {
   voted: string[];
   participants: string[];
-  results: null | { trackId: string; points: number; topVotes: string[] }[];
+  catalog?: {
+    trackId: string;
+    label: string;
+    detail: string;
+    album: string;
+    count: number;
+  }[];
+  results:
+    | null
+    | { trackId: string; points: number; topVotes: string[]; rank?: number }[];
 };
 export function useBallot(year: string) {
   return useHousehold<

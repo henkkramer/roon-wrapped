@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { demoArt, demoData } from "./demo.mjs";
 import { prepare, query } from "./analytics.mjs";
-import { insights, InvalidSelection } from "./insights.mjs";
+import { insights, InvalidSelection, validateDates } from "./insights.mjs";
 import { dataset, pool, schema } from "./db.mjs";
 import { configureHtml } from "./timezone.mjs";
 import { householdStore, handleHousehold } from "./household.mjs";
@@ -27,10 +27,31 @@ async function report() {
   })().finally(() => (pending = null));
   return pending;
 }
-const contributions = handleHousehold(
-  householdStore(demo ? null : pool),
-  report,
-);
+const store = householdStore(demo ? null : pool);
+if (demo) {
+  const { rows, asOf } = await report();
+  const play = rows.find(
+    (r) =>
+      r.day.startsWith(asOf.slice(0, 4)) && r.album === "After the Last Train",
+  );
+  if (play)
+    await store.write("scrapbook", "family", 0, [
+      {
+        id: "demo-late-train",
+        day: play.day,
+        profile: null,
+        title: "Just one more side",
+        text: "We put the kettle on for side one and stayed up for the whole record. Nobody wanted to get up to switch it off.",
+        attachment: {
+          kind: "album",
+          id: play.albumId,
+          label: play.album,
+          detail: play.artist,
+        },
+      },
+    ]);
+}
+const contributions = handleHousehold(store, report);
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -52,7 +73,9 @@ http
       }
       if (url.pathname === "/api/report" || url.pathname === "/api/insights") {
         const run = url.pathname === "/api/report" ? query : insights;
-        const value = run(await report(), Object.fromEntries(url.searchParams));
+        const params = Object.fromEntries(url.searchParams);
+        if (run === query) validateDates(params);
+        const value = run(await report(), params);
         res.writeHead(200, {
           "content-type": "application/json",
           "cache-control": "no-store",

@@ -177,9 +177,9 @@ test("the original five stay frozen in a local scenario and the shared age chang
   assert.equal(rows.length, 7);
 });
 
-test("ten cards use shared opener and milestone records, including sparse fallbacks", () => {
+test("recaps include only supported cards with shared opener and milestone records", () => {
   const empty = run([]);
-  assert.equal(empty.cards.length, 10);
+  assert.equal(empty.cards.length, 0);
   assert.equal(empty.ego.title, "The opening act");
   assert.equal(
     empty.cards.every((c) => !c.evidence),
@@ -193,9 +193,68 @@ test("ten cards use shared opener and milestone records, including sparse fallba
     ),
   );
   const r = run(events);
-  assert.equal(r.cards.length, 10);
+  assert.equal(r.cards.length, 7);
   assert.ok(r.cards.every((c) => r.ids(c.evidence).length > 0));
-  assert.deepEqual(r.ids(r.cards[7].evidence), ["0"]);
-  assert.deepEqual(r.ids(r.cards[8].evidence), ["9"]);
+  assert.deepEqual(
+    r.ids(r.cards.find((c) => c.title === "Opening act").evidence),
+    ["0"],
+  );
+  assert.deepEqual(
+    r.ids(r.cards.find((c) => c.title === "Milestone").evidence),
+    ["9"],
+  );
   assert.equal(r.cards[1].headline, "20:00");
+});
+
+test("habit questions ask about song starts and include the whole hour", () => {
+  const r = run([
+    event(1, "2026-12-07T08:01:00Z", "A", { seconds: 60 }),
+    event(2, "2026-12-07T08:02:00Z", "B", { seconds: 60 }),
+    event(3, "2026-12-07T08:01:00Z", "C", { profile: "B", seconds: 2700 }),
+  ]);
+  const q = r.quiz.find((q) => q.kind === "Habit");
+  assert.deepEqual(q.winners, ["A"]);
+  assert.equal(
+    q.question,
+    "Who started the most songs on Mondays between 09:00 and 10:00?",
+  );
+});
+test("later first-play ties share second place, not first", () => {
+  const r = run(
+    ["A", "B", "C", "D"].map((profile, i) =>
+      event(i, "2026-01-0" + [1, 2, 2, 3][i], "Track", { profile }),
+    ),
+  );
+  assert.deepEqual(
+    r.firsts.selected.history.map((x) => [x.rank, x.tied]),
+    [
+      [1, false],
+      [2, true],
+      [2, true],
+      [4, false],
+    ],
+  );
+});
+test("unknown artists cannot win stories and a play crossing the hour only contributes elapsed time", () => {
+  const r = run([
+    event(1, "2026-04-04T11:59:00Z", "A", {
+      artist: "Unknown artist",
+      seconds: 720,
+    }),
+  ]);
+  assert.equal(r.original.plays, 1);
+  assert.equal(r.original.artists.length, 0);
+  assert.ok(!r.cards.some((c) => c.headline === "Unknown artist"));
+  assert.equal(r.cards[1].headline, "14:00");
+  assert.match(r.cards[1].text, /11m/);
+  assert.doesNotMatch(JSON.stringify(r.cards), /1 minutes|1 plays|1 have /);
+});
+
+test("seven-day stories stop counting time at the end of the last selected day", () => {
+  const rows = Array.from({ length: 19 }, (_, i) => event(i, "2026-03-02"));
+  rows.push(event(19, "2026-03-08T22:59:00Z", "Lost", { seconds: 720 }));
+  const r = run(rows, { from: "2026-03-02", to: "2026-03-08" });
+  assert.equal(r.original.plays, 20);
+  assert.equal(r.original.seconds, 19 * 360 + 60);
+  assert.equal(r.week, null);
 });

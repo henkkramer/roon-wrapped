@@ -1,9 +1,11 @@
 import type { AtlasReport, Group, ListeningStats, TimeBucket } from "./model";
 import { arc, barsFor, genreColours, number, time } from "./radial";
+import { playCount, count } from "./format";
 import { timeZone } from "./timezone";
 
 type Feature = Group & { evidence: string };
 export type Display = ListeningStats & {
+  filterLabels: string[];
   from: string;
   to: string;
   profile: string | null;
@@ -27,7 +29,16 @@ export const day = (v: string) =>
 export const period = (d: Display) =>
   day(d.from) + (d.from === d.to ? "" : " – " + day(d.to));
 export const heard = (d: Display) =>
-  d.known ? time(d.seconds) : "Time unknown";
+  d.known || d.seconds > 0 ? time(d.seconds) : "Time unknown";
+
+export function caption(d: Display, showFilters: boolean) {
+  if (!d.filterLabels.length)
+    return d.profile ? "One listener" : "All profiles";
+  return (
+    "Filtered selection" +
+    (showFilters ? " · " + d.filterLabels.join(" · ") : "")
+  );
+}
 
 // The preview, fullscreen wheel and downloadable PNG use the same path and
 // typography layout. Only the pixel density and framing differ.
@@ -37,6 +48,7 @@ export function paint(
   mode: "poster" | "calendar" | "clock",
   includeName: boolean,
   scale: number,
+  showFilters = false,
 ) {
   const poster = mode === "poster";
   canvas.width = 800 * scale;
@@ -87,18 +99,18 @@ export function paint(
     c.fillRect(44, y, 712, 1);
   };
   if (poster) {
-    label("Roon Wrapped", 44, 47, 322, 35, light, "left", true);
+    label("Roon Wrapped", 44, 31, 322, 32, light, "left", true);
     label(
-      period(d),
-      756,
-      includeName && d.profile ? 34 : 47,
-      372,
-      20,
-      peach,
-      "right",
+      caption(d, showFilters),
+      44,
+      62,
+      includeName && d.profile ? 400 : 710,
+      16,
+      muted,
     );
+    label(period(d), 756, 32, 372, 20, peach, "right");
     if (includeName && d.profile)
-      label(d.profile, 756, 60, 366, 17, muted, "right");
+      label(d.profile, 756, 62, 290, 16, muted, "right");
     rule(85);
   }
   const groups = mode === "clock" ? d.clock : d.atlas.buckets;
@@ -170,7 +182,7 @@ export function paint(
     "center",
     true,
   );
-  label(number(d.plays) + " plays", 0, 28, 193, 23, peach, "center", true);
+  label(playCount(d.plays), 0, 28, 193, 23, peach, "center", true);
   label(
     number(d.days) + (d.days === 1 ? " active day" : " active days"),
     0,
@@ -203,7 +215,7 @@ export function paint(
   });
   if (!entries.length) label("No measured time", 494, 772, 256, 14, muted);
   label(
-    number(d.known) + " timed plays  /  " + timeZone,
+    count(d.known, "timed play") + "  /  " + timeZone,
     494,
     972,
     266,

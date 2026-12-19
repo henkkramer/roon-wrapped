@@ -19,7 +19,14 @@ const steps = {
   trackId: "Track",
 };
 
-export function counts({ all, rows, filters, history, evidence }) {
+export function counts({
+  all,
+  rows,
+  filters,
+  history,
+  evidence,
+  lastSyncedAt,
+}) {
   let remaining = all;
   const stages = [];
   for (const [key, title] of Object.entries(steps)) {
@@ -68,6 +75,10 @@ export function counts({ all, rows, filters, history, evidence }) {
         return {
           label,
           total: list.length,
+          ...(field === "profile" && {
+            first: list[0].day,
+            last: list.at(-1).day,
+          }),
           visible: list.length - excluded.length,
           excluded: excluded.length,
           evidence: evidence("Outside selection · " + label, excluded),
@@ -75,6 +86,7 @@ export function counts({ all, rows, filters, history, evidence }) {
       },
     );
   return {
+    lastSyncedAt,
     total: all.length,
     profile: history.length,
     visible: rows.length,

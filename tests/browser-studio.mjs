@@ -98,7 +98,7 @@ export async function testStudio(browser, local, year) {
     await fits();
     await page.setViewportSize({ width: 320, height: 712 });
     await fits();
-    const save = async () => {
+    const save = async (dense = true) => {
       await page.evaluate(() => {
         window.draws = [];
       });
@@ -111,9 +111,9 @@ export async function testStudio(browser, local, year) {
       assert.equal(bytes.readUInt32BE(20), 4000);
       assert.ok(!file.suggestedFilename().includes("Taylor"));
       const labels = await page.evaluate(() => window.draws);
-      assert.ok(labels.length > 25);
+      if (dense) assert.ok(labels.length > 25);
       const rows = labels.filter((l) => l.genre);
-      assert.equal(rows.length, 11);
+      if (dense) assert.equal(rows.length, 11);
       assert.ok(rows.at(-1).y <= 946, "Legend must leave room for the footer");
       assert.equal(labels.filter((x) => !x.inBounds).length, 0);
       return labels.map((x) => x.text);
@@ -121,7 +121,7 @@ export async function testStudio(browser, local, year) {
     const hidden = await save();
     assert.ok(!hidden.some((s) => s.includes("Taylor")));
     assert.ok(hidden.includes("05"));
-    await page.getByRole("checkbox").check();
+    await page.getByRole("checkbox", { name: /profile name/ }).check();
     assert.ok((await save()).includes("Taylor"));
     await button("Start gallery").tap();
     await ready(".studio-gallery[open] canvas");
@@ -154,6 +154,31 @@ export async function testStudio(browser, local, year) {
     await page
       .locator(".studio-gallery")
       .waitFor({ state: "detached", timeout: 5000 });
+    const studio = await (
+      await fetch(
+        local + "/api/insights?view=studio&profile=Taylor&year=" + year,
+      )
+    ).json();
+    const artist = studio.result.artists[0].label;
+    await page.goto(
+      local +
+        "/?tab=Wrapped&view=studio&profile=Taylor&year=" +
+        year +
+        "&artist=" +
+        encodeURIComponent(artist),
+    );
+    await ready(".studio-poster canvas");
+    const filters = page.getByRole("checkbox", { name: /filter names/ });
+    assert.equal(await filters.isChecked(), false);
+    assert.ok((await save(false)).includes("Filtered selection"));
+    await filters.check();
+    const named = await save(false);
+    assert.ok(named.includes("Filtered selection · Artist · " + artist));
+    assert.ok(!named.some((text) => text.includes("Taylor")));
+    assert.match(
+      await page.locator(".studio-poster canvas").getAttribute("aria-label"),
+      /Filtered selection · Artist/,
+    );
     assert.deepEqual(errors, []);
     console.log(
       "Passed local 3200 × 4000 PNG, label bounds, profile privacy, gallery rotation, reduced motion, fallback art, touch, TV, evidence and keyboard exit.",

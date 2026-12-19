@@ -155,12 +155,14 @@ function qualifyingSessions(ctx, options) {
   const selected = new Set(ctx.rows.map((row) => row.id));
   // Attribute the entire session to its real opener, including sessions that
   // cross midnight, span the selection edge or include filtered-out tracks.
-  const matching = sessions.filter(
+  const qualifying = sessions.filter(
     (s) =>
       s.seconds >= minutes * 60 &&
       s.rows.length >= tracks &&
       selected.has(s.rows[0].id),
   );
+  const matching = qualifying.filter((s) => !s.tied);
+  const ambiguous = qualifying.length - matching.length;
   const groups = Map.groupBy(matching, (s) => s.rows[0].trackId);
   const ranked = [...groups.values()].sort(
     (a, b) =>
@@ -173,17 +175,18 @@ function qualifyingSessions(ctx, options) {
   );
   const wins = ranked[0]?.length ?? 0;
   const ties = ranked.filter((group) => group.length === wins).length;
-  return { minutes, tracks, gap, matching, ranked, wins, ties };
+  return { minutes, tracks, gap, matching, ranked, wins, ties, ambiguous };
 }
 
 function openers(ctx, options) {
-  const { minutes, tracks, gap, matching, ranked, wins, ties } =
+  const { minutes, tracks, gap, matching, ranked, wins, ties, ambiguous } =
     qualifyingSessions(ctx, options);
   return {
     minutes,
     tracks,
     gap,
     total: matching.length,
+    ambiguous,
     distinct: ranked.length,
     wins,
     ties,

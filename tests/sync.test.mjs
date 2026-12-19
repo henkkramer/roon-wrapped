@@ -86,8 +86,12 @@ test("status exposes no tab info and retains the last sync when the collector he
     secret: "private",
   };
   assert.equal(syncStatus(recent, 2000).state, "idle");
+  assert.equal(
+    syncStatus({ ...recent, state: "offline", connected: false }, 2000).state,
+    "offline",
+  );
   assert.deepEqual(syncStatus(recent, 36000), {
-    state: "offline",
+    state: "stale",
     connected: false,
     lastSyncedAt: 750,
     updatedAt: 800,

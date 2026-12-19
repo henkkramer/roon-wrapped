@@ -68,6 +68,7 @@ export async function testFamily(browser, local, year) {
     await page.getByRole("combobox", { name: "Players" }).selectOption("1");
 
     const sleeve = await panel("sleeve", "Name that sleeve");
+    await page.getByRole("combobox", { name: "Players" }).selectOption("2");
     await page.setViewportSize({ width: 1720, height: 950 });
     await button("Full screen").tap();
     await button("Exit full screen").waitFor();
@@ -77,16 +78,32 @@ export async function testFamily(browser, local, year) {
     await button("Reveal a tile").tap();
     assert.equal(await page.locator(".fn-tiles button").count(), 13);
     await answers.nth(sleeve.rounds[0].answer).tap();
-    assert.match(await page.locator(".fn-scores").innerText(), /14 points/);
+    await page.getByText("One tile open · 16 points available").waitFor();
+    await button("I’m ready").tap();
+    assert.equal(await page.locator(".fn-tiles button").count(), 15);
+    await answers.nth(sleeve.rounds[0].answer).tap();
+    assert.match(
+      await page.locator(".fn-scores").innerText(),
+      /14 points[\s\S]*16 points/,
+    );
     await button("Exit full screen").tap();
     await button("Full screen").waitFor();
     await page.setViewportSize({ width: 375, height: 812 });
     await proof(button("See plays ↗"), /.+/);
 
     const mystery = await panel("mystery", "The mystery day");
+    await page.getByRole("combobox", { name: "Players" }).selectOption("1");
     assert.equal(await page.locator(".fn-clues li").count(), 5);
+    await button("Show weekday hint").tap();
+    await page.getByText(/^It was a \w+day\.$/).waitFor();
     await answers.nth(mystery.rounds[0].answer).tap();
     await proof(button("Full soundtrack ↗"), /^Soundtrack/);
+    await button("Add a memory for this day").tap();
+    await ready(".fn-scrapbook");
+    assert.equal(
+      new URL(page.url()).searchParams.get("opt.scrapDay"),
+      mystery.rounds[0].choices[mystery.rounds[0].answer].label,
+    );
 
     const higher = await panel("higher", "Higher or lower?");
     for (const [i, q] of higher.rounds.entries()) {
@@ -124,7 +141,7 @@ export async function testFamily(browser, local, year) {
       .getByLabel("What happened?")
       .fill("Our song came on as we packed the tent.");
     await button("Save memory").tap();
-    await page.locator(".fn-note").first().waitFor();
+    await page.locator(".fn-note").filter({ hasText: title }).first().waitFor();
     await page.reload();
     await ready("article.fn-note");
     await page.getByLabel("Find a memory").fill("tent");
@@ -138,9 +155,61 @@ export async function testFamily(browser, local, year) {
       .getByText("Camping in August", { exact: true })
       .first()
       .waitFor();
-    await button("Delete").tap();
-    await button("Delete memory").tap();
-    await page.locator("article.fn-note").waitFor({ state: "detached" });
+    // Two devices edit one memory. The second conflicting update arrives
+    // while the first device is still deciding which copy to keep.
+    const other = await browser.newPage();
+    const note = (p, name) =>
+      p.locator("article.fn-note").filter({ hasText: name }).last();
+    try {
+      await other.goto(page.url());
+      const anotherEdit = async (oldName, newName) => {
+        await note(other, oldName)
+          .getByRole("button", { name: "Edit" })
+          .click();
+        await other.getByLabel("Memory title").fill(newName);
+        await other.getByRole("button", { name: "Save memory" }).click();
+        await note(other, newName).waitFor();
+      };
+      await note(page, "Camping in August")
+        .getByRole("button", { name: "Edit" })
+        .tap();
+      await page.getByLabel("Memory title").fill("My camping story");
+      await anotherEdit("Camping in August", "Their camping story");
+      await button("Save memory").tap();
+      const review = page.locator(".fn-conflict");
+      await review.getByText("Their camping story").waitFor();
+      const reload = page.waitForResponse(
+        (r) =>
+          r.request().method() === "GET" && r.url().includes("kind=scrapbook"),
+      );
+      await button("Reload memories").tap();
+      await reload;
+      assert.equal(
+        await page.getByLabel("Memory title").inputValue(),
+        "My camping story",
+      );
+      assert.equal(await button("Save memory").count(), 0);
+      await anotherEdit("Their camping story", "A later edit");
+      await button("Replace with mine").tap();
+      await review.getByText("A later edit").waitFor();
+      await fits();
+      assert.equal(
+        await page.getByLabel("Memory title").inputValue(),
+        "My camping story",
+      );
+      await button("Save both").tap();
+      await review.waitFor({ state: "detached" });
+      await page.reload();
+      for (const saved of ["My camping story", "A later edit"]) {
+        const item = note(page, saved);
+        await item.waitFor();
+        await item.getByRole("button", { name: "Delete", exact: true }).tap();
+        await item.getByRole("button", { name: "Delete memory" }).tap();
+        await item.waitFor({ state: "detached" });
+      }
+    } finally {
+      await other.close();
+    }
 
     const { chart } = await panel("chart", "Family Top 40");
     const ballot = "/api/household?kind=ballot&scope=" + year;

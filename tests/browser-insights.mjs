@@ -96,7 +96,12 @@ export async function testInsights(browser, local, year) {
       .and(p.locator('[aria-current="step"]'))
       .waitFor();
     await p.locator(".st-player").press("End");
-    assert.equal(await p.locator(".st-steps button").count(), 10);
+    const deckSize = await p.locator(".st-steps button").count();
+    assert.ok(deckSize >= 2 && deckSize <= 10);
+    assert.equal(
+      await p.locator(".st-steps button").last().getAttribute("aria-current"),
+      "step",
+    );
     await fits();
     await p.locator(".st-quiz .st-links .st-pill").first().click();
     await checkProof(p.locator(".st-answer .st-proof"));

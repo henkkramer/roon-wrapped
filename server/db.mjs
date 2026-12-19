@@ -65,7 +65,7 @@ export async function dataset() {
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const p = await client.query(
-      "SELECT p.body,a.genres FROM plays p LEFT JOIN album_info a ON a.key=p.body->>'albumId' WHERE p.body->>'source'=COALESCE((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')",
+      "SELECT p.body,a.genres,a.checked FROM plays p LEFT JOIN album_info a ON a.key=p.body->>'albumId' WHERE p.body->>'source'=COALESCE((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')",
     );
     const s = await client.query("SELECT body FROM segments");
     const editions = await client.query(
@@ -73,11 +73,12 @@ export async function dataset() {
     );
     const art = await client.query("SELECT key FROM art");
     const metadata = await client.query(
-      "SELECT key,body FROM metadata WHERE key IN ('official','coverage','loom','libraryIndex','historyProvider')",
+      "SELECT key,body FROM metadata WHERE key IN ('official','coverage','loom','libraryIndex','historyProvider','syncState')",
     );
     const {
       official: state,
       coverage: cov,
+      syncState,
       loom,
       libraryIndex,
       historyProvider = "Loom",
@@ -108,6 +109,12 @@ export async function dataset() {
     return {
       rows: history,
       genreChecks,
+      lastSyncedAt: syncState?.lastSyncedAt || null,
+      tagCheckedAt:
+        p.rows.reduce(
+          (latest, r) => Math.max(latest, Number(r.checked) || 0),
+          0,
+        ) || null,
       artKeys: new Set(art.rows.map((r) => r.key)),
       catalog: catalogFor(known, owned),
       libraryNotice: !compatible

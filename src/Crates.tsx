@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Filters } from "./model";
 import { useJournal } from "./journal";
 import { formatDate as stamp } from "./timezone";
+import { count, elapsed as duration, playCount as plays } from "./format";
 import "./crates.css";
 
 type Handle = string | null;
@@ -33,12 +34,19 @@ type Result = {
   find: string;
   profile: string;
   through: string;
+  from: string;
+  historyStart?: string;
+  canExpand: boolean;
+  trackFilter: boolean;
   page: number;
   pages: number;
   total: number;
 } & (
   | Shelf<"trap", { share: number; hit: Song; flip?: Song[] }>
-  | Shelf<"second", { run: Count & { day: string; listener: string } }>
+  | Shelf<
+      "second",
+      { run: Count & { day: string; listener: string; laterDay?: string } }
+    >
   | (Shelf<
       "lucky",
       {
@@ -53,15 +61,24 @@ type Result = {
       "pair",
       { partner: Album; tied: boolean; forward: Count; reverse: Count }
     >
-  | Shelf<"steady", { months: (Count & { month: string })[] }>
+  | Shelf<"steady", { best: number; months: (Count & { month: string })[] }>
   | Shelf<
       "middle",
       {
-        timeline: (Album & { score: number; highlight: boolean })[];
+        timeline: (Album & {
+          score: number;
+          highlight: boolean;
+          lastKnown?: string;
+          missing: boolean;
+        })[];
         useTime: boolean;
       }
     >
-  | (Shelf<"minutes", { seconds: number }> & { budget: number; timed: number })
+  | (Shelf<"minutes", { seconds: number }> & {
+      budget: number;
+      timed: number;
+      shortest?: number;
+    })
   | (Shelf<
       "seasons",
       { months: { month: number; years: (Count & { year: number })[] }[] }
@@ -78,6 +95,8 @@ type Result = {
       {
         track: string;
         recordingCount: number;
+        sourceCount: number;
+        sourceEvidence: Handle;
         recordingEvidence: Handle;
         original: Album;
         tracklist: {
@@ -109,7 +128,7 @@ type Result = {
       "then",
       {
         before: Song & { month: string };
-        after: Song & { month: string };
+        after: Song & { month: string; partial: boolean };
         changed: boolean;
       }
     >
@@ -123,11 +142,13 @@ type Result = {
       "evening",
       {
         day: string;
+        tomorrow: string;
         listener: string;
         seconds: number;
         nightEvidence: Handle;
         sequence: (Count & {
           at: string;
+          day: string;
           title: string;
           artist: string;
           highlight: boolean;
@@ -138,6 +159,7 @@ type Result = {
 type Props = {
   data: Result;
   options: Filters;
+  change: Change;
   setOptions: Change;
   inspect: Inspect;
 };
@@ -156,80 +178,97 @@ const groups: { title: string; panels: Panel[] }[] = [
     panels: ["second", "steady", "seasons", "then", "evening"],
   },
 ];
+const hints: Record<Panel, string> = {
+  trap: "Explore beyond a single song",
+  second: "Revisit a one-time listen",
+  lucky: "Reveal a mystery record",
+  pair: "What played next?",
+  steady: "Find monthly regulars",
+  middle: "Fill a gap in an artist’s catalog",
+  minutes: "Choose by running time",
+  seasons: "Compare the same month across years",
+  credits: "Find more by the same people",
+  original: "Trace a compilation track",
+  lending: "Borrow a family favorite",
+  sealed: "Find unplayed albums",
+  then: "Did the favorite song change?",
+  challenge: "Pick five and save listening notes",
+  evening: "Replay a night’s running order",
+};
 const panels: Record<Panel, [string, string, string]> = {
   trap: [
     "The one-song trap",
-    "One song accounts for at least 80% of your plays. Flip a verified sleeve to meet its least played tracks.",
-    "Try a longer period or clear a filter. Verified singles with only one track are excluded.",
+    "One song accounts for at least 80% of the track plays on each record. Flip the sleeve for another song to try.",
+    "Try a longer period or clear a filter. We leave out known single-track releases.",
   ],
   second: [
     "A second date",
-    "One complete run at least six months before the end of your selection. We check all earlier plays, including those outside your filters.",
-    "An exact edition needs a verified tracklist and one ordered run of measured plays in the same estimated session.",
+    "Each tracklist played in order once, at least six months before the end of this period. Fancy another spin?",
+    "We need a matching tracklist and one visit from first track to last. Try another listener.",
   ],
   lucky: [
     "Record shop lucky dip",
-    "Pick a decade and how adventurous you feel. Familiar records come from the more played half and rarities from the less played half, with at least three choices when available.",
+    "Choose a decade. Draw from the more or less played half of the records, or leave it to chance. We keep at least three choices when available.",
     "Try a different decade or widen the period.",
   ],
   pair: [
     "Unofficial double albums",
-    "What do you reach for next? These albums followed one another directly. Each direction counts once per estimated session, using consecutive measured plays in your selection.",
+    "Which record came next? We count a switch between two albums once per sitting in each direction. Both tracks must match this selection and have a clear order.",
     "Try a wider selection. Each pairing needs two different albums played back to back in one session.",
   ],
   steady: [
-    "Always there, never number one",
-    "At least nine different months of listening, without a single monthly top-five finish. Ties at fifth place count as a finish.",
+    "Never in the top five",
+    "At least nine months in rotation, never in the monthly top five by track plays. Ties count too.",
     "Try All time. A quiet regular needs nine months outside your monthly top five.",
   ],
   middle: [
     "The missing middle",
-    "Between the earliest and latest releases you played by an artist, find the albums with the least listening time. A dot marks the ones to revisit.",
+    "Between the earliest and latest releases played by an artist, a dot marks the records with the least listening in this selection.",
     "Look for an artist with a dated record between two releases you played. Try All time for a longer timeline.",
   ],
   minutes: [
     "Time for a record",
-    "How long until dinner? Pick an album you can hear from start to finish. The records you’ve gone longest without come first, looking back from the end of your selection.",
+    "How long until dinner? Choose an album that fits. The longest neglected records come first.",
     "Only previously played editions with reliable running times qualify. Try a bigger time budget.",
   ],
   seasons: [
     "Seasonal regulars",
     "See which months keep bringing a record back. Each row compares the same month across two or more years with plays.",
-    "Try All time. We need plays during the same calendar month in at least two years.",
+    "We need plays in the same month in two different years.",
   ],
   credits: [
     "Follow the drummer",
-    "Choose a credit to see other records in your library with the same contributor ID, starting with the longest neglected.",
-    "We need a contributor with a shared ID on a played album and a different indexed library record.",
+    "Search for a musician, producer or role. Choose a name to find the other albums they worked on in your library.",
+    "We need matching credits on a record in this selection and another album in your library.",
   ],
   original: [
     "Back to the original",
     "Trace a compilation track to a likely earlier studio album. Exact title and artist with a running time within two seconds suggest a match. Different recordings can still sound alike.",
-    "We need an unambiguous link and a verified tracklist for the earlier album. Try all candidate matches.",
+    "We need one likely match and a tracklist for the earlier album. Try all candidate matches.",
   ],
   lending: [
     "Family lending shelf",
-    "Borrow a record you’ve only sampled. By the selected end date, you’ve played one or two tracks and another listener has played the edition in order at least twice. For all completed albums, open Record Room → Explore records → Album journeys.",
-    "Needs two listeners, a verified tracklist and two measured runs in estimated sessions by the lender.",
+    "Someone in the family played this record in order at least twice. The borrower tried only one or two songs. Curious about the rest?",
+    "We need two listeners, a matching tracklist and one person who played it in order at least twice. Try another borrower.",
   ],
   sealed: [
     "Still in the shrink wrap",
     "Added to your library at least a year ago, without a single recorded play by anyone through the selected end date. A gap in imported history can hide a listen.",
-    "We need an indexed album with a date added and no household plays. Your listening history alone can’t reveal untouched albums.",
+    "We need a date added to your library and no plays by anyone in your household.",
   ],
   then: [
     "Then and now",
-    "Compare your first calendar month with each record to its latest active month in this selection. Both favorites use all plays in those months through the end date.",
+    "Did the leading song change? We count all plays in each month up to the selected end date.",
     "Try an album you’ve visited in two or more months.",
   ],
   challenge: [
     "The five-record challenge",
-    "Choose five records to revisit this month. Open one after each listen to save your standout track and decide whether to keep it around.",
+    "Choose five records and save a note after each listen. Saving a note marks that record as reviewed.",
     "Pick a month after your first recorded play.",
   ],
   evening: [
     "Rebuild a lost evening",
-    "Return to the night you spent the most measured time with a record. The running order includes that listener’s other plays from 18:00 to 03:00, through the end date.",
+    "Find the night each record got the most listening time. The running order includes that listener’s other albums from 18:00 to 03:00.",
     "Try a period with measured plays between 18:00 and 03:00.",
   ],
 };
@@ -239,20 +278,8 @@ const monthNames =
   );
 const month = (s: string) =>
   monthNames[+s.slice(5) - 1].slice(0, 3) + " " + s.slice(0, 4);
-const plays = (n: number) =>
-  n.toLocaleString("en-GB") + (n === 1 ? " play" : " plays");
 const times = (n: number) =>
   n === 1 ? "once" : n === 2 ? "twice" : n + " times";
-const duration = (seconds: number) => {
-  const n = Math.round(seconds);
-  return [
-    n >= 3600 ? Math.floor(n / 3600) + "h" : "",
-    n >= 60 ? Math.floor((n % 3600) / 60) + "m" : "",
-    n % 60 || n < 60 ? (n % 60) + "s" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-};
 function Art({ album }: { album: Album }) {
   const hue =
     Array.from(album.id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 0) %
@@ -317,7 +344,7 @@ function Sleeve({
         {children ||
           (a.evidence && (
             <button className="cr-text" onClick={() => inspect(a.evidence!)}>
-              {plays(a.count)} ↗
+              {count(a.count, "track play")} ↗
             </button>
           ))}
       </div>
@@ -378,19 +405,29 @@ function Flip({
       <div className="cr-side" key={String(show)}>
         {show ? (
           <>
-            <small className="cr-tag">The other tracks</small>
+            <small className="cr-tag">
+              {a.flip?.[0]?.count === 0
+                ? "Try an unheard track in this selection"
+                : "The other tracks"}
+            </small>
             {a.flip?.map((t, i) => (
               <SongLink key={i} song={t} inspect={inspect} />
             ))}
           </>
         ) : (
           <>
-            <div className="cr-share">
-              <strong>{Math.floor(a.share * 100)}%</strong> of plays
-            </div>
-            <div className="cr-strip">
-              <i style={{ width: a.share * 100 + "%" }} />
-            </div>
+            {a.count === 1 ? (
+              <p>Only one song tried so far in this selection.</p>
+            ) : (
+              <>
+                <div className="cr-share">
+                  <strong>{Math.floor(a.share * 100)}%</strong> of plays
+                </div>
+                <div className="cr-strip">
+                  <i style={{ width: a.share * 100 + "%" }} />
+                </div>
+              </>
+            )}
             <SongLink song={a.hit} inspect={inspect} />
           </>
         )}
@@ -404,7 +441,9 @@ function Flip({
           {show ? "Back to the hit" : "Flip the sleeve"}
         </button>
       ) : (
-        <small>Flip side needs a verified tracklist.</small>
+        <small>
+          We need the tracklist for this edition to suggest another song.
+        </small>
       )}
     </>
   );
@@ -413,7 +452,9 @@ function Mystery({
   a,
   inspect,
   i,
+  mood,
 }: {
+  mood: string;
   a: Extract<Result, { panel: "lucky" }>["items"][number];
   inspect: Inspect;
   i: number;
@@ -425,8 +466,16 @@ function Mystery({
       {seen ? (
         <>
           <Sleeve a={a} inspect={inspect} />
+          <p>
+            {mood === "any"
+              ? "A surprise from your selection."
+              : mood === "adventure"
+                ? "Drawn from the less played records."
+                : "Drawn from the old favorites."}
+          </p>
           <Proof id={a.peakEvidence} inspect={inspect}>
-            Busiest month · {month(a.peak)}
+            {month(a.peak)} · {count(a.peakCount, "track play")} in its busiest
+            month
           </Proof>
         </>
       ) : (
@@ -440,7 +489,8 @@ function Mystery({
               .join(" · ") || "A record from your past"}
           </h3>
           <p>
-            You played it {times(a.peakCount)} in {month(a.peak)}.
+            Tracks from this record played {times(a.peakCount)} in{" "}
+            {month(a.peak)}.
           </p>
         </>
       )}
@@ -513,13 +563,14 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
           {(a) => (
             <>
               <Sleeve a={a} inspect={inspect} />
-              <small className="cr-tag">Played in order once</small>
-              <h3>{stamp(a.run.day)}</h3>
+              <h3>Played in order once, on {stamp(a.run.day)}</h3>
               <Proof id={a.run.evidence} inspect={inspect}>
                 {a.run.listener} · {a.run.count} tracks
               </Proof>
-              {a.last && a.last > a.run.day && (
-                <small>Last sampled {stamp(a.last)}</small>
+              {a.run.laterDay && (
+                <small>
+                  More track plays since then · last on {stamp(a.run.laterDay)}
+                </small>
               )}
             </>
           )}
@@ -528,7 +579,7 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
     case "lucky":
       return (
         <Deck items={d.items}>
-          {(a, i) => <Mystery a={a} i={i} inspect={inspect} />}
+          {(a, i) => <Mystery a={a} i={i} mood={d.mood} inspect={inspect} />}
         </Deck>
       );
     case "pair":
@@ -538,14 +589,15 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
             <>
               <Sleeve a={a} inspect={inspect} />
               <Proof id={a.forward.evidence} inspect={inspect} accent>
-                ↓ Followed {times(a.forward.count)}
+                {a.partner.title} came straight after {a.title} in{" "}
+                {count(a.forward.count, "session")}
                 {a.tied ? " · tied for first" : ""}
               </Proof>
               <Sleeve a={a.partner} inspect={inspect} />
               <Proof id={a.reverse.evidence} inspect={inspect}>
                 ↑{" "}
                 {a.reverse.count
-                  ? "In reverse " + times(a.reverse.count)
+                  ? "In reverse in " + count(a.reverse.count, "session")
                   : "Never in reverse here"}
               </Proof>
             </>
@@ -558,7 +610,8 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
           {(a) => (
             <>
               <Sleeve a={a} inspect={inspect} />
-              <h3>{a.months.length} active months</h3>
+              <h3>{a.months.length} months in rotation</h3>
+              <p>Best monthly rank · #{a.best}</p>
               <div className="cr-months">
                 {a.months.map((m) => (
                   <Proof inspect={inspect} id={m.evidence} key={m.month}>
@@ -601,10 +654,14 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
                       <span>
                         {t.release} ·{" "}
                         {!t.count
-                          ? "No recorded plays"
+                          ? "No plays in this selection" +
+                            (t.lastKnown
+                              ? " · Last played " + stamp(t.lastKnown)
+                              : "")
                           : a.useTime
                             ? duration(t.score)
-                            : plays(t.score)}
+                            : plays(t.score) +
+                              (t.missing ? " · Time unknown" : "")}
                       </span>
                     </div>
                   </Proof>
@@ -620,7 +677,7 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
           {(a) => (
             <>
               <Sleeve a={a} inspect={inspect} />
-              <h3>{duration(a.seconds)}</h3>
+              <h3>This fits · {duration(a.seconds)}</h3>
               <div className="cr-strip">
                 <i
                   style={{ width: (a.seconds * 100) / (d.budget * 60) + "%" }}
@@ -675,11 +732,21 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
             <>
               <small className="cr-tag">On the compilation</small>
               <Sleeve a={a} inspect={inspect} />
-              <Proof id={a.recordingEvidence} inspect={inspect}>
+              <Proof id={a.evidence} inspect={inspect}>
                 <div>
                   <b>{a.track}</b>
-                  {a.count} of {a.recordingCount} linked plays here
+                  {plays(a.count)}{" "}
+                  {d.from === d.through
+                    ? "on " + stamp(d.from)
+                    : "in this selection"}
                 </div>
+              </Proof>
+              <small>Saved history through {stamp(d.through)}</small>
+              <Proof id={a.sourceEvidence} inspect={inspect}>
+                {plays(a.sourceCount)} on this compilation
+              </Proof>
+              <Proof id={a.recordingEvidence} inspect={inspect}>
+                {plays(a.recordingCount)} across all linked versions
               </Proof>
               <small className="cr-tag">Likely earlier album</small>
               <Sleeve a={a.original} inspect={inspect} />
@@ -705,8 +772,7 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
             <>
               <Sleeve a={a} inspect={inspect} />
               <Proof id={a.evidence} inspect={inspect}>
-                {a.sampler} sampled{" "}
-                {a.sampled === 1 ? "one track" : "two tracks"}
+                {a.sampler} tried {a.sampled === 1 ? "one track" : "two tracks"}
               </Proof>
               <Proof id={a.runEvidence} inspect={inspect} accent>
                 {a.donor} played it in order {times(a.runs)}
@@ -729,7 +795,13 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
                 {a.drawn ? "★ Your random pick" : "No recorded household plays"}
               </small>
               <Sleeve a={a} inspect={inspect} />
-              <h3>Added {stamp(a.added)}</h3>
+              <h3>In the library since {stamp(a.added)}</h3>
+              {d.historyStart && (
+                <p>
+                  No household plays recorded from {stamp(d.historyStart)} to{" "}
+                  {stamp(d.through)}.
+                </p>
+              )}
               <p>{a.genres.join(" · ")}</p>
               {a.source && <small>Library entry from {a.source}</small>}
             </>
@@ -744,20 +816,24 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
               <Sleeve a={a} inspect={inspect} />
               <small className="cr-tag">
                 {a.changed
-                  ? "A new favorite"
+                  ? "The most played song changed"
                   : a.before.tied || a.after.tied
-                    ? "A close call"
-                    : "Still on top"}
+                    ? "A tie leaves the result open"
+                    : "The same song stayed on top"}
               </small>
               <SongLink
                 song={a.before}
                 inspect={inspect}
-                label={"First · " + month(a.before.month)}
+                label={"First recorded month · " + month(a.before.month)}
               />
               <SongLink
                 song={a.after}
                 inspect={inspect}
-                label={"Latest · " + month(a.after.month)}
+                label={
+                  "Last month played in this selection · " +
+                  month(a.after.month) +
+                  (a.after.partial ? " through " + stamp(d.through) : "")
+                }
               />
             </>
           )}
@@ -770,9 +846,15 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
             <>
               <Sleeve a={a} inspect={inspect} />
               <small className="cr-tag">
-                {a.listener} · {stamp(a.day)}
+                {a.listener}’s evening · {stamp(a.day)} – {stamp(a.tomorrow)}
               </small>
               <h3>{duration(a.seconds)} with this record</h3>
+              <p>
+                Other albums are included below.{" "}
+                {d.through < a.tomorrow
+                  ? "The selected end date cuts this evening off at midnight."
+                  : ""}
+              </p>
               <div className="cr-rows">
                 {a.sequence.map((s, i) => (
                   <Proof
@@ -783,6 +865,10 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
                   >
                     <div>
                       <small>
+                        {s.day !== a.day &&
+                          a.sequence[i - 1]?.day !== s.day && (
+                            <b>After midnight · {stamp(s.day)}</b>
+                          )}
                         {stamp(s.at, true).slice(-8)} · {plays(s.count)}
                       </small>
                       <b>{s.title}</b>
@@ -792,7 +878,7 @@ function Shelves({ data: d, inspect }: Pick<Props, "data" | "inspect">) {
                 ))}
               </div>
               <Proof id={a.nightEvidence} inspect={inspect}>
-                Whole evening
+                See all recorded plays that evening
               </Proof>
             </>
           )}
@@ -834,9 +920,11 @@ function ListeningNote({
   s,
   note,
   save,
+  remove,
   busy,
   inspect,
 }: {
+  remove: () => void;
   s: NoteSession;
   note?: Note;
   save: (n: Note) => void;
@@ -860,7 +948,8 @@ function ListeningNote({
       </Proof>
       {note && (
         <p>
-          Saved · {note.track} · {note.keep ? "Keep" : "Return"}
+          Saved · {note.track} ·{" "}
+          {note.keep ? "Suggest again" : "Skip next month"}
         </p>
       )}
       <label>
@@ -877,8 +966,8 @@ function ListeningNote({
           value={keep ? "yes" : "no"}
           onChange={(e) => vote(e.target.value === "yes")}
         >
-          <option value="yes">Keep on the shelf</option>
-          <option value="no">Return to the collection</option>
+          <option value="yes">Suggest again next month</option>
+          <option value="no">Skip next month’s suggestion</option>
         </select>
       </label>
       <button
@@ -887,6 +976,16 @@ function ListeningNote({
       >
         {note ? "Update note" : "Save note"}
       </button>
+      {note && (
+        <button
+          className="cr-text"
+          type="button"
+          disabled={busy}
+          onClick={remove}
+        >
+          Remove note
+        </button>
+      )}
     </form>
   );
 }
@@ -926,10 +1025,18 @@ function Challenge({
       return;
     void journal.save(picks.filter((a) => a.id !== p.id));
   };
-  function remember(item: Picked, note: Note) {
-    const notes = [...item.notes.filter((n) => n.id !== note.id), note].sort(
-      (a, b) => b.at.localeCompare(a.at),
-    );
+  function remember(item: Picked, id: string, note?: Note) {
+    if (
+      !note &&
+      !window.confirm(
+        "Remove this shared listening note? The record will stay on the shelf.",
+      )
+    )
+      return;
+    const notes = [
+      ...item.notes.filter((n) => n.id !== id),
+      ...(note ? [note] : []),
+    ].sort((a, b) => b.at.localeCompare(a.at));
     void journal.save(
       picks.map((a) => (a.id === item.id ? { ...a, notes } : a)),
     );
@@ -947,6 +1054,11 @@ function Challenge({
               " of 5 picked · " +
               picks.filter((p) => p.notes.length).length +
               " reviewed"}
+        </p>
+        <p>
+          Everyone with access to Wrapped can see these notes. Open a saved note
+          to update or remove it. Removing the last note marks that record as
+          unreviewed.
         </p>
         {journal.error && (
           <p role="alert">
@@ -971,8 +1083,9 @@ function Challenge({
                 <span>{a.artist}</span>
                 <small>
                   {a.notes.length
-                    ? (a.notes[0].keep ? "Keep · " : "Return · ") +
-                      a.notes[0].track
+                    ? (a.notes[0].keep
+                        ? "Suggest again · "
+                        : "Skip next month · ") + a.notes[0].track
                     : "Open listening notes"}
                 </small>
               </button>
@@ -993,7 +1106,7 @@ function Challenge({
         </div>
         {carry.length > 0 && picks.length < 5 && (
           <div className="cr-controls">
-            Keep from {month(lastMonth)}
+            Suggested from {month(lastMonth)}
             {carry.map((p) => (
               <button
                 key={p.id}
@@ -1026,7 +1139,8 @@ function Challenge({
                     note={note}
                     inspect={inspect}
                     busy={busy}
-                    save={(n) => remember(focus, n)}
+                    save={(n) => remember(focus, s.id, n)}
+                    remove={() => remember(focus, s.id)}
                   />
                 );
               })}
@@ -1066,7 +1180,7 @@ function Controls({
   const shuffle = () =>
     update({ deal: crypto.getRandomValues(new Uint32Array(1))[0].toString() });
   const hint =
-    d.panel === "credits" ? "Album, artist or contributor" : "Album or artist";
+    d.panel === "credits" ? "Album, artist, name or role" : "Album or artist";
   return (
     <div className="cr-controls">
       {d.panel !== "lucky" && (
@@ -1121,8 +1235,8 @@ function Controls({
             onChange={(e) => update({ mood: e.target.value })}
           >
             <option value="any">Surprise me</option>
-            <option value="familiar">Familiar favorites</option>
-            <option value="adventure">Dig for rarities</option>
+            <option value="familiar">Old favorites</option>
+            <option value="adventure">Records you play less</option>
           </select>
           <button className="cr-btn" onClick={shuffle}>
             Deal again
@@ -1168,7 +1282,9 @@ function Controls({
         </select>
       )}
       {d.panel === "credits" && (
-        <small>{d.people.toLocaleString("en-GB")} indexed contributors</small>
+        <small>
+          {count(d.people, "person", "people")} with matching credits
+        </small>
       )}
       {d.panel === "original" && (
         <select
@@ -1240,11 +1356,26 @@ function Controls({
   );
 }
 export default function Crates(props: Props) {
-  const { data: d, options, setOptions, inspect } = props;
+  const { data: d, options, setOptions, inspect, change } = props;
+  const expand = () =>
+    change({
+      year: "all",
+      from: "",
+      to: "",
+      week: "",
+      month: "",
+      atlasDay: "",
+      atlasWeek: "",
+      "opt.cratePage": "",
+    });
   const [title, intro, empty] = panels[d.panel];
   const open = (panel: string) =>
     setOptions({
-      ...Object.fromEntries(Object.keys(options).map((k) => [k, ""])),
+      ...Object.fromEntries(
+        Object.keys(options)
+          .filter((k) => k !== "listener")
+          .map((k) => [k, ""]),
+      ),
       panel,
     });
   const numbered = groups.flatMap((g) => g.panels);
@@ -1260,10 +1391,12 @@ export default function Crates(props: Props) {
             {g.panels.map((p) => (
               <button
                 key={p}
+                aria-label={panels[p][0]}
                 aria-pressed={d.panel === p}
                 onClick={() => open(p)}
               >
                 {panels[p][0]}
+                <small>{hints[p]}</small>
               </button>
             ))}
           </div>
@@ -1300,6 +1433,32 @@ export default function Crates(props: Props) {
           </div>
           <h2>{title}</h2>
           <p>{intro}</p>
+          {[
+            "second",
+            "minutes",
+            "credits",
+            "lending",
+            "original",
+            "then",
+            "evening",
+          ].includes(d.panel) && (
+            <small>
+              {d.panel === "lending"
+                ? "Whole household"
+                : d.profile || "All profiles"}{" "}
+              ·{" "}
+              {d.panel === "second" && d.historyStart
+                ? "History from " + stamp(d.historyStart) + " to "
+                : "History through "}
+              {stamp(d.through)}
+            </small>
+          )}
+          {d.panel === "trap" && d.trackFilter && (
+            <small>
+              We compare the chosen song with all tracks from that album in this
+              selection.
+            </small>
+          )}
         </div>
         <Controls {...props} />
         {d.panel === "challenge" && <Challenge {...props} data={d} />}
@@ -1324,6 +1483,26 @@ export default function Crates(props: Props) {
               {d.find ? "Clear your search or try another artist. " : ""}
               {empty}
             </p>
+            {d.panel === "minutes" && d.shortest && d.shortest <= 86400 && (
+              <button
+                className="cr-btn"
+                onClick={() =>
+                  setOptions({
+                    minutes: String(Math.ceil(d.shortest! / 60)),
+                    cratePage: "",
+                  })
+                }
+              >
+                Try the shortest record · {duration(d.shortest)}
+              </button>
+            )}
+            {d.canExpand && d.panel !== "challenge" && (
+              <button className="cr-btn" onClick={expand}>
+                {d.panel === "seasons"
+                  ? "Compare across years"
+                  : "Check all years"}
+              </button>
+            )}
           </div>
         )}
         {!!d.total && (

@@ -99,6 +99,19 @@ export async function testCapsules(browser, local, year) {
     await ready(".cp-anniversary .cp-picker button:disabled");
     assert.equal(option("anniversary"), null);
     await fits();
+    const info = await (
+      await fetch(local + "/api/insights?view=capsules")
+    ).json();
+    await page.goto(
+      local + "/?view=capsules&from=" + info.asOf + "&to=" + info.asOf,
+    );
+    await ready(".cp-banner h2");
+    assert.equal(await page.locator(".cp-periods > *").count(), 1);
+    assert.match(
+      await page.locator(".cp-change").innerText(),
+      /Today is still in progress/,
+    );
+    assert.equal(await page.locator(".cp-day").count(), 0);
     assert.deepEqual(errors, []);
     console.log(
       "Passed Sunday recap navigation, discovery, On this day, ordered evidence and phone layouts.",

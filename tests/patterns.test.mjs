@@ -131,6 +131,8 @@ test("69 shifted days take the next early morning, even beyond the selected year
   assert.deepEqual(r.ids(r.peaks[1].b), [a.id, b.id]);
   assert.equal(r.busiest[1].b.plays, 2);
   assert.equal(r.items[0].added, 1);
+  assert.deepEqual(r.ids({ evidence: r.items[0].incoming }), [b.id]);
+  assert.equal(r.items[0].after, "2026-01-01");
   assert.equal(query("midnight", [a, b, c], { cut: 0 }).total, 0);
 });
 
@@ -146,7 +148,17 @@ test("70 lift uses the same destination baseline after choosing a source and nev
   assert.equal(link.lift, 2);
   assert.equal(link.count, 2);
   assert.deepEqual(r.ids(link), [a.id, b.id, c.id, d.id]);
-  assert.equal(query("flow", [a, b, c], {}, { genre: "Jazz" }).total, 0);
+  for (const filters of [{ genre: "Jazz" }, { primaryGenre: "Jazz" }]) {
+    const next = query("flow", [a, b, c], {}, filters);
+    assert.equal(next.source, "Jazz");
+    assert.equal(next.links.length, 1);
+    assert.equal(next.links[0].to, "Folk");
+    assert.deepEqual(next.ids(next.links[0]), [a.id, b.id]);
+    assert.equal(
+      query("flow", [a, b, c], { source: "all" }, filters).links.length,
+      2,
+    );
+  }
   assert.equal(query("flow", [a, play(0)]).total, 0);
   assert.equal(query("flow", [a, play(0), b]).total, 0);
   assert.equal(query("flow", [a, b, play(180)]).total, 0);
@@ -247,7 +259,15 @@ test("75 sequential contributions reconcile to the measured session delta includ
     {},
     { from: day(2), to: day(3) },
   );
-  assert.deepEqual(fromZero.parts, [1800, 0, 0]);
+  assert.deepEqual(fromZero.parts, []);
+  assert.equal(fromZero.sides[0].covered, false);
+  const silence = query(
+    "growth",
+    [play(-86400), ...rows.slice(1)],
+    {},
+    { from: day(2), to: day(3) },
+  );
+  assert.deepEqual(silence.parts, [1800, 0, 0]);
   assert.equal(fromZero.sides[0].partial, true);
 });
 
@@ -324,6 +344,8 @@ test("77 all sessions include long Loom runs and preserve evidence across opener
   assert.equal(r.longest.plays, 2);
   assert.equal(r.longest.start, new Date(start).toISOString());
   assert.equal(r.longest.profile, "Person");
+  assert.equal(r.longest.finalTrack, last.track);
+  assert.equal(r.longest.next.gap, 1170);
   assert.deepEqual(r.ids(r.longest), [first.id, last.id]);
   assert.deepEqual(r.ids(r.overall.at(-1)), [first.id, last.id]);
   assert.deepEqual(r.ids(r.items[0].curve.at(-2)), [two.id]);
@@ -352,6 +374,7 @@ test("78 repeat intervals never join two people's plays and can start before the
   assert.equal(r.total, 1);
   assert.equal(r.overall.n, 2);
   assert.equal(r.overall.median, 43350);
+  assert.equal(r.overall.bins[3].outside, 1);
   assert.deepEqual(r.ids(r.overall.bins[1]), [b.id, c.id]);
   assert.deepEqual(r.ids(r.overall.bins[3]), [a.id, b.id]);
 });
@@ -370,7 +393,15 @@ test("79 rotation includes the threshold-crossing artist with deterministic ties
   );
   const r = query("rotation", rows, { threshold: 80 });
   assert.equal(r.months[0].count, 3);
+  assert.equal(r.months[0].before, 750);
   assert.equal(r.proof(r.months[0]).seconds, 1000);
+  const unidentified = query("rotation", [
+    ...rows,
+    play(1200, 4000, { artist: "Unknown artist" }),
+  ]);
+  assert.equal(unidentified.excluded, 1);
+  assert.equal(unidentified.months[0].artists, 3);
+  assert.equal(unidentified.months[0].total, 1000);
 });
 
 test("80 session fifths split boundary-spanning tracks, subtract overlap and use prior profile plays", () => {
@@ -400,6 +431,7 @@ test("81 release grid excludes unverified years and preserves both plays and kno
   const r = query("eras", rows);
   assert.deepEqual(r.columns, [2025, 2026]);
   assert.equal(r.excluded, 2);
+  assert.equal(r.proof({ evidence: r.undated }).plays, 2);
   assert.equal(r.entries.length, 1);
   assert.equal(r.entries[0].total.plays, 3);
   assert.equal(r.entries[0].total.seconds, 180);
@@ -442,4 +474,85 @@ test("72 paginating shifts registers evidence only for the chosen week set", () 
     registered,
     b.items.map((x) => x.label),
   );
+});
+
+test("Night listening counts late minutes by profile and treats the two sides of midnight as neighbours", () => {
+  const before = play(0, 600, { at: "2026-01-05T22:55Z" }),
+    after = play(0, 300, { at: "2026-01-08T23:05Z" });
+  const early = play(0, 600, { at: "2026-01-05T08:00Z", profile: "Other" });
+  const r = query("owl", [before, after]);
+  assert.equal(r.months[0].splits[0].q[1] % 1440, 0);
+  const night = query("owl", [early, before, after]);
+  assert.deepEqual(
+    night.profiles.map((p) => [p.profile, p.months[0].share]),
+    [
+      ["Other", 0],
+      ["Person", 1],
+    ],
+  );
+  assert.deepEqual(night.ids(night.profiles[1].months[0]), [
+    before.id,
+    after.id,
+  ]);
+  const choice = query("owl", [play(0, 1200, { at: "2026-01-06T20:50Z" })], {
+    night: 22,
+  });
+  assert.equal(choice.profiles[0].months[0].share, 0.5);
+});
+
+test("Weekly wheel and simultaneous plays divide overnight intervals at midnight and retain contributions", () => {
+  const a = play(0, 1200, { at: "2026-01-05T22:55Z" }),
+    b = play(0, 600, { at: "2026-01-05T23:00Z", profile: "Other" });
+  const w = query("week", [a]);
+  assert.equal(w.slots[23].seconds, 300);
+  assert.equal(w.slots[24].seconds, 900);
+  assert.equal(w.slots[24].starts, 0);
+  assert.equal(w.proof(w.slots[24]).seconds, 900);
+  const p = query("parallel", [a, b]);
+  assert.equal(p.day.label, "2026-01-06");
+  assert.equal(p.lines.length, 2);
+  assert.equal(p.day.listener - p.day.union, 600);
+  assert.equal(p.listener - p.union, 600);
+  const dst = query("week", [play(0, 5400, { at: "2026-10-25T00:15Z" })]);
+  assert.equal(dst.slots[6 * 24 + 2].seconds, 5400);
+  assert.equal(dst.slots[6 * 24 + 2].plays, 1);
+});
+
+test("One afternoon of music is one listening date and no later return", () => {
+  const album = query("affinity", [play(), play(180), play(360)]);
+  assert.equal(album.items[0].kind, "One listening date");
+  assert.equal(album.items[0].firstDay, 3);
+  assert.equal(album.items[0].active, 1);
+  assert.equal(album.items[0].returned, null);
+  const returning = query("affinity", [play(), play(5 * 86400)]);
+  assert.equal(returning.items[0].returned, 5);
+  assert.equal(query("affinity", [play()], {}, {}, day(89)).complete, 0);
+});
+
+test("An unfinished date never counts as a surprise for missing evening music", () => {
+  const rows = Array.from({ length: 13 }, (_, i) => play(7 * 86400 * i, 1200));
+  const today = day(84);
+  assert.equal(
+    query("unusual", rows, { date: today }, {}, today).dates.includes(today),
+    false,
+  );
+  assert.equal(
+    query("unusual", rows, { date: today }, {}, today).covered,
+    false,
+  );
+});
+
+test("Growth shares calendar comparison defaults and offers consecutive spans", () => {
+  const rows = [play(-365 * 86400), play()];
+  const matching = query("growth", rows, {}, { year: "2026" }, "2026-03-31");
+  assert.equal(matching.sides[0].start, "2025-01-01");
+  assert.equal(matching.sides[0].end, "2025-03-31");
+  const equal = query(
+    "growth",
+    rows,
+    { baseline: "equal" },
+    { year: "2026" },
+    "2026-03-31",
+  );
+  assert.equal(equal.sides[0].end, "2025-12-31");
 });

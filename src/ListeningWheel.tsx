@@ -44,8 +44,9 @@ export function GenreProgress({ coverage }: Pick<Props, "coverage">) {
       {total === 1 ? "album" : "albums"} checked · {number(tagged)} tagged
       {checked < total && (
         <span>
-          More albums are waiting. Some plays may move out of Unknown as tags
-          arrive.
+          {number(total - checked)}{" "}
+          {total - checked === 1 ? "album is" : "albums are"} waiting for a
+          genre check. Untagged music stays under Unknown.
         </span>
       )}
     </p>
@@ -126,7 +127,7 @@ function Wheel({
                 time(bucket.seconds) +
                 ", " +
                 number(bucket.plays) +
-                " plays"
+                (bucket.plays === 1 ? " play" : " plays")
               }
               onClick={() => pick(bucket)}
               onKeyDown={(event) => {
@@ -320,6 +321,16 @@ export function ListeningWheel({
   const { year, month, atlasDay, primaryGenre } = filters;
   const { level, buckets } = atlas;
   const palette = genreColours(atlas, primaryGenre);
+  const peak = buckets.reduce<TimeBucket | undefined>(
+    (best, b) => (!best || b.seconds > best.seconds ? b : best),
+    undefined,
+  );
+  const total = atlas.genres.reduce((n, g) => n + g.seconds, 0);
+  const tagged =
+    total - (atlas.genres.find((g) => g.name === "Unknown")?.seconds ?? 0);
+  const leader = atlas.genres.find(
+    (g) => g.name !== "Unknown" && g.seconds > 0,
+  );
   function pick(bucket: TimeBucket) {
     switch (level) {
       case "all":
@@ -335,7 +346,7 @@ export function ListeningWheel({
         change({ atlasDay: bucket.key });
         break;
       case "day":
-        detail({ hour: bucket.key });
+        detail({ hour: bucket.key, timeline: "time" });
         break;
     }
   }
@@ -391,14 +402,31 @@ export function ListeningWheel({
         <button
           className="wheel-plays"
           type="button"
-          onClick={() => detail({})}
+          onClick={() => detail({ timeline: "time" })}
         >
           View plays <span aria-hidden="true">↗</span>
         </button>
       </div>
-      {coverage && coverage.checked < coverage.total && (
-        <GenreProgress coverage={coverage} />
+      {peak && peak.seconds > 0 && (
+        <p className="wheel-answer">
+          <strong>{periodName(level, peak)}</strong>{" "}
+          {buckets.length > 1 ? "had the most listening time" : "had"} ·{" "}
+          {time(peak.seconds)}.{" "}
+          {!primaryGenre && leader && (
+            <>
+              Your leading named genre was <strong>{leader.name}</strong> with{" "}
+              {time(leader.seconds)}.
+            </>
+          )}
+        </p>
       )}
+      {total > 0 && tagged < total && (
+        <p className="wheel-note">
+          {((100 * tagged) / total).toFixed(1)}% of listening time in this
+          period has a known genre.
+        </p>
+      )}
+      {coverage && <GenreProgress coverage={coverage} />}
       <div className="wheel-body">
         <Wheel
           atlas={atlas}

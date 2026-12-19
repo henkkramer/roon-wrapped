@@ -93,7 +93,7 @@ export async function registerView(db, input) {
 export function syncStatus(saved, now = Date.now()) {
   const live = saved?.seenAt > now - 35_000;
   return {
-    state: live ? saved.state : "offline",
+    state: live ? saved.state : "stale",
     connected: live && !!saved.connected,
     lastSyncedAt: saved?.lastSyncedAt ?? null,
     updatedAt: saved?.updatedAt ?? null,

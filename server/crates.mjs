@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { albumKey, dayMs, matches, measures } from "./core.mjs";
 
+import { orderedAlbums, verifiedEdition } from "./records.mjs";
+
 export const crateOptions = [
   "panel",
   "find",
@@ -51,20 +53,7 @@ function favorite(ctx, plays) {
   };
 }
 function tracklist(ctx, id, plays) {
-  const list = ctx.tracklists?.get(id);
-  if (
-    !list?.verified ||
-    !list.expected ||
-    list.tracks?.length !== list.expected
-  )
-    return null;
-  const keys = new Set(list.tracks.map((t) => t.trackId));
-  if (
-    keys.size !== list.expected ||
-    plays.some((r) => r.albumId !== id || !keys.has(r.trackId))
-  )
-    return null;
-  return list.tracks;
+  return verifiedEdition(ctx, id, plays) ? ctx.tracklists.get(id).tracks : null;
 }
 
 // Keep unfiltered profile history alongside selected plays. A genre, calendar or
@@ -147,15 +136,21 @@ function draw(list, seed, key) {
     .map(([, a]) => a);
 }
 function trap({ ctx, opt, selected }) {
+  // A drill-down to one track must not turn every record into a 100% hit.
+  const scope = { ...ctx.filters, trackId: undefined };
   const choices = [];
   for (const a of selected) {
-    const groups = Map.groupBy(a.selected, (r) => r.trackId);
+    const rows = ctx.filters.trackId
+      ? a.past.filter((r) => matches(r, scope))
+      : a.selected;
+    const groups = Map.groupBy(rows, (r) => r.trackId);
     const top = [...groups.values()].sort(byCount)[0];
-    const share = top.length / a.selected.length;
-    if (share < 0.8) continue;
+    const share = top.length / rows.length;
+    if (share < 0.8 || !a.selected.some((r) => r.trackId === top[0].trackId))
+      continue;
     const list = tracklist(ctx, a.id, a.past);
     if (list?.length === 1) continue;
-    choices.push({ a, groups, top, share, list });
+    choices.push({ a, rows, groups, top, share, list });
   }
   choices.sort(
     (a, b) =>
@@ -163,10 +158,10 @@ function trap({ ctx, opt, selected }) {
       byCount(a.top, b.top) ||
       byPlays(a.a, b.a),
   );
-  return shelf(opt, choices, ({ a, groups, top, share, list }) => ({
-    ...cover(ctx, a),
+  return shelf(opt, choices, ({ a, rows, groups, top, share, list }) => ({
+    ...cover(ctx, a, rows),
     share,
-    hit: favorite(ctx, a.selected),
+    hit: favorite(ctx, rows),
     flip: list
       ?.filter((t) => t.trackId !== top[0].trackId)
       .map((t) => {
@@ -182,50 +177,17 @@ function trap({ ctx, opt, selected }) {
   }));
 }
 
-// Scan the unbroken stream, never the filtered tracks. A complete run here is
-// the measured sequence on a verified edition, not proof of seconds heard.
-function runs(ctx, albums) {
-  const result = new Map(),
-    editions = new Map();
-  for (const a of albums.values()) {
-    const list = tracklist(ctx, a.id, ctx.indexes.album.get(a.id) || []);
-    if (list) editions.set(a.id, list);
-  }
-  for (const { rows } of ctx.sessions) {
-    for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].albumId,
-        list = editions.get(id);
-      if (!list || rows[i].trackId !== list[0].trackId) continue;
-      if (
-        !list.every((t, j) => {
-          const k = i + j,
-            r = rows[k];
-          return (
-            r &&
-            r.day <= ctx.to &&
-            r.albumId === id &&
-            r.trackId === t.trackId &&
-            r.seconds > 0 &&
-            rows[k - 1]?.ms !== r.ms &&
-            rows[k + 1]?.ms !== r.ms
-          );
-        })
-      )
-        continue;
-      if (!result.has(id)) result.set(id, []);
-      result.get(id).push(rows.slice(i, i + list.length));
-    }
-  }
-  return result;
+function runs(ctx) {
+  return orderedAlbums(ctx, ctx.indexes.album);
 }
-function second({ ctx, opt, albums, eligible, profile }) {
-  const ordered = runs(ctx, albums),
+function second({ ctx, opt, eligible, profile }) {
+  const ordered = runs(ctx),
     cutoff = monthsBefore(ctx.to, 6),
     choices = [];
   for (const a of eligible) {
     const full = ordered
       .get(a.id)
-      ?.filter((run) => !profile || run[0].profile === profile);
+      ?.complete.filter((run) => !profile || run[0].profile === profile);
     if (full?.length === 1 && full[0].at(-1).day <= cutoff)
       choices.push({ a, rows: full[0] });
   }
@@ -237,6 +199,8 @@ function second({ ctx, opt, albums, eligible, profile }) {
       run: {
         day: rows[0].day,
         listener: rows[0].profile,
+        laterDay:
+          a.past.at(-1).ms > rows.at(-1).ms ? a.past.at(-1).day : undefined,
         count: rows.length,
         evidence: ctx.evidence("Only ordered run · " + a.title, rows),
       },
@@ -288,6 +252,8 @@ function pair({ ctx, opt, albums, selected }) {
         !ids.has(x.id) ||
         !ids.has(y.id) ||
         x.ms === y.ms ||
+        rows[i - 2]?.ms === x.ms ||
+        rows[i + 1]?.ms === y.ms ||
         !(x.seconds > 0 && y.seconds > 0)
       )
         continue;
@@ -333,21 +299,25 @@ function pair({ ctx, opt, albums, selected }) {
   }));
 }
 function steady({ ctx, opt, selected }) {
-  const stars = new Set();
+  const best = new Map();
   for (const rows of Map.groupBy(ctx.rows, monthOf).values()) {
     const rank = [...Map.groupBy(rows, albumKey)].sort((a, b) =>
       byCount(a[1], b[1]),
     );
-    const fifth = rank[4]?.[1].length || 1;
-    for (const [id, plays] of rank) if (plays.length >= fifth) stars.add(id);
+    let place = 0;
+    for (const [i, [id, plays]] of rank.entries()) {
+      if (!i || plays.length !== rank[i - 1][1].length) place = i + 1;
+      best.set(id, Math.min(best.get(id) ?? Infinity, place));
+    }
   }
   const regulars = selected
-    .filter((a) => !stars.has(a.id))
+    .filter((a) => best.get(a.id) > 5)
     .map((a) => ({ a, months: Map.groupBy(a.selected, monthOf) }))
     .filter((r) => r.months.size >= 9)
     .sort((a, b) => b.months.size - a.months.size || byPlays(a.a, b.a));
   return shelf(opt, regulars, ({ a, months }) => ({
     ...cover(ctx, a),
+    best: best.get(a.id),
     months: [...months].map(([month, rows]) => ({
       month,
       count: rows.length,
@@ -364,7 +334,8 @@ function middle({ ctx, opt, albums, finds }) {
         a.release &&
         a.release <= Number(ctx.to.slice(0, 4)) &&
         (a.selected.length ||
-          (a.meta.added && a.meta.added <= ctx.to && !a.past.length)),
+          a.past.length ||
+          (a.meta.added && a.meta.added <= ctx.to)),
     ),
     (a) => a.artist,
   );
@@ -377,7 +348,7 @@ function middle({ ctx, opt, albums, finds }) {
       (a) => a.release > first.release && a.release < last.release,
     );
     if (!inner.length) continue;
-    const useTime = inner.every((a) =>
+    const useTime = [first, ...inner, last].every((a) =>
       a.selected.every((r) => r.seconds != null),
     );
     const score = (a) =>
@@ -397,6 +368,8 @@ function middle({ ctx, opt, albums, finds }) {
       timeline: [first, ...inner, last].map((a) => ({
         ...cover(ctx, a),
         score: score(a),
+        lastKnown: a.past.at(-1)?.day,
+        missing: a.selected.some((r) => r.seconds == null),
         highlight: a !== first && a !== last && score(a) === min,
       })),
     }),
@@ -417,6 +390,10 @@ function minutes({ ctx, opt, eligible }) {
   return {
     budget,
     timed: timed.length,
+    shortest:
+      !fits.length && timed.length
+        ? timed.reduce((n, a) => Math.min(n, a.meta.seconds), Infinity)
+        : undefined,
     ...shelf(opt, fits, (a) => ({
       ...cover(ctx, a, a.past),
       source: a.meta.source,
@@ -496,7 +473,7 @@ function credits({ ctx, opt, albums, finds }) {
     .filter(({ id, a }) => index.get(id).some((e) => e.a !== a))
     .sort((a, b) => byPlays(a.a, b.a) || a.name.localeCompare(b.name));
   return {
-    people: index.size,
+    people: new Set(choices.map((c) => c.id)).size,
     ...shelf(opt, choices, ({ id, name, role, a }) => ({
       ...cover(ctx, a),
       source: a.meta.source,
@@ -562,30 +539,39 @@ function original({ ctx, opt, albums, selected }) {
   choices.sort((a, b) => byCount(a.plays, b.plays) || byTitle(a.a, b.a));
   return {
     matches: links.size,
-    ...shelf(opt, choices, ({ a, b, tracks, i, recordings, source }) => ({
-      ...cover(ctx, a, source),
-      source: a.meta.source,
-      track: source[0].track,
-      recordingCount: recordings.length,
-      recordingEvidence: ctx.evidence(
-        "Linked copies · " + source[0].track,
-        recordings,
-      ),
-      original: cover(ctx, b, b.past),
-      tracklist: tracks.slice(Math.max(0, i - 1), i + 2).map((t) => ({
-        title: t.title,
-        position: t.disc + "." + t.number,
-        highlight: t === tracks[i],
-        evidence: ctx.evidence(
-          b.title + " · " + t.title,
-          b.past.filter((r) => r.trackId === t.trackId),
+    ...shelf(
+      opt,
+      choices,
+      ({ a, b, tracks, i, recordings, source, plays }) => ({
+        ...cover(ctx, a, plays),
+        sourceCount: source.length,
+        sourceEvidence: ctx.evidence(
+          "Compilation plays through " + ctx.to + " · " + source[0].track,
+          source,
         ),
-      })),
-    })),
+        source: a.meta.source,
+        track: source[0].track,
+        recordingCount: recordings.length,
+        recordingEvidence: ctx.evidence(
+          "Linked copies · " + source[0].track,
+          recordings,
+        ),
+        original: cover(ctx, b, b.past),
+        tracklist: tracks.slice(Math.max(0, i - 1), i + 2).map((t) => ({
+          title: t.title,
+          position: t.disc + "." + t.number,
+          highlight: t === tracks[i],
+          evidence: ctx.evidence(
+            b.title + " · " + t.title,
+            b.past.filter((r) => r.trackId === t.trackId),
+          ),
+        })),
+      }),
+    ),
   };
 }
-function lending({ ctx, opt, albums, selected, profile }) {
-  const ordered = runs(ctx, albums),
+function lending({ ctx, opt, selected, profile }) {
+  const ordered = runs(ctx),
     choices = [];
   const listeners = [...new Set(ctx.all.map((r) => r.profile))].sort();
   const listener =
@@ -596,7 +582,7 @@ function lending({ ctx, opt, albums, selected, profile }) {
       (r) => r.profile,
     );
     const runsBy = Map.groupBy(
-      ordered.get(a.id) || [],
+      ordered.get(a.id)?.complete || [],
       (run) => run[0].profile,
     );
     for (const sampler of new Set(a.selected.map((r) => r.profile))) {
@@ -682,6 +668,7 @@ function sealed({ ctx, opt, albums, finds }) {
     genre,
     cutoff,
     indexed: added.length,
+    historyStart: rows[0]?.day,
     notice,
     ...shelf(opt, pool, (a, i) => ({
       ...cover(ctx, a),
@@ -720,7 +707,13 @@ function thenNow({ ctx, opt, selected }) {
       ...cover(ctx, a),
       changed,
       before: { ...favorite(ctx, early), month: first },
-      after: { ...favorite(ctx, recent), month: latest },
+      after: {
+        ...favorite(ctx, recent),
+        month: latest,
+        partial:
+          ctx.to.slice(0, 7) === latest &&
+          iso(Date.parse(ctx.to) + dayMs).slice(0, 7) === latest,
+      },
     }),
   );
 }
@@ -734,7 +727,8 @@ function challenge({ ctx, opt, albums, eligible }) {
       ? opt.monthOfPicks
       : end;
   const pool = eligible
-    .filter((a) => a.past[0].day.slice(0, 7) <= month)
+    .map((a) => ({ ...a, past: a.past.filter((r) => monthOf(r) <= month) }))
+    .filter((a) => a.past.length)
     .sort(byNeglect);
   const focus = albums.get(opt.pick);
   const sessions = [];
@@ -760,13 +754,7 @@ function challenge({ ctx, opt, albums, eligible }) {
     start,
     end,
     sessions: sessions.reverse(),
-    ...shelf(opt, pool, (a) =>
-      cover(
-        ctx,
-        a,
-        a.past.filter((r) => monthOf(r) <= month),
-      ),
-    ),
+    ...shelf(opt, pool, (a) => cover(ctx, a, a.past)),
   };
 }
 const nightOf = (r) =>
@@ -797,7 +785,11 @@ function evening({ ctx, opt, selected }) {
       const night = nights.get(k),
         blocks = [];
       for (const r of night) {
-        if (!blocks.length || albumKey(blocks.at(-1)[0]) !== albumKey(r))
+        if (
+          !blocks.length ||
+          albumKey(blocks.at(-1)[0]) !== albumKey(r) ||
+          blocks.at(-1)[0].day !== r.day
+        )
           blocks.push([]);
         blocks.at(-1).push(r);
       }
@@ -805,6 +797,7 @@ function evening({ ctx, opt, selected }) {
         ...cover(ctx, a, rows),
         seconds,
         day: nightOf(rows[0]),
+        tomorrow: iso(Date.parse(nightOf(rows[0])) + dayMs),
         listener: rows[0].profile,
         nightEvidence: ctx.evidence(
           rows[0].profile + " · evening of " + nightOf(rows[0]),
@@ -812,6 +805,7 @@ function evening({ ctx, opt, selected }) {
         ),
         sequence: blocks.map((block) => ({
           at: block[0].at,
+          day: block[0].day,
           title: block[0].album,
           artist: block[0].artist,
           highlight: albumKey(block[0]) === a.id,
@@ -865,6 +859,10 @@ export function crates(ctx, opt = {}) {
     find,
     profile,
     through: ctx.to,
+    from: ctx.from,
+    historyStart: ctx.history[0]?.day,
+    trackFilter: !!ctx.filters.trackId,
+    canExpand: ctx.history.some((r) => r.day < ctx.from || r.day > ctx.to),
     ...panels.get(panel)({
       ctx,
       opt,

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import type { Filters, ListeningStats, Play } from "./model";
 import { Age, Counts, Firsts } from "./Foundations";
+import { elapsed, playCount } from "./format";
 import { timeZone } from "./timezone";
 import "./insights.css";
 
@@ -143,9 +144,9 @@ function EvidenceDialog({
         <>
           <div className="proof-summary">
             <p>
-              {proof.plays.toLocaleString("en-GB")}{" "}
-              {proof.plays === 1 ? "play" : "plays"} ·{" "}
-              {proof.seconds.toLocaleString("en-GB")} recorded seconds
+              {playCount(proof.plays)} ·{" "}
+              {proof.known ? elapsed(proof.seconds) : "Duration unavailable"} ·
+              Oldest first
               {proof.known < proof.plays
                 ? " · " + (proof.plays - proof.known) + " missing durations"
                 : ""}
@@ -181,7 +182,9 @@ function EvidenceDialog({
                 <div>
                   {r.album} {r.release ? "(" + r.release + ")" : ""} ·{" "}
                   {r.genre || "Unknown"} ·{" "}
-                  {r.seconds == null ? "Duration unavailable" : r.seconds + "s"}
+                  {r.seconds == null
+                    ? "Duration unavailable"
+                    : elapsed(r.seconds)}
                 </div>
               </li>
             ))}
@@ -214,7 +217,7 @@ export function Insight({
         Object.entries(updates).map(([k, v]) => ["opt." + k, v]),
       ),
     );
-  const props = { options, setOptions, inspect };
+  const props = { options, setOptions, inspect, change };
   const { scope } = info;
   const period =
     scope.from <= scope.to
@@ -225,7 +228,7 @@ export function Insight({
       <div className="analysis-scope">
         <span>
           {period} · {params.profile || "All profiles"} ·{" "}
-          {scope.plays.toLocaleString("en-GB")} plays
+          {playCount(scope.plays)}
         </span>
         <span>
           {scope.earliest && scope.latest

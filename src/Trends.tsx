@@ -16,11 +16,12 @@ type Side = Stats & {
   latest: string | null;
   start: string;
   covered: boolean;
+  contributions?: number;
 };
 type Change = {
   panel: "change";
   dimension: string;
-  difference: number;
+  difference: number | null;
   max: number;
   steps: {
     label: string;
@@ -30,7 +31,7 @@ type Change = {
     values: Stats[];
   }[];
 };
-type Hour = Stats & { weekdays: number[] };
+type Hour = Stats & { weekdays: number[]; starts: number };
 type Wheels = {
   panel: "wheels";
   clocks: Hour[][];
@@ -42,11 +43,12 @@ type Place = { rank: number; plays: number; evidence: string };
 type Leader = Place & {
   artist: string;
   tied: boolean;
+  firstMonth: boolean;
   previous: (Place & { month: string }) | null;
 };
 type Race = {
   panel: "race";
-  races: (Month & { top: Leader[]; cutTie: boolean })[][];
+  races: (Month & { top: Leader[]; cutTie: boolean; excluded: number })[][];
 };
 type Flow = Month & Stats & { bands: (Stats & { share: number | null })[] };
 type Genres = {
@@ -67,6 +69,8 @@ type Report = {
   sides: Side[];
   profiles: string[];
   warnings: string[];
+  split: boolean;
+  suggestion: Options | null;
   asOf: string;
 } & (Change | Wheels | Race | Genres | Typical);
 type Props = {
@@ -104,6 +108,49 @@ const delta = (seconds: number) =>
   (seconds < 0 ? "−" : seconds > 0 ? "+" : "") + time(Math.abs(seconds));
 const profile = (s: Side) => (s.profile === "all" ? "All profiles" : s.profile);
 const pct = (n: number, max: number) => (100 * n) / (max || 1) + "%";
+const range = (s: Side) =>
+  date(s.from) + (s.to !== s.from ? " – " + date(s.to) : "");
+function compare(sides: Side[], seconds: number) {
+  const [a, b] = sides;
+  const sameListener = a.profile === b.profile;
+  const sameDates = a.from === b.from && a.to === b.to;
+  const yearApart = (start: string, end: string) =>
+    start.slice(4) === end.slice(4) &&
+    Number(end.slice(0, 4)) === Number(start.slice(0, 4)) + 1;
+  const amount = seconds
+    ? time(Math.abs(seconds)) + (seconds > 0 ? " more" : " less")
+    : "the same amount of";
+  const than = seconds ? " than " : " as ";
+  if (sameListener) {
+    if (sameDates) return "Both selections use the same profile and dates.";
+    if (yearApart(a.from, b.from) && yearApart(a.to, b.to))
+      return (
+        "You spent " +
+        amount +
+        " time listening in " +
+        b.from.slice(0, 4) +
+        than +
+        "over the same dates in " +
+        a.from.slice(0, 4) +
+        "."
+      );
+    return (
+      "You spent " +
+      amount +
+      " time listening during " +
+      range(b) +
+      than +
+      "during " +
+      range(a) +
+      "."
+    );
+  }
+  const who = (s: Side) =>
+    profile(s) + (sameDates ? "" : " (" + range(s) + ")");
+  return (
+    who(b) + " recorded " + amount + " listening time" + than + who(a) + "."
+  );
+}
 function Proof({
   value,
   inspect,
@@ -139,8 +186,15 @@ const reset = {
 };
 function Comparison({ data, setOptions, inspect }: Omit<Props, "options">) {
   const [a, b] = data.sides;
+  const missing = data.sides.find((s) => !s.covered);
   return (
     <>
+      {data.split && (
+        <p>
+          All time compares two equal spans of your saved history. We leave out
+          the oldest day if the number of dates is odd.
+        </p>
+      )}
       <div className="tr-scopes">
         {data.sides.map((s) => (
           <div key={s.key}>
@@ -148,7 +202,19 @@ function Comparison({ data, setOptions, inspect }: Omit<Props, "options">) {
               <b>{s.key}</b>
               <strong>{profile(s)}</strong>
               <Proof inspect={inspect} value={s.evidence}>
-                {duration(s)} · {plays(s.plays)}
+                {s.covered
+                  ? s.contributions == null
+                    ? duration(s) + " · " + plays(s.plays)
+                    : (s.contributions && !s.seconds && !s.known
+                        ? "Unmeasured"
+                        : time(s.seconds)) +
+                      " · " +
+                      number(s.plays) +
+                      (s.plays === 1 ? " start" : " starts") +
+                      " · " +
+                      plays(s.contributions) +
+                      " contributing"
+                  : "Unavailable"}
               </Proof>
             </div>
             <p>
@@ -161,10 +227,13 @@ function Comparison({ data, setOptions, inspect }: Omit<Props, "options">) {
                 "No recorded history in this range"
               ) : (
                 <>
-                  {s.start > s.from
-                    ? "Partial history from " + date(s.start)
-                    : "First record " + date(s.earliest!)}{" "}
-                  · Latest record {date(s.latest!)}
+                  {s.start > s.from &&
+                    "Partial history from " + date(s.start) + " · "}
+                  {s.latest
+                    ? "Last matching play " + date(s.latest)
+                    : s.contributions
+                      ? "Music continued from an earlier play"
+                      : "No matching plays"}
                 </>
               )}
               {s.known < s.plays &&
@@ -173,6 +242,28 @@ function Comparison({ data, setOptions, inspect }: Omit<Props, "options">) {
           </div>
         ))}
       </div>
+      {missing && (
+        <div className="tr-answer" role="status">
+          <p>
+            {missing.earliest
+              ? "History for " +
+                profile(missing) +
+                " begins on " +
+                date(missing.earliest) +
+                ". "
+              : ""}
+            Choose two periods with recorded history to compare listening time.
+          </p>
+          {data.suggestion && (
+            <button
+              className="tr-apply"
+              onClick={() => setOptions(data.suggestion!)}
+            >
+              Compare two halves of saved history
+            </button>
+          )}
+        </div>
+      )}
       {data.warnings.map((w) => (
         <p role="status" key={w}>
           {w}
@@ -272,13 +363,14 @@ function Comparison({ data, setOptions, inspect }: Omit<Props, "options">) {
                 setOptions(reset);
               }}
             >
-              Reset to previous period
+              Reset comparison
             </button>
           </div>
           <p>
-            By default B follows your dashboard selection. A shows the previous
-            calendar year, month or equal-length range. Both use the same music,
-            hour and weekday filters.
+            B follows the selected dates. A uses the same dates last year, the
+            previous month or an equally long earlier period. All time compares
+            the two halves of saved history. Both use the same music, hour and
+            weekday filters.
           </p>
         </form>
       </details>
@@ -297,6 +389,14 @@ function Waterfall({
   setOptions: SetOptions;
   inspect: Inspect;
 }) {
+  if (data.difference === null)
+    return (
+      <p>
+        {sides.some((s) => !s.covered)
+          ? "No change can be calculated for these dates."
+          : "One side has no measured durations. Choose another period to compare time."}
+      </p>
+    );
   const bar = (start: number, end: number) => (
     <div className="tr-bar" aria-hidden="true">
       <i
@@ -322,7 +422,7 @@ function Waterfall({
   return (
     <>
       <div className="tr-head">
-        <h2>{delta(data.difference)} from A to B</h2>
+        <h2>What changed?</h2>
         <div className="seg">
           {[
             ["artist", "Artist"],
@@ -339,6 +439,11 @@ function Waterfall({
           ))}
         </div>
       </div>
+      <p className="tr-answer">
+        {compare(sides, data.difference)}
+        {sides.some((s) => s.start > s.from || s.known < s.plays) &&
+          " Counts only recorded time. Some dates or durations are missing."}
+      </p>
       <p>
         Each step adds or subtracts measured time. Open either side to see its
         plays.
@@ -402,6 +507,9 @@ function FaceOff({
   inspect: Inspect;
 }) {
   const [hour, select] = useState(data.peak);
+  const [a, b] = data.clocks.map((c) => c[hour]);
+  if (sides.some((s) => !s.covered))
+    return <p>Choose two covered periods above to view the wheels.</p>;
   return (
     <>
       <div className="tr-head">
@@ -420,6 +528,17 @@ function FaceOff({
           </select>
         </label>
       </div>
+      <p className="tr-answer">
+        {clock(hour)} to {clock((hour + 1) % 24)} ·{" "}
+        {[a, b].some((s) => s.plays && !s.known)
+          ? "Some tracks have no duration, so we cannot compare time."
+          : compare(sides, b.seconds - a.seconds)}
+      </p>
+      <p>
+        Each track contributes only the minutes inside the selected hour. Counts
+        show when songs started. Open an hour to see the parts of tracks that
+        contributed.
+      </p>
       <p>
         Pick a sector on either wheel. One spoke per weekday, with the same
         scale up to {time(data.maximum)} on both wheels.
@@ -429,6 +548,9 @@ function FaceOff({
           const current = hours[hour];
           return (
             <div key={i}>
+              <strong>
+                {profile(sides[i])} · {range(sides[i])}
+              </strong>
               <svg viewBox="-308 -308 616 616" aria-hidden="true">
                 <circle r="178" fill="#222235" stroke="#474458" />
                 {[219, 259, 299].map((r) => (
@@ -489,7 +611,8 @@ function FaceOff({
                 </text>
               </svg>
               <Proof value={current.evidence} inspect={inspect}>
-                {sides[i].key} · {clock(hour)} · {plays(current.plays)} ·{" "}
+                {sides[i].key} · {clock(hour)} · {number(current.starts)}{" "}
+                {current.starts === 1 ? "start" : "starts"} ·{" "}
                 {duration(current)}
               </Proof>
             </div>
@@ -603,11 +726,14 @@ function RankRace({
       >
         #{row.previous.rank} · {row.previous.plays}
       </Proof>
+    ) : row.firstMonth ? (
+      "First month"
     ) : index ? (
-      "—"
+      "Returning"
     ) : (
-      "Start"
+      "Heard before"
     );
+  const leader = current?.top[0];
   const artist = (row: Leader) => (
     <Proof value={row.evidence} inspect={open}>
       {row.artist} · {plays(row.plays)}
@@ -630,9 +756,33 @@ function RankRace({
         <p>No recorded months here. Try a later date range.</p>
       ) : (
         <>
+          {leader && (
+            <p className="tr-answer">
+              {leader.artist}{" "}
+              {leader.tied ? "shared first place" : "took first place"} in{" "}
+              {month(current.month)} with {plays(leader.plays)}.
+              {leader.previous
+                ? " In " +
+                  month(leader.previous.month) +
+                  ", " +
+                  leader.artist +
+                  " ranked #" +
+                  leader.previous.rank +
+                  "."
+                : leader.firstMonth
+                  ? " This was their first month in the profile history."
+                  : " This artist also appears in earlier history."}
+              {current.partial && " This is a partial month."}
+            </p>
+          )}
+          {current.excluded > 0 && (
+            <p>{plays(current.excluded)} with no artist name excluded.</p>
+          )}
           <p>
             Ranked by monthly plays. Equal counts share a rank, ordered by
-            artist name. Open either month to see the tracks behind a move.
+            artist name. “First month” means the artist first appeared in saved
+            history this month. “Returning” means no matching plays in the
+            previous month.
           </p>
           <div className="tr-buttons">
             <button
@@ -692,7 +842,7 @@ function RankRace({
                 <tr>
                   <th>Rank</th>
                   <th>Artist and plays</th>
-                  <th>Previous</th>
+                  <th>{index ? month(list[index - 1].month) : "Before"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -816,6 +966,12 @@ function Currents({
   const [index, seek] = useState(0);
   const list = data.currents[side];
   const current = list[index];
+  const lead =
+    current &&
+    current.bands.reduce(
+      (best, s, i) => (s.seconds > current.bands[best].seconds ? i : best),
+      0,
+    );
   const colours = genreColours({
     level: "month",
     buckets: [],
@@ -847,6 +1003,14 @@ function Currents({
           }}
         />
       </div>
+      {current?.seconds > 0 && (
+        <p className="tr-answer">
+          {data.labels[lead] ?? "Other genres"} accounted for{" "}
+          {(100 * current.bands[lead].share!).toFixed(1)}% of{" "}
+          {month(current.month)} listening, or {duration(current.bands[lead])}.
+          {current.partial && " This is a partial month."}
+        </p>
+      )}
       <p>
         Each play goes to its primary genre. Tap a month, then a genre to see
         its plays. Pale gaps mark months without measured time.
@@ -938,13 +1102,55 @@ function Currents({
   );
 }
 
-function TypicalDay({ data, inspect }: { data: Typical; inspect: Inspect }) {
+function TypicalDay({
+  data,
+  inspect,
+}: {
+  data: Typical & { sides: Side[] };
+  inspect: Inspect;
+}) {
+  const [activeOnly, toggle] = useState(false);
+  const mean = (s: Mean) =>
+    !activeOnly ? s.mean : s.active && s.known ? s.seconds / s.active : null;
+  const max = Math.max(1, ...data.days.flat().map((s) => mean(s) ?? 0));
+  const top = data.days[1]
+    .slice(0, 7)
+    .filter((s) => mean(s) !== null)
+    .sort((a, b) => mean(b)! - mean(a)!)[0];
   return (
     <>
       <h2>Minutes on a typical day</h2>
+      {top && (
+        <p className="tr-answer">
+          {profile(data.sides[1])} · {range(data.sides[1])} · {top.label}s
+          averaged {(mean(top)! / 60).toFixed(1)} minutes
+          {activeOnly
+            ? " across " + top.active + " listening dates"
+            : " including " +
+              (top.dates - top.active) +
+              " quiet dates out of " +
+              top.dates}
+          .
+        </p>
+      )}
+      <div className="seg">
+        {["All dates", "Listening days only"].map((label, i) => (
+          <button
+            key={label}
+            aria-pressed={activeOnly === !!i}
+            onClick={() => toggle(!!i)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <p>
-        Average measured minutes per eligible date, including dates with zero
-        recorded plays. Open a bar for the contributing tracks.
+        Tracks that span midnight contribute time to each date. Average measured
+        minutes{" "}
+        {activeOnly
+          ? "on dates with a recorded play"
+          : "across dates including days without a recorded play"}
+        . Open a bar for the contributing tracks.
       </p>
       <div className="tr-means">
         {data.days[0].map(({ label }, i) => (
@@ -955,11 +1161,11 @@ function TypicalDay({ data, inspect }: { data: Typical; inspect: Inspect }) {
                 const entry = list[i];
                 const side = j ? "B" : "A";
                 const value =
-                  entry.mean === null
+                  mean(entry) === null
                     ? entry.plays
                       ? "Unmeasured"
                       : "No dates"
-                    : (entry.mean / 60).toFixed(1) + " min";
+                    : (mean(entry)! / 60).toFixed(1) + " min";
                 return (
                   <button
                     key={j}
@@ -979,14 +1185,11 @@ function TypicalDay({ data, inspect }: { data: Typical; inspect: Inspect }) {
                   >
                     <b>{side}</b>
                     <span>
-                      <i
-                        style={{ width: pct(entry.mean ?? 0, data.maximum) }}
-                      />
+                      <i style={{ width: pct(mean(entry) ?? 0, max) }} />
                     </span>
                     <strong>{value}</strong>
                     <small>
-                      {entry.dates} {entry.dates === 1 ? "date" : "dates"} ·{" "}
-                      {entry.active} active
+                      {entry.active} active · {entry.dates - entry.active} quiet
                     </small>
                   </button>
                 );

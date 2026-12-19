@@ -7,7 +7,8 @@ const labels = {
   waiting: "Sync queued",
   syncing: "Syncing…",
   playing: "Paused for playback",
-  offline: "Roon offline",
+  stale: "Status overdue",
+  offline: "Roon disconnected",
   error: "Sync unavailable",
   maintenance: "Maintenance",
 };
@@ -169,38 +170,63 @@ export function SyncStatus({
   }, [reload]);
 
   const state = status?.state;
+  const explanation = {
+    idle: "History refreshes when this tab is visible and new data is available.",
+    playing:
+      "History refresh waits for two quiet minutes after playback. Keep this tab visible for the next check.",
+    waiting:
+      "Your request is queued. Leave this tab visible to refresh after playback.",
+    stale:
+      "Wrapped hasn’t heard from its collector recently. You can still browse saved plays. Check the collector before restarting Roon.",
+    offline:
+      "The collector reports a lost connection to Roon. Check the server address and extension access.",
+    error:
+      "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
+    maintenance: "The scheduled history check is running.",
+    syncing:
+      "Wrapped is reading listening history. You can browse while it updates.",
+  };
   const stamp = status?.lastSyncedAt && new Date(status.lastSyncedAt);
   return (
     <div className="source sync">
-      <div role="status" aria-atomic="true">
-        <strong>
-          <i className={status?.connected ? "connected" : ""} />
-          {state ? labels[state] : "Roon Server"}
-        </strong>
-        {stamp ? (
-          <time
-            dateTime={stamp.toISOString()}
-            title={stamp.toLocaleString("en-GB", {
-              timeZone,
-              timeZoneName: "short",
-            })}
-          >
-            <span>Last synced </span>
-            <span>Synced </span>
-            {stamp.toLocaleString("en-GB", {
-              timeZone,
-              day: "numeric",
-              month: "short",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
-        ) : status ? (
-          "No sync recorded"
-        ) : (
-          "Checking sync…"
-        )}
-      </div>
+      <details className="sync-help">
+        <summary aria-label="History refresh details">
+          <span role="status" aria-atomic="true">
+            <strong>
+              <i className={status?.connected ? "connected" : ""} />
+              {state ? labels[state] : "Roon Server"}
+            </strong>
+            {stamp ? (
+              <time
+                dateTime={stamp.toISOString()}
+                title={stamp.toLocaleString("en-GB", {
+                  timeZone,
+                  timeZoneName: "short",
+                })}
+              >
+                <span>Last synced </span>
+                <span>Synced </span>
+                {stamp.toLocaleString("en-GB", {
+                  timeZone,
+                  day: "numeric",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+            ) : status ? (
+              "No sync recorded"
+            ) : (
+              "Checking sync…"
+            )}
+          </span>
+        </summary>
+        <p>
+          {state ? explanation[state] : "Checking the collector…"}
+          <br />
+          Hiding this tab pauses its requests. Scheduled checks run separately.
+        </p>
+      </details>
       <button
         type="button"
         aria-label="Refresh"

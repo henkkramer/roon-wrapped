@@ -54,14 +54,14 @@ test("a partial Sunday recap compares matching dates across year boundaries and 
   assert.ok(w.partial && w.inProgress);
   assert.deepEqual(
     w.current.days.map((d) => d.day),
-    ["2026-01-01", "2026-01-02", "2026-01-03"],
+    ["2026-01-01", "2026-01-02"],
   );
   assert.deepEqual(
     w.prior.days.map((d) => d.day),
-    ["2025-12-25", "2025-12-26", "2025-12-27"],
+    ["2025-12-25", "2025-12-26"],
   );
-  assert.deepEqual([w.deltaPlays, w.deltaSeconds], [1, 300]);
-  assert.deepEqual(r.ids(w.current.evidence), ["4", "5", "6"]);
+  assert.deepEqual([w.deltaPlays, w.deltaSeconds], [0, 180]);
+  assert.deepEqual(r.ids(w.current.evidence), ["4", "5"]);
   assert.equal(w.discovery.artist, "New");
   assert.equal(w.discovery.artists, 1);
   assert.deepEqual(r.ids(w.discovery.firstEvidence), ["4"]);
@@ -151,4 +151,38 @@ test("valid alternative dates with earlier history are offered and future anchor
   );
   assert.equal(target.anniversary.dates[0].plays, 1);
   assert.equal(target.anniversary.dates[0].day, "2025-06-14");
+});
+
+test("an unfinished day never competes against a full day, and artist placeholders cannot be discoveries", () => {
+  const rows = [
+    event(1, "2025-12-01"),
+    event(2, "2025-12-29"),
+    event(3, "2026-01-05", { artist: "Unknown artist" }),
+    event(4, "2026-01-06", { artist: "Unknown" }),
+  ];
+  const monday = run(rows, "2026-01-05").week;
+  assert.equal(monday.onlyToday, true);
+  assert.equal(monday.current.plays, 1);
+  assert.equal(monday.deltaPlays, null);
+  assert.equal(monday.deltaSeconds, null);
+  assert.equal(monday.discovery, null);
+  const wed = run(rows, "2026-01-07").week;
+  assert.equal(wed.current.to, "2026-01-06");
+  assert.equal(wed.prior.to, "2025-12-30");
+  assert.equal(wed.discovery, null);
+});
+
+test("a track crossing into a new recap week brings minutes but not a second start", () => {
+  const rows = [
+    event(1, "2026-03-01"),
+    event(2, "2026-03-29T21:59:00Z", { seconds: 720 }),
+  ];
+  const w = run(rows, "2026-04-06", {}, { sunday: "2026-04-05" }).week;
+  assert.equal(w.current.seconds, 660);
+  assert.equal(w.current.plays, 0);
+  assert.equal(w.current.continued, 1);
+  assert.equal(w.prior.seconds, 60);
+  assert.equal(w.prior.plays, 1);
+  assert.equal(w.deltaSeconds, 600);
+  assert.equal(w.deltaPlays, -1);
 });

@@ -14,8 +14,14 @@ export interface Group {
 export interface Highlight {
   value: number;
   median?: number;
+  year?: number;
   kind?: string;
   count: number;
+  from?: string;
+  to?: string;
+  listener?: string;
+  room?: string | null;
+  pause?: number;
 }
 export interface Play {
   id: string;
@@ -29,6 +35,7 @@ export interface Play {
   zone: string | null;
   at: string;
   source: string;
+  contribution?: number | null;
 }
 export interface Summary {
   timeZone: string;
@@ -42,10 +49,32 @@ export interface Summary {
   count: number;
   seconds: number;
   known: number;
+  tagCheckedAt?: number | null;
+  choices: Record<"artist" | "genre", Pick<Group, "value" | "count">[]>;
+  peakWeeks: number;
+  activeWeeks: number;
+  lastSyncedAt?: number | null;
+  topDays: number;
+  topArtist?: Group;
+  detailFrom?: string;
+  detailTo?: string;
+  selectedFrom: string;
+  selectedTo: string;
   peak: { weekday: number; hour: number; count: number } | null;
   ranked: Record<Rank | "profile", Group[]>;
   stories: Record<string, Highlight | null>;
-  periods: Record<Grain, { plays: number; seconds: number; year?: number }[]>;
+  periods: Record<
+    Grain,
+    {
+      plays: number;
+      seconds: number;
+      year?: number;
+      weekStart?: string;
+      from?: string;
+      to?: string;
+      known: number;
+    }[]
+  >;
   weekly: ListeningStats[][];
   heat: number[][];
   plays: Play[];

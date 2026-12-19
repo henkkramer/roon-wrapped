@@ -38,6 +38,22 @@
 .cr-menu button:hover {
   background: #f5ece6;
 }
+.cr-menu button small,
+.cr-banner small {
+  display: block;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.cr-banner small {
+  margin-top: 10px;
+  color: #5a4143;
+  font-size: 13px;
+}
+.cr-empty .cr-btn {
+  margin: 8px 8px 0 0;
+}
 .cr-menu button[aria-pressed="true"] {
   background: var(--ink);
   color: white;
@@ -139,7 +155,7 @@
   padding: 10px;
   max-width: 100%;
   min-width: 0;
-  min-height: 42px;
+  min-height: 44px;
   font-size: 13px;
 }
 .cr input[type="search"] {
@@ -172,6 +188,7 @@
   background: #58263d;
 }
 .cr-text {
+  min-height: 44px;
   color: var(--berry);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -309,6 +326,7 @@
   border-radius: 9px;
 }
 .cr-proof {
+  min-height: 44px;
   border: 1px solid transparent;
   background: #f7f1e9;
   width: 100%;
@@ -513,7 +531,7 @@ button.cr-proof:hover {
     font-weight: 600;
   }
   .cr-mobile button {
-    min-width: 42px;
+    min-width: 44px;
   }
 }
 @media (max-width: 650px) {

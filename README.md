@@ -40,16 +40,35 @@ Run `sh scripts/check-install.sh` to verify the running services and dashboard c
 
 | Tab | What to try |
 | --- | --- |
-| Wrapped | Swipe through a ten-card recap. Find your music age, first songs, favorite openers, milestones and comeback tracks. Play the household quiz, explore Sunday recaps or export a poster. |
+| Wrapped | Swipe through up to ten stories backed by your plays. Find your music age, first songs, favorite openers, milestones and comeback tracks. Play the household quiz, explore Sunday recaps or export a poster. |
 | Record Room | Open a date’s soundtrack on the cover calendar. Follow an artist’s history, look up forgotten favorites and see which discoveries stuck. |
 | Rhythm Atlas | Drill from year to month, week, day and hour. Compare two periods or profiles, follow an artist ranking race and see changes in genre shares. |
 | Listening Console | Choose a custom date range, inspect individual plays and reconcile your filtered count with the full import. |
 
-The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. Evidence opens in chronological order. If an import changes the history, close the expired result and select it again.
+The initial selection is the current year and all profiles. Change a filter and move between tabs to keep exploring that selection. **Clear extra filters** keeps the listener, year and view. **Reset dashboard** returns to the household overview. Story evidence opens in chronological order. On a phone, expand a play’s timestamp for its album, duration and source. If an import changes the history, close the expired result and select it again.
 
 ## Visual tour
 
 These screenshots and short clips come from the [fictional demo household](#try-the-demo). The [feature guide](docs/ROUND-TWO.md) covers the games, 15 ways to rediscover records and 15 listening analyses.
+
+### Did we play the whole album?
+
+In **Record Room**, search for *After the Last Train* and open **Album journey**. The family has 31 track plays. All 12 tracks show up, but how many times did the record play in order?
+
+<details>
+<summary>See where a repeat broke the sequence</summary>
+
+Twice from start to finish. On another evening, Alex played track three twice. Open the attempt to see exactly what happened.
+
+![Album journey for After the Last Train, with two ordered runs and a repeated track](docs/album-journey-demo.png)
+
+</details>
+
+### Who stayed up for one more song?
+
+In **Rhythm Atlas → Deep dives → Night listening**, choose when your night starts. The chart compares how much of each listener’s time falls between then and 04:00. Select a month to see the plays.
+
+![Three listeners with different shares of listening time after 22:00](docs/after-dark-demo.png)
 
 ### Can you spot the lie?
 
@@ -105,10 +124,11 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 ## How listening is counted
 
-- **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Loom records the end of each play, so Wrapped subtracts its measured duration to estimate the start. Local start time determines the calendar date, with Monday-first weeks. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
+- **Time and plays.** Every imported history entry counts once, including repeats. Only known durations contribute to listening hours. Loom records the end of each play, so Wrapped subtracts its measured duration to estimate the start. Plays count on the local start date. Clock charts split time at hour and date boundaries. A 12-minute track starting at 23:59 counts as one start, with one minute on the first day and eleven on the next. The time view shows that track on both days with the relevant duration. Weeks begin on Monday. The default time zone is UTC. Set `LISTENING_TIMEZONE` before starting the services.
+- **Comparisons.** Periods outside saved history and plays with missing durations are labelled. The app can’t infer silence before the first saved play. In **Compare & explore**, All time compares two equal spans of saved history.
 - **Music age.** Add 16 to the difference between the period-end year and the median release year. Each eligible play gets one vote. Even-sized samples use the lower middle. Invalid years and releases later than the play are excluded.
 - **Sessions.** The default long-session threshold is three plays and 30 measured minutes, with up to 60 seconds between tracks. Estimates group by profile and room when known. They exclude transition gaps, count overlap once and break on an unknown duration. Filters apply to the opener. A session can cross a period boundary.
-- **Album journeys.** In **Record Room → Explore records → Album journeys**, choose **Completed albums only** to list full runs of multi-track editions. A complete ordered run requires measured, consecutive plays in the same estimated session and a verified tracklist for the exact edition. History establishes the play sequence. It cannot prove that every second was heard.
+- **Album journeys.** In **Record Room → Explore records → Album journeys**, choose **Only albums played in order** to list multi-track editions played from first to last in one estimated session. The tracklist must match that edition. A repeat, a missing duration or a gap over 60 seconds can break the sequence. Very short plays still count for order. The detail flags those plays and unknown rooms. A matching sequence can’t prove every second was heard.
 - **Lookbacks.** Forgotten favorites have at least three recorded plays and default to six calendar months away. Discoveries track a later listening day within 30 or 90 days. First plays mean the earliest recorded play available.
 - **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play. A fresh installation can show many plays under Unknown while album tags arrive. Follow **Genre lookup** in Listening Console to see how many albums have been checked and how many have tags.
 
@@ -116,7 +136,7 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 The collector reads Roon’s Browse, Image and Transport services through the [Roon SDK](https://github.com/RoonLabs/node-roon-api). Its request allowlist excludes playback controls, queue edits and library changes. Live observations are separate from the history play count.
 
-When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. The dashboard opens from its local cache. While visible, it can request a history update, check missing metadata for the active view and fetch visible covers. **Refresh** requests a new history check. Playback takes priority. The collector also allows one nightly reconciliation by default. Use one collector per Roon Server and [adjust its workload](INSTALL.md#reduce-roon-server-load) if needed.
+When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. The dashboard opens from its local cache. While visible, it can request a history update, check missing metadata for the active view and fetch visible covers. **Refresh** requests a new history check. Playback takes priority. Leave the tab visible to try again after two quiet minutes. **Status overdue** means Wrapped hasn’t heard from its collector recently. The dashboard still shows saved history. The collector also allows one nightly reconciliation by default. Use one collector per Roon Server and [adjust its workload](INSTALL.md#reduce-roon-server-load) if needed.
 
 The browser reads from the dashboard’s own web service and PostgreSQL database. The database and pairing state live in separate Docker volumes. Back up these volumes and `.env` privately. Posters are generated locally in the browser with profile names hidden by default.
 

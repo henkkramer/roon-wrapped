@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { days, months } from "./labels";
-import { currentYear, timeZone } from "./timezone";
-import { GenreProgress, ListeningWheel } from "./ListeningWheel";
+import { currentYear, formatDate } from "./timezone";
+import { History, DateRange, storyNames } from "./History";
+import { count, playCount } from "./format";
+import { time as duration } from "./radial";
+import { ListeningWheel } from "./ListeningWheel";
 import { CartWheels, ChartPreviews } from "./CartWheels";
 import { SyncStatus } from "./SyncStatus";
 import type { Filters, Summary, Grain, Rank } from "./model";
@@ -25,27 +28,13 @@ const names: Record<string, string> = {
   week: "Week",
   month: "Month",
   primaryGenre: "Primary genre",
+  from: "From",
+  to: "Through",
+  timeline: "Listening time",
   atlasWeek: "Week starting",
   atlasDay: "Day",
 };
 const fmt = (v: number) => v.toLocaleString("en-GB");
-function duration(v: number) {
-  const m = Math.round(v / 60);
-  return m >= 1440
-    ? Math.floor(m / 1440) + "d " + Math.floor((m % 1440) / 60) + "h"
-    : m >= 60
-      ? Math.floor(m / 60) + "h " + (m % 60) + "m"
-      : m + "m";
-}
-const date = (v: string) =>
-  new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(v));
 function read() {
   return Object.fromEntries(new URLSearchParams(location.search));
 }
@@ -107,9 +96,14 @@ function App() {
     [hours, setHours] = useState(false),
     [rank, setRank] = useState<Rank>("album");
   const info = report?.data;
-  const data = info && !("plugin" in info) ? info : undefined;
   const tab = tabs.includes(params.tab) ? params.tab : tabs[0],
     year = params.year || (params.from || params.to ? "all" : currentYear());
+  // A report for the previous tab may have compact rankings and no console choices.
+  const data =
+    info && !("plugin" in info) && report.filters.tab === tab
+      ? info
+      : undefined;
+  const reversed = !!(params.from && params.to && params.from > params.to);
   const menu = views.filter((item) => item.tab === tab);
   const view = menu.find((item) => item.key === params.view)?.key;
   function go(next: Filters, replace = false) {
@@ -134,6 +128,10 @@ function App() {
     const next: Filters = { ...params, page: "1", evidence: "" };
     delete next.inspect;
     delete next.part;
+    if ("tab" in updates || "view" in updates || params.evidence) {
+      delete next.order;
+      delete next.timeline;
+    }
     if ("tab" in updates || "view" in updates) {
       delete next.view;
       for (const k in next) if (k.startsWith("opt.")) delete next[k];
@@ -174,7 +172,25 @@ function App() {
     go(next);
   }
   function detail(updates: Filters) {
-    change({ ...updates, tab: "Listening Console" });
+    // Opening the plays behind a chart must keep every narrower date
+    // constraint. Only navigating up the calendar discards descendants.
+    const next: Filters = {
+      ...params,
+      year,
+      page: "1",
+      tab: "Listening Console",
+    };
+    for (const key of Object.keys(next)) {
+      if (
+        key.startsWith("opt.") ||
+        ["view", "inspect", "part", "evidence", "order"].includes(key)
+      )
+        delete next[key];
+    }
+    if (updates.evidence) next.order = "asc";
+    Object.assign(next, updates);
+    for (const key in next) if (!next[key]) delete next[key];
+    go(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   useEffect(() => {
@@ -183,6 +199,18 @@ function App() {
     return () => window.removeEventListener("popstate", on);
   }, []);
   useEffect(() => {
+    const nav = document.querySelector<HTMLElement>(".views");
+    const selected = nav?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (nav && selected && nav.scrollWidth > nav.clientWidth)
+      nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - 16;
+  }, [tab, view]);
+  useEffect(() => {
+    if (reversed) {
+      setLoading(false);
+      setError("");
+      reload.current = () => {};
+      return;
+    }
     const ctrl = new AbortController();
     let current = true;
     let pending = false;
@@ -224,7 +252,8 @@ function App() {
           setError("");
         }
       } catch (e) {
-        if (current && !loaded) setError(String(e));
+        if (current && !loaded)
+          setError(e instanceof Error ? e.message : String(e));
       } finally {
         pending = false;
         if (current) setLoading(false);
@@ -236,7 +265,7 @@ function App() {
       current = false;
       ctrl.abort();
     };
-  }, [params, year, tab, view, retry]);
+  }, [params, year, tab, view, retry, reversed]);
   useEffect(() => {
     if (
       !targetChart.current ||
@@ -252,25 +281,43 @@ function App() {
   const chips = Object.entries(params).filter(
     ([k, v]) =>
       v &&
-      !["year", "tab", "page", "profile", "view", "inspect", "part"].includes(
-        k,
-      ) &&
+      ![
+        "year",
+        "tab",
+        "page",
+        "profile",
+        "view",
+        "inspect",
+        "part",
+        "order",
+      ].includes(k) &&
       !k.startsWith("opt.") &&
       !(
         !view &&
         tab === "Rhythm Atlas" &&
         year !== "all" &&
-        ["month", "atlasWeek", "atlasDay"].includes(k)
+        (k === "month" ||
+          (!!params.month && ["atlasWeek", "atlasDay"].includes(k)))
       ) &&
       !(!view && tab === "Rhythm Atlas" && k === "primaryGenre"),
   );
   function label(k: string, v: string) {
+    if (k === "evidence")
+      return Object.hasOwn(storyNames, v) ? storyNames[v] : "Selected plays";
+    if (k === "timeline") return "By clock";
+    if (k === "hour") return v.padStart(2, "0") + ":00";
+    if ((k === "from" || k === "to") && Number.isFinite(Date.parse(v)))
+      return formatDate(v);
     if (info && "plugin" in info) {
       if (k === "album" && info.scope.album) return info.scope.album;
       if (k === "trackId" && info.scope.track) return info.scope.track;
     }
     if (k === "album")
-      return data?.ranked.album.find((g) => g.value === v)?.label || "Album";
+      return (
+        data?.ranked.album.find((g) => g.value === v)?.label ||
+        data?.plays[0]?.album ||
+        "Album"
+      );
     if (k === "atlasWeek" || k === "atlasDay")
       return new Date(v).toLocaleDateString("en-GB", {
         day: "numeric",
@@ -281,7 +328,11 @@ function App() {
     if (k === "weekday") return days[Number(v)];
     if (k === "month") return months[Number(v) - 1];
     if (k === "trackId")
-      return data?.ranked.trackId.find((g) => g.value === v)?.label || "Track";
+      return (
+        data?.ranked.trackId.find((g) => g.value === v)?.label ||
+        data?.plays.find((p) => p.trackId === v)?.track ||
+        "Track"
+      );
     return v;
   }
   function timeChart() {
@@ -320,7 +371,12 @@ function App() {
               data={data}
               grain={grain}
               hours={hours}
-              choose={(v) => detail({ [grain]: v })}
+              choose={(v) =>
+                detail({
+                  [grain === "week" ? "atlasWeek" : grain]: v,
+                  timeline: hours ? "time" : "",
+                })
+              }
             />
           </React.Suspense>
         </section>
@@ -350,6 +406,24 @@ function App() {
         <small>{sub}</small>
       </button>
     );
+  }
+  const records = (data?.ranked[rank] || [])
+    .map((g, index) => ({ ...g, position: index + 1 }))
+    .filter((g) => {
+      const visible =
+        rank === "album" || rank === "trackId"
+          ? g.label + " " + g.artist
+          : g.label;
+      return visible.toLowerCase().includes(search.trim().toLowerCase());
+    });
+  const hour = (n: number) => String(n % 24).padStart(2, "0") + ":00";
+  const who = params.profile || "Your household";
+  function clearExtras() {
+    const next: Filters = { tab, year };
+    if (view) next.view = view;
+    if (params.profile) next.profile = params.profile;
+    if (view && params["opt.panel"]) next["opt.panel"] = params["opt.panel"];
+    go(next);
   }
   const age = data?.stories.age,
     streak = data?.stories.streak;
@@ -445,7 +519,7 @@ function App() {
                   change({ tab: "Listening Console", view: "counts" })
                 }
               >
-                {fmt(data.count)} of {fmt(data.allTime)} plays ↗
+                {fmt(data.count)} of {playCount(data.allTime)} ↗
               </button>
             )}
           </div>
@@ -457,14 +531,16 @@ function App() {
                 {k === "evidence" ? "Story" : names[k] || k} · {label(k, v)} ×
               </button>
             ))}
-            <button
-              onClick={() => go(view ? { tab, year, view } : { tab, year })}
-            >
-              Clear filters
-            </button>
+            <button onClick={clearExtras}>Clear extra filters</button>
+            <button onClick={() => go({})}>Reset dashboard</button>
           </div>
         )}
-        {error ? (
+        {reversed ? (
+          <section className="panel">
+            <h2>Check your dates</h2>
+            <DateRange filters={params} change={change} />
+          </section>
+        ) : error ? (
           <div className="panel">
             <p role="alert">{error}</p>
             <button onClick={() => setRetry(retry + 1)}>Retry</button>
@@ -484,14 +560,43 @@ function App() {
           <p>Loading listening history…</p>
         ) : (
           <>
-            {data.count === 0 && tab !== "Rhythm Atlas" && (
+            {data.count === 0 && !data.total && tab !== "Rhythm Atlas" && (
               <div className="notice">
-                {data.mode === "live" && data.profiles.length === 0
-                  ? data.status
-                  : "No plays match this selection."}
+                {data.mode === "live" && data.profiles.length === 0 ? (
+                  data.status
+                ) : (
+                  <>
+                    {data.seconds > 0 ? (
+                      <>
+                        No tracks started in this selection. Music was already
+                        playing for {duration(data.seconds)}.{" "}
+                        <button
+                          className="ink-link"
+                          onClick={() => detail({ timeline: "time" })}
+                        >
+                          View contributing plays
+                        </button>{" "}
+                      </>
+                    ) : (
+                      "No plays match this selection. "
+                    )}
+                    <button
+                      className="ink-link"
+                      onClick={() =>
+                        go({
+                          tab,
+                          year: "all",
+                          ...(params.profile && { profile: params.profile }),
+                        })
+                      }
+                    >
+                      Show all dates
+                    </button>
+                  </>
+                )}
               </div>
             )}
-            {tab === "Wrapped" && (
+            {tab === "Wrapped" && data.count > 0 && (
               <>
                 <div className="lead-grid">
                   <section className="hero">
@@ -501,15 +606,23 @@ function App() {
                       </div>
                     </div>
                     <div className="heroin">
-                      <span className="eyebrow">✦ &nbsp; MUSIC AGE</span>
-                      <h2>Your ears are</h2>
+                      <span className="eyebrow">
+                        ✦ &nbsp; {year === "all" ? "ALL TIME" : year} · WRAPPED
+                      </span>
+                      <h2>
+                        {params.profile
+                          ? params.profile + "’s music age"
+                          : "Family music age"}
+                      </h2>
                       <strong>
                         {age?.value ?? "—"}
                         <em>.</em>
                       </strong>
                       <p>
                         {age
-                          ? "Your listening leans toward " + age.median + "."
+                          ? "The middle release year was " +
+                            age.median +
+                            ". Imagine being 16 back then."
                           : "Waiting for dated releases."}
                       </p>
                       <button
@@ -535,7 +648,10 @@ function App() {
                       </span>
                     </h2>
                     <p className="muted">
-                      Your most-played tracks this period.
+                      {params.profile
+                        ? params.profile + "’s"
+                        : "Your household’s"}{" "}
+                      most-played tracks this period.
                     </p>
                     {data.ranked.trackId.length ? (
                       data.ranked.trackId.slice(0, 5).map((track, i) => (
@@ -566,16 +682,22 @@ function App() {
                     "song",
                     "Top track",
                     data.ranked.trackId[0]?.label || "",
-                    data.ranked.trackId[0]?.artist || "",
+                    data.ranked.trackId[0]
+                      ? data.ranked.trackId[0].artist +
+                          " · Played on " +
+                          count(data.topDays, "day")
+                      : "",
                     { trackId: data.ranked.trackId[0]?.value },
                     "peach",
                   )}
                   {card(
                     "artist",
                     "Top artist",
-                    data.ranked.artist[0]?.label || "",
-                    fmt(data.ranked.artist[0]?.count || 0) + " plays",
-                    { artist: data.ranked.artist[0]?.value },
+                    data.topArtist?.label || "",
+                    data.topArtist
+                      ? playCount(data.topArtist.count)
+                      : "Artist names unavailable",
+                    { artist: data.topArtist?.value || "" },
                     "lilac",
                   )}
                   {card(
@@ -584,7 +706,12 @@ function App() {
                     streak
                       ? streak.value + (streak.value === 1 ? " day" : " days")
                       : "",
-                    "Consecutive listening days",
+                    streak?.from && streak.to
+                      ? (params.profile ? "" : "Across all profiles · ") +
+                          formatDate(streak.from) +
+                          " – " +
+                          formatDate(streak.to)
+                      : "Consecutive listening days",
                     { evidence: "streak" },
                     "sage",
                   )}
@@ -610,9 +737,8 @@ function App() {
                       })
                     }
                   >
-                    <span className="eyebrow">LISTENING HABIT</span>
+                    <span className="eyebrow">MOST TRACK STARTS · {who}</span>
                     <strong>
-                      Your{" "}
                       {
                         [
                           "Monday",
@@ -623,13 +749,19 @@ function App() {
                           "Saturday",
                           "Sunday",
                         ][data.peak.weekday]
-                      }{" "}
-                      residency ↗
+                      }
+                      {data.peakWeeks >= 4 &&
+                      data.peakWeeks * 2 >= data.activeWeeks
+                        ? " is a regular listening day"
+                        : ""}{" "}
+                      · {hour(data.peak.hour)} – {hour(data.peak.hour + 1)} ↗
                     </strong>
                     <span>
-                      At {String(data.peak.hour).padStart(2, "0")}:00, your
-                      speakers have a standing appointment.{" "}
-                      {fmt(data.peak.count)} plays landed in this slot.
+                      {count(data.peak.count, "track")} started in this hour
+                      {data.peakWeeks > 1
+                        ? " across " + count(data.peakWeeks, "different week")
+                        : ""}
+                      . The time wheel shows minutes spent listening.
                     </span>
                   </button>
                 )}
@@ -637,21 +769,24 @@ function App() {
                   {(["continuous", "quiet"] as const).map((k) =>
                     card(
                       k,
-                      data.stories[k]?.kind === "Between recorded plays"
-                        ? "Longest gap between plays"
+                      data.stories[k]?.kind === "Estimated gap"
+                        ? "Longest estimated gap"
                         : data.stories[k]?.kind === "Estimated session"
                           ? "Longest estimated session"
                           : k === "quiet"
-                            ? "Longest verified silence"
+                            ? "Longest observed silence"
                             : "Longest continuous listen",
                       data.stories[k] ? duration(data.stories[k]!.value) : "",
                       data.stories[k]?.kind === "Estimated session"
-                        ? "Up to 1 minute between tracks"
-                        : data.stories[k]?.kind === "Between recorded plays"
-                          ? "Time between consecutive records"
+                        ? count(data.stories[k]!.count, "track") +
+                            " · Up to 1 minute between tracks"
+                        : data.stories[k]?.kind === "Estimated gap"
+                          ? "Estimated end to next start"
                           : data.stories[k]
                             ? "See the listening record"
-                            : "Needs verified playback intervals",
+                            : k === "quiet"
+                              ? "No gap we can confirm here"
+                              : "No measured session in this view",
                       { evidence: k },
                       "neutral",
                     ),
@@ -691,37 +826,70 @@ function App() {
                     setLimit(24);
                   }}
                 />
+                {search && (
+                  <button
+                    className="ink-link clear-search"
+                    onClick={() => setSearch("")}
+                  >
+                    Clear search
+                  </button>
+                )}
+                {rank === "genre" && (
+                  <p className="muted">
+                    Every genre tag counts here. A song can appear under several
+                    genres. The Atlas uses one primary genre per song.
+                  </p>
+                )}
+                {rank === "album" && (
+                  <p className="muted">
+                    Ranked by track plays. Open an album journey to check how
+                    often you played the whole tracklist in order.
+                  </p>
+                )}
+                {!records.length && search && (
+                  <p role="status">
+                    No matching {names[rank].toLowerCase()}. Try a shorter
+                    search.
+                  </p>
+                )}
                 <div className="shelf">
-                  {data.ranked[rank]
-                    .filter((g) =>
-                      (g.label + " " + g.artist)
-                        .toLowerCase()
-                        .includes(search.toLowerCase()),
-                    )
-                    .slice(0, limit)
-                    .map((g, i) => (
-                      <button
-                        key={g.value}
-                        onClick={() => detail({ [rank]: g.value })}
-                      >
+                  {records.slice(0, limit).map((g) => (
+                    <div className="ranked-cover" key={g.value}>
+                      <button onClick={() => detail({ [rank]: g.value })}>
                         <Sleeve album={g.album} image={g.image} large />
                         <small>
-                          #{i + 1} · {fmt(g.count)} plays
+                          #{g.position} ·{" "}
+                          {rank === "album"
+                            ? count(g.count, "track play")
+                            : playCount(g.count)}
                         </small>
                         <strong>{g.label}</strong>
                         <span>
                           {rank === "trackId" || rank === "album"
                             ? g.artist
-                            : duration(g.seconds)}
+                            : g.known
+                              ? duration(g.seconds)
+                              : "Duration unavailable"}
                         </span>
                       </button>
-                    ))}
+                      {rank === "album" && (
+                        <button
+                          className="album-journey"
+                          onClick={() =>
+                            change({
+                              view: "records",
+                              "opt.panel": "journeys",
+                              "opt.albumId": g.value,
+                            })
+                          }
+                        >
+                          Album journey ↗
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
-                {data.ranked[rank].filter((g) =>
-                  (g.label + " " + g.artist)
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-                ).length > limit && (
+                {records.length > limit && (
                   <button className="more" onClick={() => setLimit(limit + 24)}>
                     Show more
                   </button>
@@ -763,146 +931,13 @@ function App() {
               </>
             )}
             {tab === "Listening Console" && (
-              <>
-                <section className="panel filters">
-                  <div>
-                    <h2>Explore plays</h2>
-                    <p className="muted">
-                      {fmt(data.count)} plays · {duration(data.seconds)}{" "}
-                      measured · {data.known} with duration
-                    </p>
-                    <GenreProgress coverage={data.genreCoverage} />
-                  </div>
-                  <div className="tools">
-                    {(["artist", "genre"] as Rank[]).map((k) => (
-                      <select
-                        key={k}
-                        aria-label={k}
-                        value={params[k] || ""}
-                        onChange={(e) => change({ [k]: e.target.value })}
-                      >
-                        <option value="">All {names[k].toLowerCase()}</option>
-                        {data.ranked[k].map((g) => (
-                          <option key={g.value}>{g.value}</option>
-                        ))}
-                      </select>
-                    ))}
-                    {["from", "to"].map((k) => (
-                      <label key={k}>
-                        {k}
-                        <input
-                          type="date"
-                          value={params[k] || ""}
-                          onChange={(e) =>
-                            change({ [k]: e.target.value, year: "all" })
-                          }
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </section>
-                {params.evidence === "age" && age && (
-                  <p className="notice">
-                    Music age is 16 plus the years since your play-weighted
-                    median release ({age.median}). {age.count} of {data.count}{" "}
-                    plays have usable release years.
-                  </p>
-                )}
-                <div className="console-ranks">
-                  {(["profile", "artist", "genre"] as const).map((k) => (
-                    <section className="panel" key={k}>
-                      <h2>{k === "profile" ? "Listeners" : names[k]}</h2>
-                      {data.ranked[k].slice(0, 4).map((g) => (
-                        <button
-                          className="minirow"
-                          key={g.value}
-                          onClick={() => detail({ [k]: g.value })}
-                        >
-                          <span>{g.label}</span>
-                          <b>{fmt(g.count)}</b>
-                        </button>
-                      ))}
-                    </section>
-                  ))}
-                </div>
-                <section className="panel">
-                  <div className="section-head">
-                    <h2>Listening history</h2>
-                    <span>{fmt(data.total)} records</span>
-                  </div>
-                  <div className="table-scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          {[
-                            "Played",
-                            "Track / Artist",
-                            "Album",
-                            "Genre",
-                            "Profile",
-                            "Listened",
-                            "Source",
-                          ].map((v) => (
-                            <th key={v}>{v}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.plays.map((p) => (
-                          <tr key={p.id}>
-                            <td>{date(p.at)}</td>
-                            <td>
-                              <button
-                                onClick={() => detail({ trackId: p.trackId })}
-                              >
-                                {p.track}
-                              </button>
-                              <small>{p.artist}</small>
-                            </td>
-                            <td>{p.album}</td>
-                            <td>{p.genre}</td>
-                            <td>{p.profile}</td>
-                            <td>
-                              {p.seconds === null
-                                ? "—"
-                                : Math.floor(p.seconds / 60) +
-                                  ":" +
-                                  String(Math.floor(p.seconds % 60)).padStart(
-                                    2,
-                                    "0",
-                                  )}
-                            </td>
-                            <td>{p.source}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="pager">
-                    <button
-                      disabled={data.page <= 1}
-                      onClick={() =>
-                        go({ ...params, page: String(data.page - 1) })
-                      }
-                    >
-                      Previous
-                    </button>{" "}
-                    {data.page} / {data.pages}{" "}
-                    <button
-                      disabled={data.page >= data.pages}
-                      onClick={() =>
-                        go({ ...params, page: String(data.page + 1) })
-                      }
-                    >
-                      Next
-                    </button>
-                  </div>
-                </section>
-                <p className="muted">
-                  {data.status} · {data.first || "—"} through {data.last || "—"}{" "}
-                  · {timeZone}
-                </p>
-              </>
+              <History
+                data={data}
+                filters={{ ...params, year, tab }}
+                go={go}
+                change={change}
+                detail={detail}
+              />
             )}
           </>
         )}

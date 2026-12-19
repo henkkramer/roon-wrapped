@@ -160,6 +160,11 @@ export function selection(data, filters) {
   return { rows, history, periodRows, filters, ...dateWindow(data, filters) };
 }
 
+export const hasArtist = (row) => {
+  const name = row.artist?.trim();
+  return !!name && !/^unknown(?: artist)?$/i.test(name);
+};
+
 export const hasRelease = (r) =>
   Number.isInteger(r.release) && r.release > 0 && r.release <= r.year;
 export function musicAge(rows, year) {

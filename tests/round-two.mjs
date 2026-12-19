@@ -57,9 +57,16 @@ try {
         if (panel === "week") {
           assert.equal(data.result.slots.length, 168);
           assert.equal(
-            data.result.slots.reduce((sum, h) => sum + h.plays, 0),
+            data.result.slots.reduce((sum, h) => sum + h.starts, 0),
             data.scope.plays,
           );
+          if (report.revision === data.revision) {
+            const seconds = data.result.slots.reduce(
+              (sum, h) => sum + h.seconds,
+              0,
+            );
+            assert.ok(Math.abs(seconds - report.seconds) < 0.001);
+          }
         }
         if (panel === "parallel")
           assert.ok(data.result.union <= data.result.listener + 0.001);

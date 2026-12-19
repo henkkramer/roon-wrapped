@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { day, heard, paint, period, type Display } from "./poster";
-import { number } from "./radial";
+import { caption, day, heard, paint, period, type Display } from "./poster";
+import { playCount, count, elapsed } from "./format";
 import "./studio.css";
 
 type Inspect = (key: string) => void;
@@ -26,13 +26,13 @@ function slides(d: Display) {
     list.push({
       title: "Album " + String(i + 1).padStart(2, "0"),
       headline: entry.label,
-      copy: entry.artist + " · " + number(entry.count) + " plays",
+      copy: entry.artist + " · " + count(entry.count, "track play"),
       image: entry.image,
       evidence: entry.evidence,
     });
     if (i === 0 && d.peak)
       list.push({
-        title: "Your biggest day",
+        title: "Biggest listening day",
         headline: day(d.peak.day),
         copy:
           heard({ ...d, seconds: d.peak.seconds }) + " of recorded listening",
@@ -40,16 +40,19 @@ function slides(d: Display) {
       });
     if (i === 1 && d.age.value != null)
       list.push({
-        title: "Your music age",
+        title: "Music age",
         headline: String(d.age.value),
-        copy: "Your median release year was " + d.age.median + ".",
+        copy:
+          "The middle release year was " +
+          d.age.median +
+          ". Imagine being 16 back then.",
         evidence: d.age.evidence,
       });
-    if (i === 2)
+    if (i === 2 && d.artists[0])
       list.push({
         title: "Top artist",
         headline: d.artists[0].label,
-        copy: number(d.artists[0].count) + " plays",
+        copy: playCount(d.artists[0].count),
         evidence: d.artists[0].evidence,
       });
   }
@@ -64,7 +67,7 @@ function slides(d: Display) {
     list.push({
       title: "Most played song",
       headline: d.tracks[0].label,
-      copy: d.tracks[0].artist + " · " + number(d.tracks[0].count) + " plays",
+      copy: d.tracks[0].artist + " · " + playCount(d.tracks[0].count),
       evidence: d.tracks[0].evidence,
     });
   return list;
@@ -73,24 +76,33 @@ function Print({
   data: d,
   mode,
   name = false,
+  showFilters = false,
 }: {
   data: Display;
   mode: "calendar" | "clock" | "poster";
   name?: boolean;
+  showFilters?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let active = true;
     const update = () => {
       if (active && ref.current)
-        paint(ref.current, d, mode, name, mode === "poster" ? 1.5 : 2);
+        paint(
+          ref.current,
+          d,
+          mode,
+          name,
+          mode === "poster" ? 1.5 : 2,
+          showFilters,
+        );
     };
     update();
     void document.fonts.ready.then(update);
     return () => {
       active = false;
     };
-  }, [d, mode, name]);
+  }, [d, mode, name, showFilters]);
   return (
     <canvas
       aria-label={
@@ -98,7 +110,10 @@ function Print({
         " · " +
         period(d) +
         " · " +
-        heard(d)
+        heard(d) +
+        " · " +
+        caption(d, showFilters) +
+        (name && d.profile ? " · " + d.profile : "")
       }
       role="img"
       ref={ref}
@@ -107,12 +122,14 @@ function Print({
 }
 function Gallery({
   data: d,
+  scope,
   inspect,
   exit,
 }: {
   data: Display;
   inspect: Inspect;
   exit: () => void;
+  scope: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const leave = useRef(exit);
@@ -217,6 +234,10 @@ function Gallery({
           <div className="eyebrow">{current.title}</div>
           <h2>{current.headline}</h2>
           <p>{current.copy}</p>
+          <small>
+            {current.wheel ? "" : period(d) + " · "}
+            {scope}
+          </small>
           {current.evidence && (
             <button
               onClick={() => {
@@ -248,6 +269,9 @@ export default function Studio({
   inspect: Inspect;
 }) {
   const [gallery, setGallery] = useState(false);
+  const [shownFilters, setShownFilters] = useState<string | null>(null);
+  const filterKey = JSON.stringify([d.profile, d.filterLabels]);
+  const showFilters = shownFilters === filterKey;
   const [named, setNamed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -258,7 +282,7 @@ export default function Studio({
     try {
       await document.fonts.ready;
       const canvas = document.createElement("canvas");
-      paint(canvas, d, "poster", showName, 4);
+      paint(canvas, d, "poster", showName, 4, showFilters);
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/png"),
       );
@@ -275,7 +299,7 @@ export default function Studio({
       setBusy(false);
     }
   }
-  if (!d.plays)
+  if (!d.plays && !d.seconds)
     return (
       <p className="notice">
         There’s nothing to display for these filters. Try another period or
@@ -285,19 +309,39 @@ export default function Studio({
   return (
     <div className="studio">
       <div className="studio-poster">
-        <Print data={d} mode="poster" name={showName} />
+        <Print
+          data={d}
+          mode="poster"
+          name={showName}
+          showFilters={showFilters}
+        />
       </div>
       <div>
         <section className="panel studio-print">
           <div className="eyebrow">01 · Poster</div>
           <h2>Put the year on your wall</h2>
           <p>
-            {period(d)} · {heard(d)} · {number(d.plays)} plays
+            {period(d)} · {heard(d)} · {playCount(d.plays)}
           </p>
           <p>
-            Each bar shows listening time for a primary genre. Your five
-            most-played tracks are listed below the wheel.
+            Each bar shows time spent listening to a primary genre. The poster
+            lists up to five most-played tracks. The preview shows what you’ll
+            share.
           </p>
+          {!!d.filterLabels.length && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={showFilters}
+                onChange={(e) =>
+                  setShownFilters(e.target.checked ? filterKey : null)
+                }
+              />{" "}
+              Include filter names on the poster and in the gallery (
+              {d.filterLabels.join(", ")})
+            </label>
+          )}
           {d.profile ? (
             <label>
               <input
@@ -306,7 +350,7 @@ export default function Studio({
                 checked={showName}
                 onChange={(e) => setNamed(e.target.checked ? d.profile : null)}
               />{" "}
-              Include my profile name on the poster
+              Include my profile name on the poster and in the gallery
             </label>
           ) : (
             <p>The household poster omits all profile names.</p>
@@ -334,17 +378,17 @@ export default function Studio({
             className="ink-link"
             onClick={() => d.evidence && inspect(d.evidence)}
           >
-            All {number(d.plays)} plays ↗
+            {playCount(d.plays)} in this selection ↗
           </button>
           <p>
-            {number(d.known)} timed plays · {number(d.plays - d.known)} missing
-            durations
+            {count(d.known, "timed play")} ·{" "}
+            {count(d.plays - d.known, "missing duration")}
           </p>
           <ol>
             {d.tracks.map((t) => (
               <li key={t.value}>
                 <button onClick={() => inspect(t.evidence)}>
-                  {t.label} · {t.artist} · {number(t.count)} plays ↗
+                  {t.label} · {t.artist} · {playCount(t.count)} ↗
                 </button>
               </li>
             ))}
@@ -354,14 +398,19 @@ export default function Studio({
               <b>{b.label}</b>{" "}
               {b.genres
                 .filter((g) => g.seconds)
-                .map((g) => g.name + " " + number(g.seconds) + "s")
+                .map((g) => g.name + " " + elapsed(g.seconds))
                 .join(" · ") || "No timed plays"}
             </div>
           ))}
         </details>
       </div>
       {gallery && (
-        <Gallery data={d} inspect={inspect} exit={() => setGallery(false)} />
+        <Gallery
+          data={d}
+          scope={caption(d, showFilters) + (showName ? " · " + d.profile : "")}
+          inspect={inspect}
+          exit={() => setGallery(false)}
+        />
       )}
     </div>
   );

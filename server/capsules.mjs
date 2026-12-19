@@ -1,4 +1,5 @@
-import { albumKey, dayMs, matches, measures, ranking } from "./core.mjs";
+import { albumKey, dayMs, hasArtist, measures, ranking } from "./core.mjs";
+import { listeningSlices, mergeSlices } from "./hours.mjs";
 import { calendarDay } from "./atlas.mjs";
 import { comeback } from "./stories.mjs";
 
@@ -31,14 +32,26 @@ function lookbackRows(ctx) {
     "to",
   ])
     delete keep[key];
-  return ctx.history.filter((r) => r.day <= ctx.asOf && matches(r, keep));
+  return listeningSlices({ rows: ctx.history, asOf: ctx.asOf }, keep);
+}
+
+// Attribute listening to the local day it actually happened on. A song
+// already playing at midnight adds time, but no second play or discovery.
+function timing(ctx, label, slices) {
+  const rows = mergeSlices(slices);
+  const starts = rows.filter((r) => r.first);
+  return {
+    ...measures(starts),
+    seconds: measures(rows).seconds,
+    continued: rows.length - starts.length,
+    evidence: evidence(ctx, label, rows),
+  };
 }
 
 function discovery(ctx, rows) {
   const firsts = new Map();
   for (const r of ctx.history) {
-    if (r.artist && r.artist !== "Unknown" && !firsts.has(r.artist))
-      firsts.set(r.artist, r);
+    if (hasArtist(r) && !firsts.has(r.artist)) firsts.set(r.artist, r);
   }
   const inWeek = new Set(rows.map((r) => r.id));
   const candidates = ranking(rows, "artist").filter((a) =>
@@ -103,7 +116,13 @@ function recap(ctx, rows, coverage, requested) {
   }
   const end = find(selected, -1) || find(selected, 1);
   if (!end) return null;
-  const dates = datesInWeek(end, from, to, ctx.filters);
+  const selectedDates = datesInWeek(end, from, to, ctx.filters);
+  const inProgress = selectedDates.at(-1) === ctx.asOf;
+  // There is no complete comparison until at least one selected day has
+  // finished. Still let someone revisit today's music on its own.
+  const onlyToday = inProgress && selectedDates.length === 1;
+  const dates =
+    inProgress && !onlyToday ? selectedDates.slice(0, -1) : selectedDates;
   function period(days, label) {
     const events = rows.filter((r) => days.includes(r.day));
     const groups = Map.groupBy(events, (r) => r.day);
@@ -114,15 +133,13 @@ function recap(ctx, rows, coverage, requested) {
       to: days.at(-1),
       available,
       late,
-      ...measures(events),
-      evidence: evidence(ctx, label, events),
+      ...timing(ctx, label, events),
       days: days.map((day) => {
         const plays = groups.get(day) || [];
         return {
           day,
           available: coverage.some((p) => p.from <= day),
-          ...measures(plays),
-          evidence: evidence(ctx, label + " · " + day, plays),
+          ...timing(ctx, label + " · " + day, plays),
         };
       }),
     };
@@ -134,12 +151,13 @@ function recap(ctx, rows, coverage, requested) {
     "Preceding week",
   );
   const comparable =
+    !onlyToday &&
     current.available &&
     prior.available &&
     !current.late.length &&
     !prior.late.length;
   const selectedRows = ctx.rows.filter((r) => dates.includes(r.day));
-  const inProgress = current.to === ctx.asOf;
+
   return {
     end,
     current,
@@ -154,6 +172,8 @@ function recap(ctx, rows, coverage, requested) {
       current.late.length > 0 ||
       !current.available,
     inProgress,
+    onlyToday,
+    selectedDate: selectedDates.at(-1),
     deltaPlays: comparable ? current.plays - prior.plays : null,
     deltaSeconds:
       comparable &&
@@ -186,17 +206,19 @@ function onThisDay(ctx, rows, coverage, requested) {
       nonLeap++;
       continue;
     }
-    const plays = groups.get(day) || [];
-    const album = ranking(plays, "album")[0];
-    const track = ranking(plays, "trackId")[0];
+    const slices = groups.get(day) || [];
+    const plays = slices.filter((r) => r.first);
+    const [album, nextAlbum] = ranking(plays, "album");
+    const [track, nextTrack] = ranking(plays, "trackId");
     dates.push({
       day,
-      ...measures(plays),
+      ...timing(ctx, "On this day · " + day, slices),
       available: day >= first,
       late: coverage.filter((p) => p.from > day).map((p) => p.profile),
       album: album
         ? {
             title: album.label,
+            tied: album.count === nextAlbum?.count,
             artist: album.artist,
             image: album.image,
             count: album.count,
@@ -209,6 +231,7 @@ function onThisDay(ctx, rows, coverage, requested) {
       track: track
         ? {
             title: track.label,
+            tied: track.count === nextTrack?.count,
             artist: track.artist,
             count: track.count,
             evidence: ctx.evidence(
@@ -217,12 +240,11 @@ function onThisDay(ctx, rows, coverage, requested) {
             ),
           }
         : null,
-      evidence: evidence(ctx, "On this day · " + day, plays),
     });
   }
   // Offer a real date that has history, avoiding February 29 rollovers.
   let suggested = null;
-  if (!dates.some((d) => d.plays)) {
+  if (!dates.some((d) => d.plays || d.seconds)) {
     for (const r of rows) {
       const target = ctx.asOf.slice(0, 4) + r.day.slice(4);
       const option =

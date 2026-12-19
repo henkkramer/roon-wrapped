@@ -89,7 +89,9 @@ test("sessions partition simultaneous profiles and rooms, merge overlaps and omi
   assert.ok(first.tied);
   assert.equal(first.seconds, 1800);
   assert.equal(first.end - first.start, 1860000);
-  assert.equal(firsts(ctx).openers.total, 1);
+  assert.equal(firsts(ctx).openers.total, 0);
+  assert.equal(firsts(ctx).openers.ambiguous, 1);
+  assert.equal(recapOpener(ctx), null);
 });
 
 test("unknown durations prevent inferred continuity, all events still count toward play milestones", () => {

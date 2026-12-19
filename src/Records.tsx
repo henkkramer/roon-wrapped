@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { formatDate as stamp } from "./timezone";
+import { count, playCount as plays } from "./format";
 import "./records.css";
 
 type Handle = string | null;
@@ -45,6 +46,7 @@ type Point = { at: string; track: string; profile: string; evidence: string };
 type Artist = Choice & {
   evidence: string;
   first: Point;
+  favorite: { title: string; count: number; tied: boolean; evidence: string };
   tied: boolean;
   peak: { month: string; count: number; ties: number; evidence: string };
   gap: { seconds: number; before: Point; after: Point } | null;
@@ -69,10 +71,12 @@ type Forgotten = Page & {
     count: number;
     last: string;
     days: number;
+    months: number;
     evidence: string;
   }[];
 };
 type Discoveries = Page & {
+  canExpand: boolean;
   followup: number;
   cohort?: string;
   cohorts: {
@@ -89,6 +93,8 @@ type Discoveries = Page & {
     day: string;
     image: string | null;
     again?: string;
+    by: string;
+    againBy?: string;
     deadline: string;
     status: "pending" | "returned" | "unseen";
     evidence: string;
@@ -96,6 +102,26 @@ type Discoveries = Page & {
 };
 type Album = Choice & { evidence: string };
 type RunSummary = { completedOnly: boolean; editions: number; runs: number };
+type Attempt = {
+  at: string;
+  profile: string;
+  unknownRoom: boolean;
+  matched: number;
+  reason:
+    | "tie"
+    | "duration"
+    | "filter"
+    | "end"
+    | "gap"
+    | "album"
+    | "edition"
+    | "order"
+    | "repeat";
+  actual?: number;
+  gap?: number;
+  entries: number;
+  evidence: string;
+};
 type Journey = {
   source: string;
   verified: string;
@@ -104,7 +130,16 @@ type Journey = {
   complete: number;
   uncertain: number;
   evidence: Handle;
-  runs: { at: string; profile: string; evidence: string }[];
+  unknownRoom: boolean;
+  short: number;
+  attempts: Attempt[];
+  runs: {
+    at: string;
+    profile: string;
+    evidence: string;
+    unknownRoom: boolean;
+    short: boolean;
+  }[];
   tracks: {
     disc: number;
     number: number;
@@ -116,7 +151,7 @@ type Journey = {
     stopEvidence: Handle;
   }[];
 };
-type Result = { asOf: string } & (
+type Result = { asOf: string; listener: string } & (
   | { panel: "calendar"; calendar: Calendar | null }
   | { panel: "artist"; artist: { picker: Picker; artist?: Artist } }
   | { panel: "forgotten"; forgotten: Forgotten }
@@ -131,18 +166,23 @@ type Result = { asOf: string } & (
       };
     }
 );
-type Props = Actions & { data: Result; options: Options };
+type Props = Actions & { data: Result; options: Options; change: Change };
 const panels = [
-  ["calendar", "Cover calendar"],
-  ["artist", "Artist deep dives"],
-  ["forgotten", "Forgotten favorites"],
-  ["discoveries", "Discoveries that stuck"],
-  ["journeys", "Album journeys"],
+  ["calendar", "Cover calendar", "What played each day?"],
+  ["artist", "Artist deep dives", "Which songs stood out?"],
+  ["forgotten", "Forgotten favorites", "Which songs fell out of rotation?"],
+  [
+    "discoveries",
+    "Discoveries that stuck",
+    "Which new artists got a second listen?",
+  ],
+  ["journeys", "Album journeys", "Did the whole tracklist play in order?"],
 ];
 const num = (n: number) => n.toLocaleString("en-GB");
-const plays = (n: number) => num(n) + (n === 1 ? " play" : " plays");
+const trackPlays = (n: number) => count(n, "track play");
 const runs = (n: number) =>
-  num(n) + (n === 1 ? " ordered run" : " ordered runs");
+  "Played in order " +
+  (n === 1 ? "once" : n === 2 ? "twice" : num(n) + " times");
 const month = (s: string) =>
   new Date(s + "-01").toLocaleString("en-GB", {
     timeZone: "UTC",
@@ -267,9 +307,9 @@ function CalendarView({
         </div>
       </div>
       <p>
-        Each cover is the most played album that day. Choose a date for its
-        soundtrack. A star marks a tie, with the first title alphabetically
-        shown.
+        Each cover shows the album with the most track plays that day. Choose a
+        date to see all its plays. A star marks a tie, with the first title
+        alphabetically shown.
       </p>
       <div className="rr-grid" aria-label="Daily soundtracks" role="group">
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
@@ -312,9 +352,9 @@ function CalendarView({
             " by " +
             day.artist +
             " · " +
-            plays(day.top) +
+            trackPlays(day.top) +
             (day.ties > 1 ? " · " + day.ties + " albums tied" : "") +
-            " · Open all " +
+            " · See all " +
             plays(day.count);
           return (
             <button
@@ -328,7 +368,10 @@ function CalendarView({
               <Cover image={day.image} title={day.album} />
               <b>{number}</b>
               {day.ties > 1 && <i>★</i>}
-              <span className="rr-caption">{day.album}</span>
+              <span className="rr-caption">
+                {day.album}
+                <span>See all {plays(day.count)} ↗</span>
+              </span>
             </button>
           );
         })}
@@ -407,8 +450,8 @@ function Catalog({
               <strong>{item.label}</strong>
               <small>
                 {albums && item.artist + " · "}
-                {plays(item.count)}
-                {item.verified && " · Verified"}
+                {trackPlays(item.count)}
+                {item.verified && " · Tracklist matched"}
                 {!!item.complete && " · " + runs(item.complete)}
               </small>
             </span>
@@ -445,7 +488,7 @@ function Featured({
         <div className="rr-kicker">{caption}</div>
         <h2>{item.label}</h2>
         <Proof inspect={inspect} id={item.evidence}>
-          {plays(item.count)} in this selection
+          {trackPlays(item.count)} in this selection
         </Proof>
       </div>
     </div>
@@ -462,7 +505,13 @@ function ArtistView({
     <>
       <Featured item={a} inspect={inspect} caption="Artist deep dive" />
       <section className="rr-box">
-        <h3>In this selection</h3>
+        <div className="rr-kicker">In this selection</div>
+        <h3>
+          {a.favorite.tied ? "Joint most played" : "Most played"} ·{" "}
+          <Proof id={a.favorite.evidence} inspect={inspect}>
+            {a.favorite.title} · {plays(a.favorite.count)}
+          </Proof>
+        </h3>
         <p>
           Biggest month ·{" "}
           <Proof id={a.peak.evidence} inspect={inspect}>
@@ -480,7 +529,7 @@ function ArtistView({
             >
               <Cover image={item.image} title={item.label} />
               <strong>{item.label}</strong>
-              <small>{plays(item.count)} ↗</small>
+              <small>{trackPlays(item.count)} ↗</small>
             </button>
           ))}
         </div>
@@ -488,9 +537,9 @@ function ArtistView({
       <section className="rr-box rr-history">
         <h3>Across the selected listeners’ full history</h3>
         <p>
-          First recorded song ·{" "}
+          First appeared in your saved history ·{" "}
           <Proof id={a.first.evidence} inspect={inspect}>
-            {a.first.track} · {stamp(a.first.at, true)}
+            {a.first.track} · {a.first.profile} · {stamp(a.first.at, true)}
           </Proof>
           {a.tied && " · Same-time starts, one shown"}
         </p>
@@ -523,12 +572,16 @@ function ForgottenView({
   value: v,
   inspect,
   setOptions,
-}: Actions & { value: Forgotten }) {
+  listener,
+}: Actions & { value: Forgotten; listener: string }) {
+  const favorite = v.items[0];
   return (
     <section className="rr-box">
       <div className="rr-heading">
         <div>
-          <div className="rr-kicker">{num(v.total)} matching songs</div>
+          <div className="rr-kicker">
+            {num(v.total)} matching {v.total === 1 ? "song" : "songs"}
+          </div>
           <h2>Forgotten favorites</h2>
         </div>
         <label>
@@ -550,18 +603,43 @@ function ForgottenView({
         </label>
       </div>
       <p>
-        Three or more recorded plays and last heard on or before{" "}
-        {stamp(v.threshold)}. Counts and days away use the selected listeners’
-        full history through {stamp(v.through)}, including plays outside the
-        current filters. Missing history can make gaps look longer.
+        {listener} · All saved plays through {stamp(v.through)}
       </p>
-      {!v.items.length && (
+      {favorite ? (
+        <p className="rr-lead">
+          <strong>
+            {listener} played “{favorite.track}” {num(favorite.count)} times.
+            It’s been {favorite.months}{" "}
+            {favorite.months === 1 ? "month" : "months"} since the last play.
+          </strong>
+        </p>
+      ) : (
         <Empty>
           {v.earliest
-            ? "No songs meet this cutoff. Try a shorter interval."
+            ? "No songs played at least three times have been away that long."
             : "No recorded history is available through this date."}
+          {!!v.earliest && v.cutoff > 1 && (
+            <>
+              {" "}
+              <button
+                className="rr-proof"
+                onClick={() => setOptions({ cutoff: "1", recordPage: "" })}
+              >
+                Try one month
+              </button>
+            </>
+          )}
         </Empty>
       )}
+      <details className="rr-how">
+        <summary>How we found these songs</summary>
+        <p>
+          We looked for at least three plays and a last play on or before{" "}
+          {stamp(v.threshold)}. A later play anywhere in the listener’s history
+          through {stamp(v.through)} rules a song out, even with other filters
+          applied. Missing history can make gaps look longer.
+        </p>
+      </details>
       {v.items.map((item) => (
         <button
           type="button"
@@ -591,7 +669,14 @@ function DiscoveriesView({
   setOptions,
   inspect,
   asOf,
-}: Actions & { value: Discoveries; asOf: string }) {
+  listener,
+  change,
+}: Actions & {
+  value: Discoveries;
+  asOf: string;
+  listener: string;
+  change: Change;
+}) {
   const current = v.cohorts.find((g) => g.month === v.cohort);
   return (
     <section className="rr-box">
@@ -612,13 +697,34 @@ function DiscoveriesView({
         </label>
       </div>
       <p>
-        Artists first recorded in this selection. A return means another play on
-        a later local date within the window, across the selected listeners’
-        full history through {stamp(asOf)}. Pending artists stay out of the
-        denominator until they return or the last day ends.
+        {listener} · We count another play on a later day within {v.followup}{" "}
+        days, checking all saved plays through {stamp(asOf)}.
+        {listener === "Your household"
+          ? " Anyone in the household can be the second listener."
+          : ""}
       </p>
       {!current ? (
-        <Empty>No artist debuts were recorded in this selection.</Empty>
+        <Empty>
+          No artists first appeared in this selection.{" "}
+          {v.canExpand && (
+            <button
+              className="rr-proof"
+              onClick={() =>
+                change({
+                  year: "all",
+                  from: "",
+                  to: "",
+                  week: "",
+                  month: "",
+                  atlasDay: "",
+                  atlasWeek: "",
+                })
+              }
+            >
+              Check all years
+            </button>
+          )}
+        </Empty>
       ) : (
         <div className="rr-columns rr-cohorts">
           <div className="rr-months" role="group" aria-label="Discovery months">
@@ -631,15 +737,16 @@ function DiscoveriesView({
               >
                 <strong>{month(g.month)}</strong>
                 <small>
-                  {g.known
-                    ? g.returned + " / " + g.known + " returned"
-                    : "No outcomes yet"}{" "}
-                  · {g.pending} pending
+                  {g.returned} of {g.total} played again
+                  {g.pending > 0 &&
+                    (g.pending === 1
+                      ? " · 1 still has time"
+                      : " · " + g.pending + " still have time")}
                 </small>
                 <span className="rr-meter" aria-hidden="true">
                   <span
                     style={{
-                      width: (g.known ? (100 * g.returned) / g.known : 0) + "%",
+                      width: (100 * g.returned) / g.total + "%",
                     }}
                   />
                 </span>
@@ -649,16 +756,21 @@ function DiscoveriesView({
           <div aria-live="polite">
             <h3>{month(current.month)}</h3>
             <p>
+              {listener} discovered{" "}
               <Proof id={current.evidence} inspect={inspect}>
-                {current.total} {current.total === 1 ? "debut" : "debuts"}
-              </Proof>
-              {current.known > 0 &&
-                " · " +
-                  current.returned +
-                  " of " +
-                  current.known +
-                  " known outcomes were returns"}{" "}
-              · {current.pending} pending
+                {current.total} new {current.total === 1 ? "artist" : "artists"}
+              </Proof>{" "}
+              in {month(current.month)}.{" "}
+              {current.returned === 1
+                ? "One was"
+                : current.returned === 0
+                  ? "None were"
+                  : current.returned + " were"}{" "}
+              played again within {v.followup} days.{" "}
+              {current.pending > 0 &&
+                (current.pending === 1
+                  ? "One still has"
+                  : current.pending + " still have") + " time."}
             </p>
             {v.items.map((it) => (
               <button
@@ -671,16 +783,16 @@ function DiscoveriesView({
                 <span>
                   <strong>{it.artist}</strong>
                   <small>
-                    {it.track} · {stamp(it.day)}
+                    {it.track} · {it.by} · {stamp(it.day)}
                   </small>
                 </span>
                 <span className="rr-right">
                   <strong>
                     {it.again
-                      ? "Returned"
+                      ? "Played again by " + it.againBy
                       : it.status === "pending"
-                        ? "Pending"
-                        : "No return"}
+                        ? "Still time"
+                        : "No return in time"}
                   </strong>
                   <small>
                     {it.again
@@ -709,12 +821,13 @@ function CompletedAlbums({
     <section className="rr-heading rr-completed">
       <div aria-live="polite">
         <h3>
-          {runs(summary.runs)} across {num(summary.editions)}{" "}
-          {summary.editions === 1 ? "edition" : "editions"}
+          {num(summary.editions)}{" "}
+          {summary.editions === 1 ? "album edition" : "album editions"} played
+          in order · {num(summary.runs)} {summary.runs === 1 ? "time" : "times"}
         </h3>
         <small>
-          Verified editions with at least two tracks, played from first to last
-          in one session.
+          At least two tracks, in order from first to last in one sitting. Short
+          plays count too.
         </small>
       </div>
       <label>
@@ -729,9 +842,83 @@ function CompletedAlbums({
             })
           }
         />
-        Completed albums only
+        Only albums played in order
       </label>
     </section>
+  );
+}
+function attemptReason(a: Attempt) {
+  const n = a.matched + 1;
+  switch (a.reason) {
+    case "end":
+      return (
+        "No next entry for this listener and room after track " +
+        a.matched +
+        "."
+      );
+    case "filter":
+      return (
+        "The entry at position " +
+        n +
+        " falls outside the selected dates or filters."
+      );
+    case "tie":
+      return (
+        "Two entries start at the same time at position " +
+        n +
+        ". We can’t tell which came first."
+      );
+    case "gap":
+      return (
+        "There’s a gap of " +
+        interval(a.gap!) +
+        " after track " +
+        a.matched +
+        ". We allow up to 60 seconds."
+      );
+    case "duration":
+      return "The entry at position " + n + " has no recorded playing time.";
+    case "album":
+      return "Another album appears before track " + n + ".";
+    case "edition":
+      return "The next play is listed under a different edition. We can’t confirm the same tracklist.";
+    case "order":
+      return (
+        "Track " + a.actual + " appears where we expected track " + n + "."
+      );
+    case "repeat":
+      return (
+        "Track " +
+        a.matched +
+        " appears twice in a row where we expected track " +
+        n +
+        ". It may have repeated, resumed or been logged in two parts."
+      );
+  }
+}
+function AttemptRow({
+  attempt: a,
+  inspect,
+  total,
+}: {
+  attempt: Attempt;
+  inspect: Inspect;
+  total: number;
+}) {
+  return (
+    <div className="rr-attempt">
+      <strong>
+        {a.matched} of {total} in order · {stamp(a.at, true)}
+      </strong>
+      <small>
+        {a.profile}
+        {a.unknownRoom ? " · Room unknown" : ""}
+      </small>
+      <p>{attemptReason(a)}</p>
+      <Proof id={a.evidence} inspect={inspect}>
+        See {num(a.entries)} {a.entries === 1 ? "entry" : "entries"}
+      </Proof>
+    </div>
   );
 }
 function JourneyView({
@@ -754,41 +941,58 @@ function JourneyView({
         <section className="rr-box">
           <h3>Tracklist unavailable</h3>
           <p>
-            We need a verified tracklist for this exact edition to measure
-            ordered runs and unheard songs. You can still open the recorded
-            plays above.
+            We can’t match the tracklist for this exact edition yet. Open the
+            recorded plays above to see the order for yourself.
+          </p>
+        </section>
+      ) : j.expected === 1 ? (
+        <section className="rr-box">
+          <div className="rr-kicker">Single · Tracklist matched</div>
+          <h3>{j.tracks[0].title}</h3>
+          <p>
+            <Proof id={album.evidence} inspect={inspect}>
+              {album.count === 1 ? "One recorded play" : plays(album.count)}
+            </Proof>{" "}
+            in this selection. Single-track releases stay out of the album
+            total.
           </p>
         </section>
       ) : (
         <>
           <section className="rr-box">
             <div className="rr-kicker">
-              Verified by {j.source} · {stamp(j.verified)}
+              Tracklist matched{j.source ? " by " + j.source : ""} ·{" "}
+              {stamp(j.verified)}
             </div>
             <h3>
-              {j.heard} of {j.expected} tracks heard across selected plays
+              {j.heard === j.expected
+                ? "All " + j.expected
+                : j.heard + " of " + j.expected}{" "}
+              tracks appear in this selection
             </h3>
             <span className="rr-meter" aria-hidden="true">
               <span style={{ width: (100 * j.heard) / j.expected + "%" }} />
             </span>
             <h3>
-              <Proof id={j.evidence} inspect={inspect}>
-                {j.complete} complete ordered{" "}
-                {j.complete === 1 ? "run" : "runs"}
-              </Proof>
+              {j.complete ? (
+                <Proof id={j.evidence} inspect={inspect}>
+                  {runs(j.complete)}
+                </Proof>
+              ) : (
+                "We couldn’t confirm all " +
+                j.expected +
+                " tracks in order in one sitting."
+              )}
             </h3>
-            <p>
-              An ordered run goes from the first track to the last,
-              uninterrupted in one estimated session for the same listener and
-              known zone. All tracks must match this selection. We allow 60
-              seconds between plays. Play order cannot prove every second was
-              heard.
-            </p>
-            {j.uncertain > 0 && (
+            {j.complete > 0 && (
               <p>
-                {j.uncertain} possible{" "}
-                {j.uncertain === 1 ? "run was" : "runs were"} excluded for
-                uncertain order, missing duration or a selection boundary.
+                Play order alone can’t tell us whether every second was heard.
+                {j.unknownRoom && " Room unknown for at least one sequence."}
+                {!!j.short &&
+                  " " +
+                    num(j.short) +
+                    (j.short === 1 ? " entry lasted" : " entries lasted") +
+                    " less than 10 seconds."}
               </p>
             )}
             {j.runs.length > 0 && (
@@ -797,17 +1001,66 @@ function JourneyView({
                 {j.runs.map((r) => (
                   <Proof inspect={inspect} id={r.evidence} key={r.evidence}>
                     {stamp(r.at, true)} · {r.profile}
+                    {r.unknownRoom ? " · Room unknown" : ""}
+                    {r.short ? " · Includes a play under 10s" : ""}
                   </Proof>
                 ))}
               </div>
             )}
+            {j.attempts.length > 0 ? (
+              <>
+                <h3 className="rr-closest">Closest incomplete sequence</h3>
+                <AttemptRow
+                  attempt={j.attempts[0]}
+                  total={j.expected}
+                  inspect={inspect}
+                />
+                {j.attempts.length > 1 && (
+                  <details className="rr-how">
+                    <summary>
+                      Other incomplete sequences ({j.attempts.length - 1})
+                    </summary>
+                    {j.attempts.slice(1).map((a, index) => (
+                      <AttemptRow
+                        key={a.evidence + index}
+                        attempt={a}
+                        total={j.expected}
+                        inspect={inspect}
+                      />
+                    ))}
+                  </details>
+                )}
+              </>
+            ) : (
+              !j.complete && (
+                <p>
+                  Track one has no play in this selection. Try widening the
+                  dates or removing a song filter.
+                </p>
+              )
+            )}
+            <details className="rr-how">
+              <summary>How we check the order</summary>
+              <p>
+                We start at track one and follow this edition across discs.
+                Every play must match the selection, with a recorded duration,
+                the same listener and up to 60 seconds between plays. Different
+                rooms stay separate. When the room is unknown we group those
+                entries together.
+              </p>
+              <p>
+                Short plays count. A repeat, a split entry or another album
+                breaks the sequence, even if a filter hides it. Entries starting
+                together can’t establish an order.
+              </p>
+            </details>
           </section>
           <section className="rr-box">
-            <h3>Where the sequence ends</h3>
+            <h3>Track by track</h3>
             <p>
-              Stops mark the last song in an incomplete run that started on
-              track one. Skips, repeats and session breaks can all end a
-              sequence. Unheard means no matching play in this selection.
+              A break marks the last matching track before a change in the
+              sequence. It doesn’t mean the music stopped. Track numbers below
+              show disc and track.
             </p>
             <ol className="rr-tracklist">
               {j.tracks.map((t) => (
@@ -822,13 +1075,13 @@ function JourneyView({
                     <strong>{t.title}</strong>
                     <small>
                       <Proof id={t.evidence} inspect={inspect}>
-                        {t.count ? plays(t.count) : "Unheard"}
+                        {t.count ? plays(t.count) : "No plays in selection"}
                       </Proof>
                     </small>
                   </span>
                   {t.stops > 0 && (
                     <Proof inspect={inspect} id={t.stopEvidence}>
-                      {num(t.stops)} {t.stops === 1 ? "stop" : "stops"}
+                      {num(t.stops)} {t.stops === 1 ? "break" : "breaks"}
                     </Proof>
                   )}
                 </li>
@@ -840,13 +1093,14 @@ function JourneyView({
     </>
   );
 }
-export default function Records({ data, setOptions, inspect }: Props) {
+export default function Records({ data, setOptions, inspect, change }: Props) {
   const actions = { setOptions, inspect };
   return (
     <div className="rr">
       <div role="group" aria-label="Record Room views" className="rr-switch">
-        {panels.map(([key, label]) => (
+        {panels.map(([key, label, hint]) => (
           <button
+            aria-label={label}
             type="button"
             key={key}
             aria-pressed={data.panel === key}
@@ -862,6 +1116,7 @@ export default function Records({ data, setOptions, inspect }: Props) {
             }
           >
             {label}
+            <small>{hint}</small>
           </button>
         ))}
       </div>
@@ -876,10 +1131,16 @@ export default function Records({ data, setOptions, inspect }: Props) {
         </Catalog>
       )}
       {data.panel === "forgotten" && (
-        <ForgottenView value={data.forgotten} {...actions} />
+        <ForgottenView
+          listener={data.listener}
+          value={data.forgotten}
+          {...actions}
+        />
       )}
       {data.panel === "discoveries" && (
         <DiscoveriesView
+          change={change}
+          listener={data.listener}
           value={data.discoveries}
           {...actions}
           asOf={data.asOf}

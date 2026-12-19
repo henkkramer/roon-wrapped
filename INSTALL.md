@@ -101,7 +101,7 @@ The installation check can pass before Roon authorization or the first history i
 
 1. In a Roon app connected to the intended server, open **Settings → Extensions**. Enable **Roon Wrapped**. This authorizes the official extension to browse, read artwork and observe zones.
 2. Open [the live dashboard](http://127.0.0.1:3120/) on the dashboard host. If you changed `WEB_PORT`, substitute that port.
-3. Choose **All time** and **All profiles**. Open **Listening Console → Overview**. Look below the listening history for connection status and check the **Source** column. Select a listener to check their latest plays.
+3. Choose **All time** and **All profiles**. Open **Listening Console → Overview**. Open **About this history** below the plays for the latest import and genre checks. Check **Source** in the table or expand a timestamp on a phone. Select a listener to check their latest plays.
 
 The collector checks whether Roon’s Browse API exposes complete, timestamped per-profile events. When it cannot use that source, it runs the bundled third-party Loom reader in isolated dry-run mode. The collector waits for the authorized zone subscription before starting either reader. This lets it defer expensive work during playback.
 
@@ -235,7 +235,8 @@ docker compose logs --tail=80 web collector db
 | Dashboard will not open | Check `WEB_BIND` and `WEB_PORT`. If the port is occupied, choose a free port, run `docker compose up -d` and use the new URL. |
 | Extension missing | Check the selected Roon Server, its network address and extension port. Confirm the Docker host can reach that server. Reapply changed settings with `docker compose up -d`. |
 | Extension authorized but Browse has no history list | Check the separate Loom status in Listening Console. An unavailable Browse history list can be normal when Loom supplies the plays. |
-| Profile missing or count seems low | Select **All time**, clear filters and open **Listening Console → Where did my plays go?**. Check for pending profiles and allow the next sync to finish. |
+| Status overdue | The dashboard has stopped receiving collector updates. You can still browse saved plays. Check `docker compose ps` and the collector logs before restarting Roon. |
+| Profile missing or count seems low | Select **All time**, choose **Clear extra filters** and open **Listening Console → Where did my plays go?**. Check for pending profiles and allow the next sync to finish. |
 | Same plays, more Unknown genres | Check **Genre lookup** in Listening Console with the same profile and dates. Rhythm Atlas shows progress above the wheel while albums are waiting. Genre and tracklist lookups share the metadata budget. Leave Rhythm Atlas visible during a quiet period to allow several batches. Missing tags are eligible for retry after a day. Some editions never supply tags, and plays without a matching album ID cannot be looked up. |
 | Wrong day or hour | Check `LISTENING_TIMEZONE` and apply the configuration again. |
 | Database password error after an edit | Recover the original `DB_PASSWORD` from your protected backup. Editing `.env` alone does not rotate a password in an existing database. |

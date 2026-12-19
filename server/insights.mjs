@@ -75,11 +75,7 @@ const filterKeys = [
 ];
 export class InvalidSelection extends Error {}
 
-function parameters(params, plugin, data) {
-  const filters = Object.fromEntries(
-    filterKeys.filter((k) => params[k]).map((k) => [k, params[k]]),
-  );
-  filters.year ||= filters.from || filters.to ? "all" : data.asOf.slice(0, 4);
+export function validateDates(filters) {
   for (const key of ["from", "to", "atlasDay", "atlasWeek"]) {
     const date = filters[key];
     if (
@@ -90,10 +86,22 @@ function parameters(params, plugin, data) {
     )
       throw new InvalidSelection("Choose a valid date.");
   }
-  if (filters.year !== "all" && !/^[1-9]\d{3}$/.test(filters.year))
+  if (
+    filters.year &&
+    filters.year !== "all" &&
+    !/^[1-9]\d{3}$/.test(filters.year)
+  )
     throw new InvalidSelection("Choose a valid year.");
   if (filters.from && filters.to && filters.to < filters.from)
     throw new InvalidSelection("Choose an end date on or after the start.");
+}
+
+function parameters(params, plugin, data) {
+  const filters = Object.fromEntries(
+    filterKeys.filter((k) => params[k]).map((k) => [k, params[k]]),
+  );
+  filters.year ||= filters.from || filters.to ? "all" : data.asOf.slice(0, 4);
+  validateDates(filters);
   const options = {};
   for (const key of plugin.options || []) {
     const value = params["opt." + key];
@@ -178,6 +186,7 @@ export function insights(data, params) {
     tracklists: data.tracklists || new Map(),
     catalog: data.catalog || new Map(),
     libraryNotice: data.libraryNotice,
+    lastSyncedAt: data.lastSyncedAt,
     artKeys: data.artKeys || new Set(),
     all,
     indexes,

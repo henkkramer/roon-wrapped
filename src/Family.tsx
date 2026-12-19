@@ -9,10 +9,18 @@ import {
 } from "./FamilyJournal";
 import "./family.css";
 
+const recordDate = (at: string) =>
+  date(at, true).replace(/(\d{2}:\d{2}):\d{2}$/, "$1");
+
 type GameId = "truths" | "sleeve" | "mystery" | "higher";
 type Panel = GameId | "chart" | "trophies" | "scrapbook";
 type Inspect = (id: string) => void;
-type Option = { label: string; feedback?: string; evidence?: string };
+type Option = {
+  genre?: boolean;
+  label: string;
+  feedback?: string;
+  evidence?: string;
+};
 type Album = {
   label: string;
   detail: string;
@@ -43,7 +51,7 @@ type Trophy = {
 type Report = { profile: string | null } & (
   | { panel: GameId; rounds: Round[]; deck: string }
   | { panel: "chart"; chart: ChartData }
-  | { panel: "trophies"; trophies: Trophy[] }
+  | { panel: "trophies"; trophies: Trophy[]; from: string; to: string }
   | { panel: "scrapbook"; scrapbook: ScrapData }
 );
 
@@ -60,14 +68,14 @@ const panels: Record<Panel, string> = {
 const games: Record<GameId, { title: string; hint: string; empty: string }> = {
   truths: {
     title: "Spot the lie",
-    hint: "Two claims check out. Vote for the invented one. Genre comparisons use each play’s primary tag.",
+    hint: "Two statements are true. Which one did we make up?",
     empty: "Try another period with at least three different songs.",
   },
   sleeve: {
     title: "Name that sleeve",
-    hint: "Turn over a tile or risk a guess. Each extra tile costs one point.",
+    hint: "Start with 16 points. Each extra tile costs one point. Every player starts fresh.",
     empty:
-      "This game needs two different album covers in the artwork cache. Try a wider selection or wait for artwork to arrive.",
+      "We need two albums with different covers. Open albums in Record Room to load their artwork, then try again or widen the dates.",
   },
   mystery: {
     title: "Which day was this?",
@@ -77,7 +85,7 @@ const games: Record<GameId, { title: string; hint: string; empty: string }> = {
   },
   higher: {
     title: "Higher or lower?",
-    hint: "Did the second album get more plays than the first? Keep the streak alive as the gap narrows.",
+    hint: "Did the second album have more or fewer track plays than the first?",
     empty:
       "Try a longer period with two or more albums with different play counts.",
   },
@@ -156,7 +164,7 @@ function RecordPair({
           <strong>
             {i && !reveal ? "?" : a.count.toLocaleString("en-GB")}
           </strong>{" "}
-          {a.count === 1 && (!i || reveal) ? "play" : "plays"}
+          {a.count === 1 && (!i || reveal) ? "track play" : "track plays"}
           {reveal && (
             <button className="fn-link" onClick={() => inspect(a.evidence)}>
               Show plays ↗
@@ -190,6 +198,7 @@ function Game({
   changePlayers,
   inspect,
   deal,
+  addMemory,
 }: {
   panel: GameId;
   rounds: Round[];
@@ -197,11 +206,13 @@ function Game({
   changePlayers: (n: number) => void;
   inspect: Inspect;
   deal: () => void;
+  addMemory: (day: string) => void;
 }) {
   const [history, setHistory] = useState<Vote[][]>([]);
   const [votes, setVotes] = useState<Vote[]>([]);
   const [handoff, setHandoff] = useState(false);
   const [shown, setShown] = useState(1);
+  const [hint, setHint] = useState(false);
   const [tiles, setTiles] = useState<number[]>([]);
   const [failed, setFailed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -225,8 +236,14 @@ function Game({
     ];
     setVotes(updated);
     setHandoff(updated.length < players);
+    if (updated.length < players) {
+      setShown(1);
+      setTiles([]);
+      setHint(false);
+    }
   }
   function next() {
+    setHint(false);
     setHistory([...history, failed ? [] : votes]);
     setShown(1);
     setTiles([]);
@@ -308,6 +325,7 @@ function Game({
         <div className="fn-finish">
           <span className="eyebrow">Vote saved for this round</span>
           <h2>Pass to player {votes.length + 1}</h2>
+          {panel === "sleeve" && <p>One tile open · 16 points available</p>}
           <button className="fn-primary" onClick={() => setHandoff(false)}>
             I’m ready
           </button>
@@ -326,6 +344,30 @@ function Game({
                 ))}
               </ol>
             )}
+            {panel === "mystery" &&
+              (reveal ? (
+                <button
+                  className="fn-subtle"
+                  onClick={() => addMemory(round.choices[round.answer].label)}
+                >
+                  Add a memory for this day
+                </button>
+              ) : hint ? (
+                <p role="status">
+                  It was a{" "}
+                  {new Date(
+                    round.choices[round.answer].label,
+                  ).toLocaleDateString("en-GB", {
+                    weekday: "long",
+                    timeZone: "UTC",
+                  })}
+                  .
+                </p>
+              ) : (
+                <button className="fn-subtle" onClick={() => setHint(true)}>
+                  Show weekday hint
+                </button>
+              ))}
             {round.image && !failed && (
               <div className="fn-sleeve-wrap">
                 <TileBoard
@@ -413,6 +455,9 @@ function Game({
                           : ""}
                       </small>
                       <b>{label}</b>
+                      {choice.genre && (
+                        <small>Each play counts under its first genre.</small>
+                      )}
                       {choice.feedback && (
                         <button
                           className="fn-link"
@@ -473,10 +518,16 @@ function Game({
 
 function Trophies({
   trophies,
+  from,
+  to,
+  change,
   profile,
   inspect,
 }: {
   trophies: Trophy[];
+  from: string;
+  to: string;
+  change?: (updates: Filters) => void;
   profile: string | null;
   inspect: Inspect;
 }) {
@@ -484,14 +535,35 @@ function Trophies({
     <>
       <div className="fn-intro">
         <h2>
-          {profile ? profile + "’s record book" : "The family record book"}
+          {profile ? profile + "’s records" : "Family records"} · {date(from)} –{" "}
+          {date(to)}
         </h2>
         <p>
           {profile
             ? "Personal bests for this selection. Choose all profiles to compete for the family trophies."
             : "Follow each trophy through the family. Every new high score below shows the exact play that set it."}{" "}
-          Scores start fresh for the filtered dates. Ties stay with the first
-          recorded holder.
+          Scores start fresh for these dates. The first to set the record keeps
+          it. Simultaneous winners share it.
+          {change && (
+            <button
+              className="fn-link"
+              onClick={() =>
+                change({
+                  year: "all",
+                  from: "",
+                  to: "",
+                  week: "",
+                  weekday: "",
+                  hour: "",
+                  month: "",
+                  atlasDay: "",
+                  atlasWeek: "",
+                })
+              }
+            >
+              Show all-time records
+            </button>
+          )}
         </p>
       </div>
       <div className="fn-trophies">
@@ -515,7 +587,7 @@ function Trophies({
                       className="fn-link"
                       onClick={() => inspect(winner.evidence)}
                     >
-                      {date(winner.at, true)} ↗
+                      {recordDate(winner.at)} ↗
                     </button>
                   </div>
                   <details>
@@ -535,7 +607,7 @@ function Trophies({
                                     : "took the crown from " + previous.profile}
                               </span>
                               <b>{r.score} ↗</b>
-                              <small>{date(r.at, true)}</small>
+                              <small>{recordDate(r.at)}</small>
                             </button>
                           </li>
                         );
@@ -556,11 +628,13 @@ function Trophies({
 
 export default function Family({
   data,
+  change,
   options,
   setOptions,
   inspect,
 }: {
   data: Report;
+  change?: (updates: Filters) => void;
   options: Filters;
   setOptions: (updates: Filters) => void;
   inspect: Inspect;
@@ -599,6 +673,9 @@ export default function Family({
       ) : data.panel === "trophies" ? (
         <Trophies
           trophies={data.trophies}
+          from={data.from}
+          to={data.to}
+          change={change}
           profile={data.profile}
           inspect={inspect}
         />
@@ -609,6 +686,10 @@ export default function Family({
           rounds={data.rounds}
           players={players}
           changePlayers={setPlayers}
+          addMemory={(day) => {
+            if (document.fullscreenElement) void document.exitFullscreen();
+            setOptions({ panel: "scrapbook", scrapDay: day });
+          }}
           inspect={inspect}
           deal={() =>
             setOptions({
