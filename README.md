@@ -55,10 +55,14 @@ Open **Admin** (`/?admin=1`) to select those plays and move them to another list
 
 ### Which songs need a second look?
 
-**Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Choose the album, match the exact song if you know it or keep the current credits. **Missing genres** explains each gap and lets you supply a genre until Roon has one.
+**Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Select a song to search for albums by its title. You can edit the search or select the same song again to start over. Choose an album and optionally a track, then preview the correction before saving. If the credits are already right, choose **Keep as is**.
+
+**Missing genres** explains each gap and lets you supply a genre until Roon has one.
 
 <details>
 <summary>See how to correct a track or fill a missing genre</summary>
+
+![Selecting North Window automatically finds two possible albums](docs/song-search-demo.png)
 
 ![Choosing the right edition and track for North Window](docs/song-review-demo.png)
 

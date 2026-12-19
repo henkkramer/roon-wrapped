@@ -773,8 +773,6 @@ type SongQuery = {
 type Paged = { page: number; pages: number; total: number };
 type SongProps = Editor & {
   stale: () => void;
-  albumQuery?: AlbumQuery;
-  setAlbumQuery: (q: AlbumQuery) => void;
 };
 
 // The request identity prevents the last page's buttons from remaining
@@ -839,7 +837,8 @@ function SongReview({
   ...props
 }: SongProps & { query: SongQuery; setQuery: (q: SongQuery) => void }) {
   const [search, setSearch] = useState(query.search);
-  const [song, choose] = useState<Song>();
+  const [choice, choose] = useState<{ song: Song; key: number }>();
+  const song = choice?.song;
   const { overview, stale } = props;
   const result = useReviewPage<{ tracks: Song[]; plays: number }>(
     overview,
@@ -854,7 +853,8 @@ function SongReview({
     setQuery({ ...query, page: 1, search: search.trim(), ...patch });
   }
   function selectSong(item: Song) {
-    choose(item);
+    // Reselecting a song restarts the title search after a manual lookup.
+    choose((previous) => ({ song: item, key: (previous?.key ?? 0) + 1 }));
     requestAnimationFrame(() => selection.current?.focus());
   }
   return (
@@ -990,8 +990,8 @@ function SongReview({
         <h2 ref={selection} tabIndex={-1}>
           {song?.track || "Choose a song"}
         </h2>
-        {song ? (
-          <SongEditor key={song.id} song={song} {...props} />
+        {choice ? (
+          <SongEditor key={choice.key} song={choice.song} {...props} />
         ) : (
           <p>
             Pick a song to see why it appears here, check the original credits
@@ -1013,12 +1013,15 @@ function SongEditor({
   song,
   overview,
   stale,
-  albumQuery,
-  setAlbumQuery,
   preview,
 }: SongProps & { song: Song }) {
   const [manual, setManual] = useState(false);
-  const [search, setSearch] = useState(albumQuery?.search ?? "");
+  const [albumQuery, setAlbumQuery] = useState<AlbumQuery>(() => ({
+    action: "destinations",
+    search: song.track.trim().slice(0, 256),
+    page: 1,
+  }));
+  const [search, setSearch] = useState(albumQuery.search);
   const [album, setAlbum] = useState<AlbumMatch>();
   const [trackId, setTrackId] = useState("");
   const [artist, setArtist] = useState(knownCredit(song.artist));
@@ -1220,14 +1223,7 @@ function SongEditor({
             </label>
             <button className="wa-btn">Search albums</button>
           </form>
-          {!albumQuery ? (
-            <button
-              className="wa-link"
-              onClick={() => find(song.track.slice(0, 256))}
-            >
-              Search for “{song.track}”
-            </button>
-          ) : results?.error ? (
+          {results?.error ? (
             <p role="alert">{results.error}</p>
           ) : results?.data ? (
             <AlbumResults
@@ -1434,7 +1430,6 @@ export default function Admin() {
     search: "",
     page: 1,
   });
-  const [albumQuery, setAlbumQuery] = useState<AlbumQuery>();
   const [overview, setOverview] = useState<Overview>();
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState("Loading saved history…");
@@ -1631,8 +1626,6 @@ export default function Admin() {
                 stale={stale}
                 query={songQuery}
                 setQuery={setSongQuery}
-                albumQuery={albumQuery}
-                setAlbumQuery={setAlbumQuery}
               />
             )}
             {panel === "Missing genres" && (
