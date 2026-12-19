@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { arc, genreColours, number, other, point, time } from "./radial";
+import {
+  arc,
+  genreColours,
+  number,
+  other,
+  point,
+  sectorStart,
+  time,
+} from "./radial";
 import type { ListeningStats } from "./model";
 import "./trends.css";
 
@@ -563,7 +571,7 @@ function FaceOff({
                   />
                 ))}
                 {hours.map(({ weekdays }, h) => {
-                  const a = h * 15;
+                  const a = sectorStart(h, 15, "hour");
                   const [x, y] = point(a + 7.5, 151);
                   return (
                     <g key={h} onClick={() => select(h)}>

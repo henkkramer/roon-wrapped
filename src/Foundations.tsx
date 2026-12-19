@@ -413,7 +413,7 @@ export function Counts({ data: d, inspect }: Props<CountReport>) {
             )}
             {d.archive.groupedEvidence && (
               <Proof id={d.archive.groupedEvidence} inspect={inspect}>
-                {fmt(d.archive.grouped || 0)} manually grouped
+                {fmt(d.archive.grouped || 0)} manually corrected
               </Proof>
             )}
             {d.archive.originalEvidence && (

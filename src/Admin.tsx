@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -7,6 +8,7 @@ import {
 } from "react";
 import { count, playCount } from "./format";
 import { formatDate as date } from "./timezone";
+import GenreReview, { type GenreChange } from "./GenreReview";
 import "./admin.css";
 
 type Edition = {
@@ -28,6 +30,7 @@ type Overview = {
   profiles: string[];
   albums: Edition[];
   changes: ChangeEntry[];
+  review: { songs: number; plays: number };
 };
 type Play = {
   id: string;
@@ -47,8 +50,14 @@ type Results = {
   revision?: string;
 };
 type Change =
+  | GenreChange
   | { kind: "albums"; sources: string[]; target: string }
-  | { kind: "profile"; ids: string[]; target: string };
+  | { kind: "profile"; ids: string[]; target: string }
+  | ({ kind: "track"; source: string } & (
+      | { keep: true }
+      | { artist: string; album: string }
+      | { artist: string; target: string; trackId?: string }
+    ));
 type Preview = { label: string; count: number };
 type Review = Preview & { change: Change | null; detail: ReactNode };
 type Editor = {
@@ -116,8 +125,8 @@ function Pages({
   );
 }
 
-function Cover({ item }: { item: Edition }) {
-  const hue = Array.from(item.album).reduce(
+function Cover({ item }: { item: Pick<Edition, "album" | "image"> }) {
+  const hue = Array.from(item.album || "Unknown album").reduce(
     (n, c) => (n * 31 + c.charCodeAt(0)) >>> 0,
     0,
   );
@@ -141,8 +150,9 @@ function Cover({ item }: { item: Edition }) {
 
 const fold = (s: string) =>
   s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").trim();
-const title = (a: Edition) => a.album + (a.release ? " · " + a.release : "");
-const dates = (a: Edition) =>
+const title = (a: Pick<Edition, "album" | "release">) =>
+  a.album + (a.release ? " · " + a.release : "");
+const dates = (a: Pick<Edition, "first" | "last">) =>
   date(a.first) + (a.last === a.first ? "" : " – " + date(a.last));
 const trackPlays = (n: number) => count(n, "track play");
 const albumPageSize = 12;
@@ -715,6 +725,637 @@ function Listeners({
   );
 }
 
+const filters = {
+  review: "Needs review",
+  archive: "No confirmed album",
+  metadata: "Missing artist or album",
+  mismatch: "Tracklist mismatch",
+  mapped: "Already reviewed",
+  all: "All songs",
+};
+const reasons = {
+  archive:
+    "This saved play no longer has a confirmed match to a current album.",
+  metadata: "The artist or album name is missing.",
+  mismatch: "The song doesn’t match a track on the linked edition.",
+};
+type Credits = { track: string; artist: string; album: string };
+type Song = Credits & {
+  id: string;
+  count: number;
+  first: string;
+  last: string;
+  image?: string | null;
+  reasons: (keyof typeof reasons)[];
+  mapped: boolean;
+  original?: Credits;
+};
+type AlbumMatch = Pick<
+  Edition,
+  "id" | "album" | "artist" | "image" | "count" | "release"
+> & {
+  library: boolean;
+  tracks: {
+    id: string;
+    title: string;
+    artist: string;
+    disc?: number;
+    number?: number;
+  }[];
+};
+type AlbumQuery = { action: "destinations"; search: string; page: number };
+type SongQuery = {
+  action: "tracks";
+  filter: keyof typeof filters;
+  search: string;
+  page: number;
+};
+type Paged = { page: number; pages: number; total: number };
+type SongProps = Editor & {
+  stale: () => void;
+  albumQuery?: AlbumQuery;
+  setAlbumQuery: (q: AlbumQuery) => void;
+};
+
+// The request identity prevents the last page's buttons from remaining
+// actionable while a new search is still loading.
+function useReviewPage<T>(
+  overview: Overview,
+  query: SongQuery | AlbumQuery | undefined,
+  stale: () => void,
+) {
+  const [result, setResult] = useState<{
+    query: SongQuery | AlbumQuery;
+    data?: Paged & T;
+    error?: string;
+  }>();
+  const { revision, version } = overview;
+  useEffect(() => {
+    if (!query) return;
+    const ctrl = new AbortController();
+    request<Paged & T>(
+      { ...query, revision, version },
+      AbortSignal.any([ctrl.signal, AbortSignal.timeout(30000)]),
+    )
+      .then((data) => {
+        if (!ctrl.signal.aborted) setResult({ query, data });
+      })
+      .catch((error) => {
+        if (ctrl.signal.aborted) return;
+        if (error instanceof AdminError && error.status === 409) return stale();
+        setResult({
+          query,
+          error:
+            error instanceof AdminError
+              ? error.message
+              : "Couldn’t load the results. Please try again.",
+        });
+      });
+    return () => ctrl.abort();
+  }, [version, revision, query, stale]);
+  return result?.query === query ? result : undefined;
+}
+
+function songCredits(song: Credits) {
+  return [
+    song.track,
+    song.artist || "Unknown artist",
+    song.album || "Unknown album",
+  ].join(" · ");
+}
+function earlierCredits(item: Song) {
+  const before = item.original && songCredits(item.original);
+  return before && before !== songCredits(item) ? before : null;
+}
+function knownCredit(label: string) {
+  return !label || /^unknown( artist| album)?$/i.test(label.trim())
+    ? ""
+    : label;
+}
+
+function SongReview({
+  query,
+  setQuery,
+  ...props
+}: SongProps & { query: SongQuery; setQuery: (q: SongQuery) => void }) {
+  const [search, setSearch] = useState(query.search);
+  const [song, choose] = useState<Song>();
+  const { overview, stale } = props;
+  const result = useReviewPage<{ tracks: Song[]; plays: number }>(
+    overview,
+    query,
+    stale,
+  );
+  const { data, error } = result || {};
+  const heading = useRef<HTMLHeadingElement>(null);
+  const selection = useRef<HTMLHeadingElement>(null);
+  function update(patch: Partial<SongQuery>) {
+    choose(undefined);
+    setQuery({ ...query, page: 1, search: search.trim(), ...patch });
+  }
+  function selectSong(item: Song) {
+    choose(item);
+    requestAnimationFrame(() => selection.current?.focus());
+  }
+  return (
+    <div className="wa-columns wa-songs">
+      <section className="wa-sheet">
+        <h2 tabIndex={-1} ref={heading}>
+          Review songs
+        </h2>
+        <p>
+          <b>
+            {count(overview.review.songs, "song")} ·{" "}
+            {playCount(overview.review.plays)}
+          </b>{" "}
+          to check across all listeners. A flag means Wrapped couldn’t verify
+          the song. Keep the credits if they’re right.
+        </p>
+        <form
+          className="wa-song-tools"
+          onSubmit={(e) => {
+            e.preventDefault();
+            update({});
+          }}
+        >
+          <label className="wa-label">
+            Show songs
+            <select
+              aria-label="Show songs"
+              value={query.filter}
+              onChange={(e) =>
+                update({ filter: e.target.value as SongQuery["filter"] })
+              }
+            >
+              {Object.entries(filters).map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="wa-label">
+            Song, artist or album
+            <input
+              type="search"
+              maxLength={256}
+              placeholder="Search songs"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <button className="wa-btn">Find songs</button>
+        </form>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !data ? (
+          <p role="status">Looking for songs…</p>
+        ) : (
+          <>
+            <div className="wa-row">
+              <b role="status">
+                {count(data.total, "song")} · {playCount(data.plays)}
+              </b>
+              {query.search && (
+                <button
+                  className="wa-link"
+                  onClick={() => {
+                    setSearch("");
+                    update({ search: "" });
+                  }}
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
+            {!data.total && (
+              <p>
+                {query.filter === "review" && !query.search
+                  ? "No songs are flagged right now. Choose All songs to correct any other credits."
+                  : "No songs match. Try a shorter search or choose a different list."}
+              </p>
+            )}
+            <div className="wa-song-list" key={data.page}>
+              {data.tracks.map((item) => (
+                <button
+                  type="button"
+                  className="wa-choice"
+                  key={item.id}
+                  aria-pressed={song?.id === item.id}
+                  onClick={() => selectSong(item)}
+                >
+                  <Cover item={item} />
+                  <span className="wa-item">
+                    <b>{item.track}</b>
+                    <span>
+                      {item.artist || "Unknown artist"} ·{" "}
+                      {item.album || "Unknown album"}
+                    </span>
+                    {earlierCredits(item) && (
+                      <small>Originally · {earlierCredits(item)}</small>
+                    )}
+                    <small>
+                      {playCount(item.count)} · {dates(item)}
+                    </small>
+                    {(item.mapped || item.reasons.length > 0) && (
+                      <span className="wa-reason">
+                        {item.mapped
+                          ? "Reviewed"
+                          : item.reasons
+                              .map((reason) => filters[reason])
+                              .join(" · ")}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <Pages
+              page={data.page}
+              pages={data.pages}
+              go={(page) => {
+                setSearch(query.search);
+                update({ page, search: query.search });
+                heading.current?.focus();
+              }}
+            />
+          </>
+        )}
+      </section>
+      <section className="wa-sheet wa-selection">
+        <div className="eyebrow">
+          <span className="line" />
+          Song credits
+        </div>
+        <h2 ref={selection} tabIndex={-1}>
+          {song?.track || "Choose a song"}
+        </h2>
+        {song ? (
+          <SongEditor key={song.id} song={song} {...props} />
+        ) : (
+          <p>
+            Pick a song to see why it appears here, check the original credits
+            or link it to another album. You’ll see a preview before anything
+            changes.
+          </p>
+        )}
+        {song && (
+          <button className="wa-link" onClick={() => heading.current?.focus()}>
+            ↑ Back to songs
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function SongEditor({
+  song,
+  overview,
+  stale,
+  albumQuery,
+  setAlbumQuery,
+  preview,
+}: SongProps & { song: Song }) {
+  const [manual, setManual] = useState(false);
+  const [search, setSearch] = useState(albumQuery?.search ?? "");
+  const [album, setAlbum] = useState<AlbumMatch>();
+  const [trackId, setTrackId] = useState("");
+  const [artist, setArtist] = useState(knownCredit(song.artist));
+  const [edited, setEdited] = useState(false);
+  const [albumName, setAlbumName] = useState(knownCredit(song.album));
+  const results = useReviewPage<{ albums: AlbumMatch[] }>(
+    overview,
+    manual || album ? undefined : albumQuery,
+    stale,
+  );
+  const track = album?.tracks.find((t) => t.id === trackId);
+  const songArtist = artist.trim();
+  const nextAlbum = manual ? albumName.trim() : album?.album;
+  const ready = songArtist && (manual ? nextAlbum : album);
+  const original = earlierCredits(song);
+  function match(a: AlbumMatch | undefined, id = "") {
+    setAlbum(a);
+    setTrackId(id);
+    if (!edited) {
+      const credit = a?.tracks.find((t) => t.id === id)?.artist || "";
+      setArtist(
+        knownCredit(credit) ||
+          knownCredit(song.artist) ||
+          knownCredit(a?.artist || ""),
+      );
+    }
+  }
+  function review(keep: boolean) {
+    const base = { kind: "track" as const, source: song.id };
+    let change: Change;
+    if (keep) change = { ...base, keep: true };
+    else if (!ready) return;
+    else if (manual)
+      change = { ...base, artist: songArtist, album: albumName.trim() };
+    else if (album)
+      change = {
+        ...base,
+        artist: songArtist,
+        target: album.id,
+        ...(track && { trackId: track.id }),
+      };
+    else return;
+    preview(
+      change,
+      <>
+        <p>
+          <b>{songCredits(song)}</b>
+          <br />
+          {dates(song)} · All listeners
+        </p>
+        {keep ? (
+          <p>
+            Wrapped will mark this song as reviewed and keep the current
+            credits. You can find it again under Already reviewed.
+          </p>
+        ) : (
+          <div className="wa-guide">
+            <b>After correction</b>
+            {manual ? song.track : track?.title || song.track} · {songArtist} ·{" "}
+            {manual ? albumName.trim() : title(album!)}
+            {!manual && !track && (
+              <p>
+                The original song title stays in place. No specific track will
+                be linked.
+              </p>
+            )}
+          </div>
+        )}
+        <p>
+          This applies to all saved plays of this song and future plays with the
+          same original track and album.
+        </p>
+      </>,
+    );
+  }
+  function find(search: string, page = 1) {
+    setSearch(search);
+    setAlbumQuery({ action: "destinations", search: search.trim(), page });
+  }
+  return (
+    <>
+      <p>
+        {song.artist || "Unknown artist"} · {song.album || "Unknown album"}
+        <br />
+        {playCount(song.count)} · {dates(song)}
+      </p>
+      {original && (
+        <p>
+          <b>Original credits</b>
+          <br />
+          {original}
+        </p>
+      )}
+      {song.mapped ? (
+        <p className="wa-guide">
+          Already reviewed. You can update these credits again.
+        </p>
+      ) : (
+        song.reasons.length > 0 && (
+          <div className="wa-guide">
+            <b>Why check this song?</b>
+            {song.reasons.map((reason) => (
+              <p key={reason}>{reasons[reason]}</p>
+            ))}
+          </div>
+        )
+      )}
+      {!song.mapped && song.reasons.length > 0 && (
+        <button className="wa-link" onClick={() => review(true)}>
+          Keep as is
+        </button>
+      )}
+      <div
+        className="wa-edit-mode"
+        role="group"
+        aria-label="How to correct this song"
+      >
+        <button
+          className="wa-btn"
+          aria-pressed={!manual}
+          onClick={() => setManual(false)}
+        >
+          Find an album
+        </button>
+        <button
+          className="wa-btn"
+          aria-pressed={manual}
+          onClick={() => setManual(true)}
+        >
+          Enter details
+        </button>
+      </div>
+      {manual ? (
+        <label className="wa-label">
+          Album title
+          <input
+            maxLength={512}
+            value={albumName}
+            onChange={(e) => setAlbumName(e.target.value)}
+          />
+        </label>
+      ) : album ? (
+        <>
+          <div className="wa-choice">
+            <Cover item={album} />
+            <span className="wa-item">
+              <b>{title(album)}</b>
+              <span>{album.artist}</span>
+            </span>
+            <button className="wa-link" onClick={() => match(undefined)}>
+              Change album
+            </button>
+          </div>
+          {album.tracks.length ? (
+            <label className="wa-label">
+              Match a track
+              <select
+                aria-label="Match a track"
+                value={trackId}
+                onChange={(e) => match(album, e.target.value)}
+              >
+                <option value="">Album only · Keep song title</option>
+                {album.tracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.number
+                      ? (t.disc ? t.disc + "." : "") + t.number + " · "
+                      : ""}
+                    {t.title}
+                    {t.artist ? " · " + t.artist : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p>
+              No tracklist available. You can still link the album and keep the
+              song title.
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <form
+            className="wa-match-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              find(search);
+            }}
+          >
+            <label className="wa-label">
+              Find album, artist or song
+              <input
+                type="search"
+                maxLength={256}
+                placeholder="Search albums"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <button className="wa-btn">Search albums</button>
+          </form>
+          {!albumQuery ? (
+            <button
+              className="wa-link"
+              onClick={() => find(song.track.slice(0, 256))}
+            >
+              Search for “{song.track}”
+            </button>
+          ) : results?.error ? (
+            <p role="alert">{results.error}</p>
+          ) : results?.data ? (
+            <AlbumResults
+              result={results.data}
+              choose={match}
+              go={(page) => find(albumQuery.search, page)}
+            />
+          ) : (
+            <p role="status">Finding albums…</p>
+          )}
+        </>
+      )}
+      {(manual || album) && (
+        <>
+          <label className="wa-label">
+            Song artist
+            <input
+              maxLength={512}
+              value={artist}
+              onChange={(e) => {
+                setArtist(e.target.value);
+                setEdited(true);
+              }}
+            />
+          </label>
+          <p>For a compilation, credit the artist who performed this song.</p>
+          {!manual && album?.artist && album.artist !== artist && (
+            <button
+              className="wa-link"
+              onClick={() => {
+                setArtist(album.artist);
+                setEdited(true);
+              }}
+            >
+              Use album artist · {album.artist}
+            </button>
+          )}
+          <button
+            className="wa-primary"
+            disabled={!ready}
+            onClick={() => review(false)}
+          >
+            Preview correction
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
+function AlbumResults({
+  result,
+  choose,
+  go,
+}: {
+  result: Paged & { albums: AlbumMatch[] };
+  choose: (a: AlbumMatch) => void;
+  go: (page: number) => void;
+}) {
+  if (!result.total)
+    return (
+      <p role="status">
+        No matching albums. Try a shorter search or choose Enter details.
+      </p>
+    );
+  return (
+    <>
+      <p role="status">{count(result.total, "album")} found</p>
+      <div className="wa-destinations" key={result.page}>
+        {result.albums.map((a) => (
+          <button className="wa-choice" key={a.id} onClick={() => choose(a)}>
+            <Cover item={a} />
+            <span className="wa-item">
+              <b>{title(a)}</b>
+              <span>{a.artist}</span>
+              <small>
+                {a.library ? "In library" : "From history"} ·{" "}
+                {playCount(a.count)}
+              </small>
+            </span>
+          </button>
+        ))}
+      </div>
+      <Pages page={result.page} pages={result.pages} go={go} />
+    </>
+  );
+}
+
+function copyFor(change: Change | null) {
+  switch (change?.kind) {
+    case "albums":
+      return {
+        question: "Group these editions?",
+        confirm: "Confirm group",
+        success: "Editions grouped in Wrapped.",
+      };
+    case "profile":
+      return {
+        question: "Move these plays?",
+        confirm: "Confirm move",
+        success: "Plays moved to " + change.target + ".",
+      };
+    case "track":
+      return "keep" in change
+        ? {
+            question: "Keep these credits?",
+            confirm: "Confirm as is",
+            success: "Song marked as reviewed. Credits kept as they were.",
+          }
+        : {
+            question: "Correct this song?",
+            confirm: "Confirm correction",
+            success: "Song credits updated in Wrapped.",
+          };
+    case "genre":
+      return {
+        question: "Assign this genre?",
+        confirm: "Confirm genre",
+        success: "Genre updated in Wrapped.",
+      };
+    default:
+      return {
+        question: "Undo the latest change?",
+        confirm: "Confirm undo",
+        success: "Latest change undone.",
+      };
+  }
+}
 function Confirm({
   review,
   busy,
@@ -733,6 +1374,7 @@ function Confirm({
     return () => el.close();
   }, []);
   const kind = review.change?.kind;
+  const copy = copyFor(review.change);
   return (
     <dialog
       ref={dialog}
@@ -747,13 +1389,7 @@ function Confirm({
         <span className="line" />
         Review changes
       </div>
-      <h2 id="wa-title">
-        {kind === "albums"
-          ? "Group these editions?"
-          : kind === "profile"
-            ? "Move these plays?"
-            : "Undo the latest change?"}
-      </h2>
+      <h2 id="wa-title">{copy.question}</h2>
       <p>
         {review.label} · {playCount(review.count)}{" "}
         {kind === "albums" ? "will join the main edition" : "affected"}
@@ -767,24 +1403,38 @@ function Confirm({
           Cancel
         </button>
         <button className="wa-primary" disabled={busy} onClick={confirm}>
-          {busy
-            ? "Saving…"
-            : kind === "albums"
-              ? "Confirm group"
-              : kind === "profile"
-                ? "Confirm move"
-                : "Confirm undo"}
+          {busy ? "Saving…" : copy.confirm}
         </button>
       </div>
     </dialog>
   );
 }
 
-const panels = ["Album editions", "Move plays", "Change log"] as const;
+const panels = [
+  "Album editions",
+  "Review songs",
+  "Missing genres",
+  "Move plays",
+  "Change log",
+] as const;
 type Panel = (typeof panels)[number];
 
 export default function Admin() {
-  const [panel, setPanel] = useState<Panel>("Album editions");
+  const [panel, setPanel] = useState<Panel>(() => {
+    const value = new URLSearchParams(location.search).get("panel");
+    return value === "songs"
+      ? "Review songs"
+      : value === "genres"
+        ? "Missing genres"
+        : "Album editions";
+  });
+  const [songQuery, setSongQuery] = useState<SongQuery>({
+    action: "tracks",
+    filter: "review",
+    search: "",
+    page: 1,
+  });
+  const [albumQuery, setAlbumQuery] = useState<AlbumQuery>();
   const [overview, setOverview] = useState<Overview>();
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState("Loading saved history…");
@@ -793,12 +1443,12 @@ export default function Admin() {
   const [blocked, setBlocked] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const alert = useRef<HTMLDivElement>(null);
-  function stale() {
+  const stale = useCallback(() => {
     setBlocked(true);
     setError(
       "The history changed while this page was open. Your change wasn’t saved. Reload the latest history, then select and review the entries again.",
     );
-  }
+  }, []);
   useEffect(() => {
     const ctrl = new AbortController();
     request<Overview>(
@@ -852,13 +1502,7 @@ export default function Admin() {
         setBusy("");
       } else {
         await request<{ ok: true }>(body);
-        setSaved(
-          action === "undo"
-            ? "Latest change undone."
-            : change?.kind === "albums"
-              ? "Editions grouped in Wrapped."
-              : "Plays moved to " + change?.target + ".",
-        );
+        setSaved(copyFor(change).success);
         reload();
       }
     } catch (e) {
@@ -885,6 +1529,11 @@ export default function Admin() {
     void submit("preview", change, detail);
   }
   function show(next: Panel) {
+    const url = new URL(location.href);
+    if (next === "Review songs") url.searchParams.set("panel", "songs");
+    else if (next === "Missing genres") url.searchParams.set("panel", "genres");
+    else url.searchParams.delete("panel");
+    history.replaceState(null, "", url);
     setPanel(next);
     setSaved("");
     setError("");
@@ -915,7 +1564,8 @@ export default function Admin() {
             </div>
             <h1>Listening history</h1>
             <p>
-              Group album editions or give the right listener credit for a play.
+              Correct song credits and genres, group album editions or move
+              plays to the right listener.
             </p>
           </div>
           <p className="wa-guide">
@@ -958,16 +1608,41 @@ export default function Admin() {
               {panels.map((name) => (
                 <button
                   key={name}
+                  aria-label={name}
                   aria-pressed={name === panel}
                   onClick={() => show(name)}
                 >
                   {name}
+                  {name === "Review songs" && (
+                    <span className="wa-badge">
+                      {overview.review.songs.toLocaleString("en-GB")}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
             <div hidden={panel !== "Album editions"}>
               <Editions overview={overview} preview={preview} />
             </div>
+            {panel === "Review songs" && (
+              <SongReview
+                overview={overview}
+                preview={preview}
+                stale={stale}
+                query={songQuery}
+                setQuery={setSongQuery}
+                albumQuery={albumQuery}
+                setAlbumQuery={setAlbumQuery}
+              />
+            )}
+            {panel === "Missing genres" && (
+              <GenreReview
+                overview={overview}
+                request={request}
+                preview={preview}
+                stale={stale}
+              />
+            )}
             <div hidden={panel !== "Move plays"}>
               <Listeners overview={overview} preview={preview} stale={stale} />
             </div>

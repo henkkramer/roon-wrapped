@@ -186,7 +186,7 @@ export function ArchiveSummary({ archive }: { archive: ArchiveCounts }) {
         : !archive.grouped &&
           "These plays still use their original album details."}
       {!!archive.grouped &&
-        " You manually grouped " +
+        " You manually corrected " +
           count(archive.grouped, "archived play") +
           "."}
     </p>
@@ -198,11 +198,13 @@ function ArchiveLabel({ play }: { play: Play }) {
   return (
     <small className="archive-label">
       Archived ·{" "}
-      {play.grouped
-        ? "Manually grouped"
-        : play.relinked
-          ? "Matched to current album"
-          : "Original album details"}
+      {play.remapped
+        ? "Manually corrected"
+        : play.grouped
+          ? "Manually grouped"
+          : play.relinked
+            ? "Matched to current album"
+            : "Original album details"}
     </small>
   );
 }
@@ -260,6 +262,9 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
             </p>
           )}
           <GenreProgress coverage={d.genreCoverage} />
+          <a className="ink-link" href="?admin=1&panel=genres">
+            Review missing genres in Admin ↗
+          </a>
         </div>
         <div className="tools">
           {(["artist", "genre"] as const).map((k) => (
@@ -357,7 +362,10 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
                     <small>{p.artist}</small>
                   </td>
                   <td>{p.album}</td>
-                  <td>{p.genre}</td>
+                  <td>
+                    {p.genre}
+                    {p.genreOverride && <small>Set in Wrapped</small>}
+                  </td>
                   <td>{p.profile}</td>
                   <td>
                     <Duration play={p} />
@@ -386,6 +394,7 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
                 </summary>
                 <p>
                   {p.album} · {p.genre || "Unknown genre"}
+                  {p.genreOverride && " (set in Wrapped)"}
                   <br />
                   <Duration play={p} /> · {p.zone || "Room unknown"} ·{" "}
                   {p.source}

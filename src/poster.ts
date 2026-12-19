@@ -1,5 +1,13 @@
 import type { AtlasReport, Group, ListeningStats, TimeBucket } from "./model";
-import { arc, barsFor, genreColours, number, time } from "./radial";
+import {
+  arc,
+  barsFor,
+  genreColours,
+  nextUnit,
+  number,
+  sectorStart,
+  time,
+} from "./radial";
 import { playCount, count } from "./format";
 import { timeZone } from "./timezone";
 
@@ -114,6 +122,7 @@ export function paint(
     rule(85);
   }
   const groups = mode === "clock" ? d.clock : d.atlas.buckets;
+  const unit = mode === "clock" ? "hour" : nextUnit[d.atlas.level];
   const palette = genreColours(d.atlas);
   const sectors = groups.map((group) => ({
     label: group.label,
@@ -143,7 +152,7 @@ export function paint(
     c.stroke();
   }
   sectors.forEach(({ label: name, bars }, i) => {
-    const start = i * span;
+    const start = sectorStart(i, span, unit);
     const step = (span - Math.min(1.2, span * 0.1)) / bars.length;
     bars.forEach((bar, j) => {
       c.fillStyle = bar.colour;

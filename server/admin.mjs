@@ -1,3 +1,12 @@
+import {
+  listSongs,
+  listDestinations,
+  rememberSong,
+  reviewSummary,
+  songChange,
+  songMapper,
+} from "./track-review.mjs";
+import { listGenres, genreChange, withGenres } from "./genre-review.mjs";
 import { randomUUID } from "node:crypto";
 import { albumKey } from "./core.mjs";
 import { submission, SubmissionError } from "./submission.mjs";
@@ -132,8 +141,9 @@ function assignments(rows, changes) {
   return profiles;
 }
 
-export function applyCorrections(rows, corrections, editions = []) {
-  if (!corrections?.changes.length) return rows;
+export function applyCorrections(rows, corrections, editions = [], info) {
+  if (!corrections?.changes.length) return withGenres(rows, [], info);
+  const mapSong = songMapper(corrections.changes);
   const albums = new Map(),
     profiles = assignments(rows, corrections.changes);
   // Walk newest first to flatten A → B → C, and let the last reassignment
@@ -153,14 +163,14 @@ export function applyCorrections(rows, corrections, editions = []) {
     for (const [source, change] of albums)
       links.set(source, sameTracks(byId.get(source), byId.get(change.target)));
   }
-  return rows.map((original) => {
+  const projected = rows.map((original) => {
     const profile = profiles.get(original.id);
-    const row = profile ? { ...original, ...profile } : original;
+    const row = mapSong(profile ? { ...original, ...profile } : original);
     const source = albumKey(row),
       album = albums.get(source);
     if (!album) return row;
     const trackId = links.get(source)?.get(row.trackId);
-    return {
+    return rememberSong(row, {
       ...row,
       grouped: true,
       ...(!trackId && { unmatchedEdition: true }),
@@ -168,8 +178,9 @@ export function applyCorrections(rows, corrections, editions = []) {
       album: album.album,
       image: album.image,
       trackId: trackId ?? row.trackId,
-    };
+    });
   });
+  return withGenres(projected, corrections.changes, info);
 }
 
 function requireValid(value, message = "Check your selection and try again.") {
@@ -213,6 +224,7 @@ function overview(data, state, people) {
     version: state.version,
     revision: data.revision,
     timeZone: data.timeZone,
+    review: reviewSummary(data),
     profiles: [...people.keys()].sort(),
     albums,
     changes: state.changes.map(({ id, label, at, count }) => ({
@@ -353,7 +365,16 @@ export function createAdmin({ pool, report, invalidate, demo }) {
   const db = demo ? null : pool;
   async function run(input) {
     requireValid(
-      ["overview", "plays", "preview", "apply", "undo"].includes(input?.action),
+      [
+        "overview",
+        "plays",
+        "tracks",
+        "destinations",
+        "genres",
+        "preview",
+        "apply",
+        "undo",
+      ].includes(input?.action),
     );
     const data = await report();
     const state = await readCorrections(db);
@@ -366,12 +387,20 @@ export function createAdmin({ pool, report, invalidate, demo }) {
     if (action === "overview") return overview(data, state, people);
     if (action === "plays") return plays(data, people, input);
     if (version !== state.version || revision !== data.revision) conflict();
+    if (action === "genres") return listGenres(data, input);
+    if (action === "tracks") return listSongs(data, input);
+    if (action === "destinations") return listDestinations(data, input);
     let changes;
     if (action === "undo") {
       requireValid(state.changes.length, "There are no corrections to undo.");
       changes = state.changes.slice(1);
     } else {
-      const change = changeFor(data.rows, people, input.change);
+      const change =
+        input.change?.kind === "genre"
+          ? genreChange(data, input.change)
+          : input.change?.kind === "track"
+            ? songChange(data, input.change)
+            : changeFor(data.rows, people, input.change);
       const { label, count } = change;
       if (action === "preview") return { label, count };
       changes = [

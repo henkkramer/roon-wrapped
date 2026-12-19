@@ -167,7 +167,7 @@ export async function enrichAlbums(
       if (tracks) await saveTracks(db, key, null, null);
       if (genres)
         await db.query(
-          "INSERT INTO album_info(key,genres) VALUES($1,'[]') ON CONFLICT(key) DO UPDATE SET checked=now()",
+          "INSERT INTO album_info(key,genres,genre_status) VALUES($1,'[]','failed') ON CONFLICT(key) DO UPDATE SET checked=now(),genre_status='failed' WHERE album_info.genres='[]'",
           [key],
         );
       throw error;
@@ -176,21 +176,26 @@ export async function enrichAlbums(
       await saveTracks(db, key, result, orderedTracks(core, album, result));
     // Tracklist lookups can also fill missing tags without another request.
     // Preserve the established primary genre on subsequent reads.
-    const tags =
+    const loaded =
       result?.key === album &&
       result.status === "Loaded" &&
       !result._incomplete &&
-      Array.isArray(result.genres)
-        ? result.genres
-            .filter((g) => typeof g === "string" && g.trim())
-            .map((g) => g.trim())
-        : [];
+      Array.isArray(result.genres);
+    const tags = loaded
+      ? result.genres
+          .filter((g) => typeof g === "string" && g.trim())
+          .map((g) => g.trim())
+      : [];
     if (genres || tags.length) {
       await db.query(
-        `INSERT INTO album_info(key,genres) VALUES($1,$2)
-         ON CONFLICT(key) DO UPDATE SET genres=excluded.genres,checked=now()
+        `INSERT INTO album_info(key,genres,genre_status) VALUES($1,$2,$3)
+         ON CONFLICT(key) DO UPDATE SET genres=excluded.genres,checked=now(),genre_status=excluded.genre_status
          WHERE album_info.genres='[]'`,
-        [key, JSON.stringify(tags)],
+        [
+          key,
+          JSON.stringify(tags),
+          tags.length ? "tagged" : loaded ? "empty" : "failed",
+        ],
       );
     }
   }

@@ -453,6 +453,13 @@ function App() {
                 {t}
               </button>
             ))}
+            <a
+              href="?admin=1"
+              className="admin-link"
+              title="Group editions, review track matches or move plays"
+            >
+              Admin
+            </a>
           </nav>
           {report?.data.mode === "live" ? (
             <SyncStatus filters={report.filters} rank={rank} reload={reload} />
@@ -497,13 +504,6 @@ function App() {
                 <option key={y}>{y}</option>
               ))}
             </select>
-            <a
-              href="?admin=1"
-              className="admin-link"
-              title="Group editions or move plays"
-            >
-              Admin
-            </a>
           </div>
         </div>
         {menu.length > 0 && (

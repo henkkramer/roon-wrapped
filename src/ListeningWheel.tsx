@@ -22,6 +22,7 @@ import {
   groupGenres,
   barsFor,
   point,
+  sectorStart,
   arc,
   type Bar,
 } from "./radial";
@@ -106,7 +107,7 @@ function Wheel({
           />
         ))}
         {sectors.map(({ bucket, bars }, i) => {
-          const start = i * angle,
+          const start = sectorStart(i, angle, nextUnit[level]),
             mid = start + angle / 2;
           const space = Math.min(1.7, angle * 0.09);
           const width = (angle - space) / Math.max(1, bars.length);

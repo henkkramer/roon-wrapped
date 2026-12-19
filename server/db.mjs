@@ -1,4 +1,5 @@
 import pg from "pg";
+import { rememberSong } from "./track-review.mjs";
 import { relinkArchived } from "./edition-links.mjs";
 import { adminSchema, readCorrections, applyCorrections } from "./admin.mjs";
 import { catalogFor } from "./catalog.mjs";
@@ -29,6 +30,7 @@ export async function schema() {
  );
  CREATE TABLE IF NOT EXISTS import_stage(scope text NOT NULL,id text NOT NULL,body jsonb NOT NULL,PRIMARY KEY(scope,id));
  CREATE TABLE IF NOT EXISTS album_info(key text PRIMARY KEY,genres jsonb NOT NULL,checked timestamptz NOT NULL DEFAULT now());
+ ALTER TABLE album_info ADD COLUMN IF NOT EXISTS genre_status text;
  CREATE TABLE IF NOT EXISTS album_tracklists(
    key text PRIMARY KEY, tracks jsonb, expected integer,
    status text NOT NULL CHECK (status IN ('verified','incomplete','unavailable')),
@@ -74,11 +76,18 @@ export async function dataset() {
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const p = await client.query(
-      `SELECT p.body,p.archived,a.genres,a.checked FROM (
+      `SELECT p.body,p.archived FROM (
           SELECT body,false AS archived FROM plays
           UNION ALL SELECT body,true FROM play_archive
-        ) p LEFT JOIN album_info a ON a.key=p.body->>'albumId'
+        ) p
         WHERE p.body->>'source'=COALESCE((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')`,
+    );
+    const info = new Map(
+      (
+        await client.query(
+          "SELECT key, genres, genre_status, checked FROM album_info",
+        )
+      ).rows.map((r) => [r.key, r]),
     );
     const corrections = await readCorrections(client);
     const s = await client.query("SELECT body FROM segments");
@@ -105,28 +114,20 @@ export async function dataset() {
     for (const { body, archived } of p.rows)
       if (!archived && body.sourceScope)
         names.set(body.sourceScope, body.profile);
-    const raw = p.rows.map(({ body, genres, archived }) => ({
-      ...body,
-      ...(genres?.length ? { genres, genre: genres[0] } : {}),
-      ...(archived
-        ? {
-            archived: true,
-            profile: names.get(body.sourceScope) || body.profile,
-          }
-        : {}),
-    }));
-    // Browse history lacks comparable Loom edition keys. Never classify the
-    // whole library as untouched just because a provider changed.
     const compatible = historyProvider === "Loom";
-    // Distinguish an album that has never been requested (NULL from the
-    // left join) from one already checked but still without tags ([]).
-    const genreChecks = new Map();
-    if (compatible) {
-      for (const { body, genres } of p.rows) {
-        if (/^[^/]+\/[1-9]\d*$/.test(body.albumId))
-          genreChecks.set(body.albumId, genres?.length ?? null);
-      }
-    }
+    const raw = p.rows.map(({ body, archived }) => {
+      const genres = compatible && info.get(body.albumId)?.genres;
+      return {
+        ...body,
+        ...(genres?.length ? { genres, genre: genres[0] } : {}),
+        ...(archived
+          ? {
+              archived: true,
+              profile: names.get(body.sourceScope) || body.profile,
+            }
+          : {}),
+      };
+    });
     const owned = new Set(compatible ? libraryIndex?.albums || [] : []);
     // An explicit choice takes priority if better match evidence arrives later.
     const manual = new Set(
@@ -135,7 +136,27 @@ export async function dataset() {
       ),
     );
     const linked = relinkArchived(raw, editions.rows, owned, manual);
-    const history = applyCorrections(linked, corrections, editions.rows);
+    const history = applyCorrections(
+      linked.map((r, i) => rememberSong(raw[i], r)),
+      corrections,
+      editions.rows,
+      compatible ? info : undefined,
+    );
+    const genreChecks = new Map(),
+      genreStatus = new Map();
+    let tagCheckedAt = 0;
+    if (compatible) {
+      for (const row of history) {
+        const id = row.albumId;
+        if (!/^[^/]+\/[1-9]\d*$/.test(id) || genreChecks.has(id)) continue;
+        const check = info.get(id);
+        genreChecks.set(id, check?.genres?.length ?? null);
+        if (check) {
+          genreStatus.set(id, check.genre_status ?? "legacy");
+          tagCheckedAt = Math.max(tagCheckedAt, Number(check.checked));
+        }
+      }
+    }
     const relevant = new Set([...owned, ...history.map((r) => r.albumId)]);
     // A grouped edition must not reappear as an unplayed record in Rediscover.
     for (const change of corrections.changes)
@@ -148,12 +169,9 @@ export async function dataset() {
       rows: history,
       correctionVersion: corrections.version,
       genreChecks,
+      genreStatus,
       lastSyncedAt: syncState?.lastSyncedAt || null,
-      tagCheckedAt:
-        p.rows.reduce(
-          (latest, r) => Math.max(latest, Number(r.checked) || 0),
-          0,
-        ) || null,
+      tagCheckedAt: tagCheckedAt || null,
       artKeys: new Set(art.rows.map((r) => r.key)),
       catalog: catalogFor(known, owned),
       libraryNotice: !compatible

@@ -10,6 +10,7 @@ import {
   number,
   periodName,
   point,
+  sectorStart,
   time,
 } from "./radial";
 import { days } from "./labels";
@@ -172,7 +173,7 @@ function CartWheel({
             />
           ))}
           {sectors.map((sector, i) => {
-            const start = i * step,
+            const start = sectorStart(i, step, unit),
               mid = start + step / 2;
             const [x, y] = point(mid, 152);
             const rotate = mid > 90 && mid < 270 ? mid - 180 : mid;
@@ -455,7 +456,7 @@ function GenreMini({ atlas, filters }: View) {
       <svg viewBox="-310 -310 620 620" aria-hidden="true">
         <circle r="170" fill="#262635" stroke="#424153" />
         {sectors.map((bars, i) => {
-          const start = i * step;
+          const start = sectorStart(i, step, nextUnit[atlas.level]);
           const width = (step - 1) / Math.max(1, bars.length);
           return (
             <g key={i}>

@@ -168,7 +168,7 @@ test("backfill combines requests and reserves the full reader timeout for both l
     ["13", true],
   ]);
   assert.deepEqual(queries[0].slice(0, 3), ["core/12", "verified", 2]);
-  assert.deepEqual(queries[1], ["core/12", '["Soul"]']);
+  assert.deepEqual(queries[1], ["core/12", '["Soul"]', "tagged"]);
   assert.deepEqual(queries[2], ["core/13", "unavailable", null, null]);
 });
 
@@ -294,6 +294,6 @@ test("tracklist reads can fill genres only from the matching loaded album", asyn
     queries
       .filter(({ sql }) => sql.includes("album_info"))
       .map(({ params }) => params),
-    [["core/12", '["Soul"]']],
+    [["core/12", '["Soul"]', "tagged"]],
   );
 });

@@ -81,13 +81,23 @@ nav {
   align-self: stretch;
   gap: 24px;
 }
-nav button {
+nav :is(button, a) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
   font-size: 14px;
   color: #625860;
   font-weight: 600;
   position: relative;
   padding: 0 1px;
+  text-align: center;
+  text-decoration: none;
   white-space: nowrap;
+}
+nav :is(button, a):hover {
+  color: #733854;
 }
 nav button[aria-current] {
   color: #352236;
@@ -143,10 +153,13 @@ nav button[aria-current]:after {
 .sync button:enabled:hover {
   border-color: #b86f58;
 }
-@media (max-width: 1090px) {
-  .headerin:has(.sync) {
+@media (max-width: 1200px) {
+  .headerin,
+  nav {
     gap: 15px;
   }
+}
+@media (max-width: 1090px) {
   .sync button {
     padding: 10px;
   }
@@ -154,19 +167,31 @@ nav button[aria-current]:after {
     display: none;
   }
 }
-@media (max-width: 940px) {
-  .headerin:has(.sync) {
+@media (max-width: 1024px) {
+  .headerin:has(nav) {
     flex-wrap: wrap;
     padding: 12px 4% 0;
     gap: 10px;
   }
-  .headerin:has(.sync) nav {
+  nav {
     order: 2;
     width: 100%;
     justify-content: space-between;
   }
-  .headerin:has(.sync) nav button {
-    padding: 5px 0 12px;
+}
+@media (max-width: 900px) {
+  .source {
+    font-size: 10px;
+  }
+}
+@media (max-width: 720px) {
+  nav {
+    gap: 4px;
+  }
+  nav :is(button, a) {
+    font-size: 12px;
+    white-space: normal;
+    padding: 0;
   }
 }
 @media (max-width: 490px) {
@@ -180,13 +205,17 @@ nav button[aria-current]:after {
     display: inline;
   }
 }
-@media (max-width: 375px) {
+@media (max-width: 410px) {
+  nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(min-content, 1fr));
+  }
   .headerin:has(.sync) .brand {
     font-size: 17px;
     gap: 3px;
   }
 }
-@media (max-width: 355px) {
+@media (max-width: 365px) {
   .headerin:has(.sync) .mark {
     display: none;
   }
@@ -258,18 +287,6 @@ h2 {
   gap: 8px;
   flex-wrap: wrap;
 }
-.admin-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 38px;
-  color: #733854;
-  font-weight: 650;
-  text-decoration: none;
-}
-.admin-link:hover {
-  border-color: #733854;
-}
-.admin-link,
 .tools select,
 .tools input,
 .seg button,
@@ -633,15 +650,6 @@ td button {
   filter: brightness(0.97);
 }
 @media (max-width: 900px) {
-  .headerin {
-    gap: 20px;
-  }
-  nav {
-    gap: 15px;
-  }
-  .source {
-    font-size: 10px;
-  }
   .lead-grid {
     grid-template-columns: 1.16fr 1fr;
   }
@@ -653,27 +661,6 @@ td button {
   }
 }
 @media (max-width: 720px) {
-  .headerin {
-    flex-wrap: wrap;
-    padding: 16px 5% 0;
-    gap: 12px;
-  }
-  .brand {
-    font-size: 21px;
-  }
-  .source {
-    order: 1;
-  }
-  nav {
-    order: 2;
-    width: 100%;
-    justify-content: space-between;
-    gap: 4px;
-  }
-  nav button {
-    font-size: 12px;
-    padding: 5px 0 12px;
-  }
   .heading {
     align-items: flex-start;
     flex-wrap: wrap;
@@ -743,15 +730,6 @@ td button {
   }
   .seg button {
     padding: 7px 8px;
-  }
-}
-@media (max-width: 365px) {
-  nav {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  nav button {
-    padding: 8px 0;
   }
 }
 .recordsearch {

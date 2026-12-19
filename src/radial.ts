@@ -124,6 +124,12 @@ export function barsFor(
   return bars.sort((a, b) => b.seconds - a.seconds);
 }
 
+// Keep the data and keyboard order chronological. Only the 24-hour dial
+// centers noon at the very top and midnight at the bottom.
+export function sectorStart(index: number, step: number, unit: string) {
+  return unit === "hour" ? (((index + 12) % 24) - 0.5) * step : index * step;
+}
+
 const radians = Math.PI / 180;
 export function point(angle: number, radius: number) {
   return [

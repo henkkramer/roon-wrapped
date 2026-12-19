@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import {
+  applyCorrections,
+  createAdmin,
+  readCorrections,
+} from "../server/admin.mjs";
+import { prepare } from "../server/core.mjs";
+import { submit } from "./admin-storage.mjs";
+
+// The demo server runs in another process. Use this process's memory store
+// to exercise real admin actions without editing the shared demo history.
+function fixture(year) {
+  const catalog = new Map([
+    [
+      "core/10",
+      { album: "Early Takes", artist: "Moon Trio", inLibrary: false },
+    ],
+    [
+      "core/20",
+      { album: "Late Sessions", artist: "Night Choir", inLibrary: true },
+    ],
+  ]);
+  const tracklists = new Map([
+    [
+      "core/20",
+      {
+        source: "Loom",
+        verified: year + "-01-01",
+        expected: 2,
+        tracks: [
+          {
+            disc: 1,
+            number: 1,
+            trackId: "core/201",
+            title: "North Window [Edit]",
+          },
+          { disc: 1, number: 2, trackId: "core/202", title: "Slow Drift" },
+        ],
+      },
+    ],
+  ]);
+  function play(
+    day,
+    albumId,
+    trackId,
+    track,
+    profile = "Alex",
+    genre = "Folk",
+  ) {
+    return {
+      id: String(day),
+      at: new Date(Date.UTC(Number(year), 4, day, 12)).toISOString(),
+      albumId,
+      trackId,
+      track,
+      artist: catalog.get(albumId)?.artist ?? "Unknown artist",
+      album: catalog.get(albumId)?.album ?? "Unknown album",
+      profile,
+      profileId: "listener-" + profile,
+      source: "Loom",
+      seconds: 125,
+      genre,
+      archived: albumId === "core/10",
+    };
+  }
+  const rows = [
+    play(1, "core/10", "core/101", "North Window"),
+    play(2, "core/10", "core/101", "North Window", "Sam"),
+    play(3, "core/10", "core/102", "Undertow"),
+    play(4, null, "core/301", "Distant Stars"),
+    play(5, "core/20", "core/201", "North Window [Edit]"),
+    play(6, "core/20", "core/202", "Slow Drift", "Sam", "Unknown"),
+  ];
+  const report = async () => {
+    const state = await readCorrections(null);
+    return prepare({
+      catalog,
+      tracklists,
+      genreChecks: new Map([["core/20", 0]]),
+      genreStatus: new Map([["core/20", "empty"]]),
+      asOf: year + "-12-31",
+      correctionVersion: state.version,
+      rows: applyCorrections(rows, state, tracklists),
+    });
+  };
+  return {
+    handle: createAdmin({ demo: true, report, invalidate() {} }),
+    report,
+  };
+}
+
+export async function testReview(browser, local, year) {
+  assert.equal(new URL(local).hostname, "127.0.0.1");
+  const demo = await fetch(local + "/api/report?tab=Wrapped&format=dashboard", {
+    redirect: "error",
+  });
+  assert.equal((await demo.json()).mode, "demo");
+  assert.equal((await readCorrections(null)).changes.length, 0);
+  const { handle, report } = fixture(year);
+  const original = (await report()).rows;
+  const play = async (id) => (await report()).rows.find((r) => r.id === id);
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    hasTouch: true,
+  });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("**/api/admin", async (route) => {
+    const req = route.request();
+    assert.equal(req.url(), local + "/api/admin");
+    assert.equal(req.method(), "POST");
+    assert.equal(req.headers()["x-wrapped-admin"], "1");
+    const result = await submit(handle, req.postDataJSON());
+    await route.fulfill({ json: result });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  const song = (hasText) =>
+    page.locator(".wa-song-list button").filter({ hasText });
+  const show = page.getByRole("combobox", { name: "Show songs" });
+  const search = page.getByRole("searchbox", { name: "Song, artist or album" });
+  const artist = page.getByRole("textbox", { name: "Song artist" });
+  const fits = async () => {
+    assert.ok(
+      await page.evaluate(() => {
+        const dialog = document.querySelector("dialog[open]");
+        return (
+          document.documentElement.scrollWidth <= innerWidth &&
+          (!dialog || dialog.scrollWidth <= dialog.clientWidth)
+        );
+      }),
+      "Review controls overflow the phone viewport",
+    );
+  };
+  const undo = async () => {
+    await button("View change log").click();
+    await button("Undo latest").click();
+    await button("Confirm undo").click();
+    await page.getByText("No active changes.", { exact: true }).waitFor();
+    assert.deepEqual((await report()).rows, original);
+  };
+  const songs = local + "/?admin=1&panel=songs";
+  try {
+    await page.goto(songs);
+    await song("Undertow").waitFor();
+    assert.equal(
+      await button("Review songs").locator(".wa-badge").innerText(),
+      "3",
+    );
+    await show.selectOption("archive");
+    await search.fill("north");
+    await button("Find songs").tap();
+    await button("Clear search").waitFor();
+    assert.equal(await page.locator(".wa-song-list button").count(), 1);
+    await song("North Window").tap();
+    await page.getByText("Why check this song?").waitFor();
+    await page
+      .getByRole("searchbox", { name: "Find album, artist or song" })
+      .fill("Late Sessions");
+    await button("Search albums").tap();
+    await page
+      .locator(".wa-destinations button")
+      .filter({ hasText: "Late Sessions" })
+      .tap();
+    const track = page.getByRole("combobox", { name: "Match a track" });
+    assert.equal(await track.inputValue(), "");
+    await track.selectOption("core/201");
+    assert.equal(await artist.inputValue(), "Night Choir");
+    await artist.fill("Guest Soloist");
+    await fits();
+    await button("Preview correction").click();
+    assert.match(await dialog.innerText(), /2 plays affected/);
+    assert.match(
+      await dialog.innerText(),
+      /North Window \[Edit\] · Guest Soloist · Late Sessions/,
+    );
+    await fits();
+    assert.deepEqual((await report()).rows, original);
+    await button("Confirm correction").click();
+    await page.getByText(/No songs match/).waitFor();
+    assert.equal(await show.inputValue(), "archive");
+    assert.equal(await search.inputValue(), "north");
+    for (const id of ["1", "2"]) {
+      const row = await play(id);
+      assert.equal(row.track, "North Window [Edit]");
+      assert.equal(row.trackId, "core/201");
+      assert.equal(row.albumId, "core/20");
+      assert.equal(row.artist, "Guest Soloist");
+    }
+    assert.equal((await play("5")).artist, "Night Choir");
+    await show.selectOption("mapped");
+    await song("Guest Soloist").waitFor();
+    assert.match(
+      await song("Guest Soloist").innerText(),
+      /Originally · North Window · Moon Trio · Early Takes/,
+    );
+    await undo();
+
+    await page.goto(songs);
+    await show.selectOption("metadata");
+    await song("Distant Stars").tap();
+    await button("Enter details").tap();
+    assert.ok(await button("Preview correction").isDisabled());
+    await artist.fill("Day Choir");
+    await page
+      .getByRole("textbox", { name: "Album title" })
+      .fill("First Light");
+    await button("Preview correction").click();
+    assert.match(
+      await dialog.innerText(),
+      /Distant Stars · Day Choir · First Light/,
+    );
+    await button("Confirm correction").click();
+    await page.getByText(/No songs match/).waitFor();
+    const manual = await play("4");
+    assert.equal(manual.artist, "Day Choir");
+    assert.equal(manual.album, "First Light");
+    assert.equal(manual.track, "Distant Stars");
+    await undo();
+
+    await page.goto(songs);
+    await song("Undertow").tap();
+    await button("Keep as is").click();
+    await button("Confirm as is").click();
+    await button("View change log").waitFor();
+    await song("North Window").waitFor();
+    assert.equal(await song("Undertow").count(), 0);
+    await show.selectOption("mapped");
+    await song("Undertow").waitFor();
+    const kept = await play("3");
+    assert.equal(kept.reviewed, true);
+    assert.equal(kept.artist, "Moon Trio");
+    assert.equal(kept.album, "Early Takes");
+    await undo();
+
+    await page.goto(local + "/?admin=1&panel=genres");
+    await page
+      .getByRole("combobox", { name: "Missing genre reason" })
+      .selectOption("empty");
+    await page
+      .getByRole("searchbox", { name: "Album or artist" })
+      .fill("night");
+    await button("Find albums").tap();
+    await page.getByRole("radio", { name: /Late Sessions/ }).check();
+    const genre = page.getByLabel("Primary genre");
+    await genre.fill("Unknown");
+    assert.ok(await button("Preview genre").isDisabled());
+    await genre.fill("Ambient");
+    await fits();
+    await button("Preview genre").click();
+    assert.match(
+      await dialog.innerText(),
+      /Ambient for 1 play without a genre/,
+    );
+    await fits();
+    await button("Confirm genre").click();
+    await page.getByText(/No albums with missing genres/).waitFor();
+    assert.equal((await play("6")).genre, "Ambient");
+    assert.equal((await play("5")).genre, "Folk");
+    await undo();
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
