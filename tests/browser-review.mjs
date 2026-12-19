@@ -119,6 +119,10 @@ export async function testReview(browser, local, year) {
     page.locator(".wa-song-list button").filter({ hasText });
   const show = page.getByRole("combobox", { name: "Show songs" });
   const search = page.getByRole("searchbox", { name: "Song, artist or album" });
+  const albumSearch = page.getByRole("searchbox", {
+    name: "Find album, artist or song",
+  });
+  const albums = page.locator(".wa-destinations button");
   const artist = page.getByRole("textbox", { name: "Song artist" });
   const fits = async () => {
     assert.ok(
@@ -147,6 +151,28 @@ export async function testReview(browser, local, year) {
       await button("Review songs").locator(".wa-badge").innerText(),
       "3",
     );
+    await song("North Window").tap();
+    assert.equal(await albumSearch.inputValue(), "North Window");
+    await albums.nth(1).waitFor();
+    await albumSearch.fill("Late Sessions");
+    await button("Search albums").tap();
+    await page.getByText("1 album found", { exact: true }).waitFor();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    await button("Change album").waitFor();
+
+    await song("Undertow").tap();
+    assert.equal(await albumSearch.inputValue(), "Undertow");
+    await albums.filter({ hasText: "Early Takes" }).waitFor();
+    assert.equal(await albums.count(), 1);
+    assert.equal(await button("Preview correction").count(), 0);
+    assert.deepEqual((await report()).rows, original);
+    await albumSearch.fill("Late Sessions");
+    await button("Search albums").tap();
+    await albums.filter({ hasText: "Late Sessions" }).waitFor();
+    await song("Undertow").tap();
+    assert.equal(await albumSearch.inputValue(), "Undertow");
+    await albums.filter({ hasText: "Early Takes" }).waitFor();
+
     await show.selectOption("archive");
     await search.fill("north");
     await button("Find songs").tap();
@@ -154,14 +180,9 @@ export async function testReview(browser, local, year) {
     assert.equal(await page.locator(".wa-song-list button").count(), 1);
     await song("North Window").tap();
     await page.getByText("Why check this song?").waitFor();
-    await page
-      .getByRole("searchbox", { name: "Find album, artist or song" })
-      .fill("Late Sessions");
-    await button("Search albums").tap();
-    await page
-      .locator(".wa-destinations button")
-      .filter({ hasText: "Late Sessions" })
-      .tap();
+    assert.equal(await albumSearch.inputValue(), "North Window");
+    assert.match(await albums.first().innerText(), /Late Sessions/);
+    await albums.first().tap();
     const track = page.getByRole("combobox", { name: "Match a track" });
     assert.equal(await track.inputValue(), "");
     await track.selectOption("core/201");
