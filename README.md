@@ -72,16 +72,18 @@ Group the editions under **Admin → Album editions**. Wrapped combines clear so
 
 ### Did a moved album leave a dozen songs to fix?
 
-Open **Admin → Review songs → Match albums**. Wrapped groups the songs that lost their album link and suggests an edition using the artist, album name and shared song titles. Pick the whole album or just a few songs. You can search for another edition and preview several choices together.
+Open **Admin → Review songs → Match albums**. Wrapped suggests a main edition using the artist, album name and shared song titles. Choose **Group editions**, then **Preview groups** to see how the songs line up. You can save several groups together and undo each one separately.
 
-![Three fictional albums with suggested editions and one selection ready to preview](docs/album-links-demo.png)
+![Three fictional albums with suggested main editions and one group ready to preview](docs/album-links-demo.png)
 
-Save the album links now and open **Match songs** whenever you're ready. The original titles stay in place until you approve a track. A song without a close match stays visible with an explanation.
+Each group appears in **Album editions → Manage groups**. Change the main edition or split the group whenever you like. Clear song matches count together automatically. Open **Match songs** for close calls or **Check credits** to move an individual song.
 
 <details>
-<summary>See what happens after linking an album</summary>
+<summary>What if a song already has the right track ID?</summary>
 
-![Songs from Glass Houses awaiting track confirmation on the remastered edition](docs/linked-songs-demo.png)
+A song can still appear in the review queue after you link it to an album. If the saved tracklist confirms the same recording, Wrapped shows its disc and track number. Choose **Confirm** to finish the review. The title and play count stay the same.
+
+![Four fictional songs with verified disc and track numbers ready to confirm](docs/linked-songs-demo.png)
 
 </details>
 
@@ -172,6 +174,8 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 ![Sunday recap comparing seven hours of listening with four the previous week](docs/sunday-demo.png)
 
 **When do you tune in?** Compare hours of the day by time and play count.
+
+Both wheel centers show total listening time and plays for your selection. Choose **Plays** to put the play count first. Hover over a bar or focus a period label to see its breakdown.
 
 In **Listening over time**, select a period to zoom in or a colored bar to focus on one weekday in that period. Use the dates above the wheels to zoom back out. Select an hour in **When you tune in** to filter Rhythm Atlas in place. Select the × beside the hour or weekday to clear that filter. **View plays** opens the matching tracks in Listening Console.
 

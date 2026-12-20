@@ -2,6 +2,7 @@ import { albumKey } from "./core.mjs";
 import { SubmissionError } from "./submission.mjs";
 import {
   albumAssigned,
+  formerAssignment,
   originalSong,
   rememberSong,
   songKey,
@@ -131,6 +132,7 @@ function targets(group, heard, edition, concert) {
       );
   for (const item of items) if (concert(item.trackId)) item.concert = true;
   return {
+    verified: !!tracks,
     items,
     byId: new Map(items.map((t) => [t.trackId, t])),
     byName: Map.groupBy(items, (t) => t.base),
@@ -154,12 +156,18 @@ function resolved(row, target, approvedMatch, ordered) {
 const decisionKey = ({ source, target, assignment }) =>
   JSON.stringify([source, target, assignment]);
 
-function decisionsFor(changes) {
+function decisionsFor(changes, sources) {
   const decisions = new Map();
   for (const c of changes)
     if (c.kind === "matches")
       for (const decision of c.decisions) {
-        const key = decisionKey(decision);
+        // A converted link and a previous group can have conflicting reviews.
+        // Index both under the same song and main edition in newest-first order.
+        const { source, target, assignment } = decision;
+        const converted =
+          assignment &&
+          sources.get(source)?.row[formerAssignment] === assignment;
+        const key = decisionKey(converted ? { source, target } : decision);
         if (!decisions.has(key)) decisions.set(key, decision);
       }
   return decisions;
@@ -263,7 +271,7 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
     main.set(id, targets(g, heard.get(id), byId.get(id), concertFor(id)));
   for (const [id, g] of albums)
     orders.set(id, ordered(byId.get(id), byId.get(g.target)));
-  const decisions = decisionsFor(changes);
+  const decisions = decisionsFor(changes, sources);
   const signature = ({ id, song }) =>
     JSON.stringify([id, song.credit, song.concert, song.base]);
   const names = Map.groupBy(
@@ -280,11 +288,12 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
     const dest = main.get(target);
     // A credit edit on the very same edition can retain an independently
     // verified position. Moving the play to a different edition cannot.
-    const unmatchedEdition = !(
+    const sameTrack =
       assignment &&
       id === target &&
-      dest.byId.has(song.trackId)
-    );
+      dest.verified &&
+      compatibleTrack(song, dest.byId.get(song.trackId));
+    const unmatchedEdition = !sameTrack;
     const exact = dest.byId.get(orders.get(id)?.get(row.trackId));
     const possible = dest.byName
       .get(song.base)
@@ -295,13 +304,22 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
       choice?.trackId &&
       (dest.byId.get(choice.trackId)?.concert ?? choice.concert) !==
         song.concert;
-    if (choice && !changedPerformance) {
-      links.set(
-        source,
-        choice.trackId
-          ? resolved(assignment ? originalSong(row) : row, choice, true, false)
-          : { unmatchedEdition, reviewed: true },
-      );
+    // Keep the saved confirmation if metadata is temporarily unavailable.
+    // Reopen review when a refreshed tracklist contradicts it.
+    const conflict = choice?.sameTrack && dest.verified && !sameTrack;
+    if (choice && !changedPerformance && !conflict) {
+      if (choice.sameTrack)
+        links.set(source, {
+          unmatchedEdition,
+          reviewed: true,
+          approvedMatch: true,
+        });
+      else if (choice.trackId)
+        links.set(
+          source,
+          resolved(assignment ? originalSong(row) : row, choice, true, false),
+        );
+      else links.set(source, { unmatchedEdition, reviewed: true });
     } else if (
       !assignment &&
       !changedPerformance &&
@@ -373,6 +391,16 @@ function similarity(a, b) {
 const missingTitle = (base) =>
   !base || /^unknown( song| track| title)?$/.test(base);
 
+function compatibleTrack(song, item) {
+  return (
+    !!item &&
+    !missingTitle(song.base) &&
+    song.base === item.base &&
+    song.concert === item.concert &&
+    !(song.credit && item.credit && song.credit !== item.credit)
+  );
+}
+
 function candidates({ song, dest, assignment, id, target }) {
   if (assignment && missingTitle(song.base)) return [];
   const picks = [];
@@ -384,15 +412,21 @@ function candidates({ song, dest, assignment, id, target }) {
     const { trackId, track, artist, disc, number } = item;
     const pick = { trackId, track, artist, disc, number, score };
     if (assignment && item.trackId === song.trackId) {
-      // Another album can independently confirm the same recording. The
-      // source play itself is never part of dest, even after assignment.
-      if (
-        id !== target &&
-        score === 100 &&
-        !(song.credit && item.credit && song.credit !== item.credit)
-      )
-        return [{ ...pick, reason: "Same track ID and title on this album" }];
-      continue;
+      if (!compatibleTrack(song, item)) continue;
+      // A verified tracklist is independent evidence even on the original
+      // edition. A play must never corroborate itself via the history fallback.
+      if (id === target) {
+        if (!dest.verified) continue;
+        return [
+          {
+            ...pick,
+            sameTrack: true,
+            reason:
+              "Already on this album. The verified tracklist confirms the song.",
+          },
+        ];
+      }
+      return [{ ...pick, reason: "Same track ID and title on this album" }];
     }
     const reason =
       score < 100
@@ -421,14 +455,17 @@ function noMatchReason({ song, dest }) {
     return "This play has no usable song title. Choose a track in Review songs.";
   if (!dest.items.length)
     return "There’s no confirmed tracklist or other play to compare yet.";
-  if (dest.byId.has(song.trackId))
-    return "The recording already has this album’s track ID. There’s no other close match.";
   if (
     dest.items.some(
       (t) => t.concert !== song.concert && similarity(song.base, t.base) >= 60,
     )
   )
     return "The closest titles are a different performance. Live and studio recordings stay separate.";
+  const sameId = dest.byId.get(song.trackId);
+  if (sameId && !compatibleTrack(song, sameId))
+    return "The track ID matches, but the title or artist differs. Check the credits before linking these recordings.";
+  if (sameId && !dest.verified)
+    return "Wrapped needs a verified tracklist to confirm this song on its original album.";
   return "No similar title was found on this album. Choose a track in Review songs or keep this one separate.";
 }
 
@@ -484,6 +521,7 @@ export function matchChange(data, input) {
       source: song.source,
       target: song.target,
       ...(song.assigned && { assignment: song[albumAssigned] }),
+      ...(choice?.sameTrack && { sameTrack: true }),
       trackId: d.trackId,
       concert: song.concert,
       sourceTrack: song.track,
@@ -496,7 +534,11 @@ export function matchChange(data, input) {
   const n = saved.length;
   const label =
     n === 1
-      ? (saved[0].trackId ? "Matched " : "Kept separate ") +
+      ? (saved[0].sameTrack
+          ? "Confirmed "
+          : saved[0].trackId
+            ? "Matched "
+            : "Kept separate ") +
         saved[0].track +
         " · " +
         saved[0].album

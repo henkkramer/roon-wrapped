@@ -7,7 +7,7 @@ import {
 } from "react";
 import { count, playCount } from "./format";
 import { formatDate as date } from "./timezone";
-import MatchAlbums, { type AlbumAssignments } from "./MatchAlbums";
+import MatchAlbums, { type AlbumGroupMatches } from "./MatchAlbums";
 import GenreReview, { type GenreChange } from "./GenreReview";
 import { Pages, Cover, fold, title } from "./AdminControls";
 import Artwork, { type ArtworkChange } from "./Artwork";
@@ -50,7 +50,7 @@ type Results = {
   revision?: string;
 };
 type Change =
-  | AlbumAssignments
+  | AlbumGroupMatches
   | ToolChange
   | ArtworkChange
   | GenreChange
@@ -1296,12 +1296,12 @@ function copyFor(change: Change) {
         confirm: "Confirm move",
         success: "Plays moved to " + change.target + ".",
       };
-    case "assignments":
+    case "groupMatches":
       return {
-        question: "Link these songs to albums?",
-        confirm: "Confirm albums",
+        question: "Group these album editions?",
+        confirm: "Confirm groups",
         success:
-          "Albums linked. Review the tracks in Match songs when you’re ready.",
+          "Editions grouped. You can switch the main edition or split a group in Manage groups.",
       };
     case "track":
       return "keep" in change
@@ -1453,7 +1453,7 @@ export default function Admin() {
         : panel;
   const [historyQuery, setHistoryQuery] = useState(initialHistory);
   const [matchGroup, setMatchGroup] = useState("");
-  const [linked, setLinked] = useState<Set<string>>();
+  const [linked, setLinked] = useState<string>();
   const [lastGroup, setLastGroup] = useState("");
   const [songQuery, setSongQuery] = useState<SongQuery>({
     action: "tracks",
@@ -1529,14 +1529,14 @@ export default function Admin() {
       } else {
         await request<{ ok: true }>(body);
         if (change.kind === "albums") setLastGroup(change.target);
+        if (change.kind === "groupMatches")
+          setLastGroup(change.decisions[0].target);
         if (change.kind === "regroup")
           setLastGroup(change.members.length ? change.main : "");
         setLinked(
-          change.kind === "assignments"
-            ? new Set(change.decisions.map((d) => d.source))
-            : change.kind === "track" && "target" in change && !change.trackId
-              ? new Set([change.source])
-              : undefined,
+          change.kind === "track" && "target" in change && !change.trackId
+            ? change.source
+            : undefined,
         );
         setSaved(copyFor(change).success);
         reload();
@@ -1575,12 +1575,9 @@ export default function Admin() {
     setSaved("");
     setError("");
   }
-  const linkedTracks =
-    saved &&
-    linked &&
-    (panel === "Review songs" ||
-      (panel === "Match albums" && overview?.albumMatches))
-      ? overview?.suggestions.filter((s) => s.assigned && linked.has(s.source))
+  const linkedTrack =
+    saved && linked && panel === "Review songs"
+      ? overview?.suggestions.find((s) => s.assigned && s.source === linked)
       : undefined;
   const newMatches =
     saved && lastGroup && tab === "Album editions"
@@ -1629,21 +1626,17 @@ export default function Admin() {
             role={error ? "alert" : "status"}
           >
             <span>{error || saved}</span>
-            {!!linkedTracks?.length && (
+            {linkedTrack && (
               <button
                 className="wa-btn"
-                onClick={() =>
-                  show(
-                    "Match songs",
-                    linkedTracks.every(
-                      (s) => s.target === linkedTracks[0].target,
-                    )
-                      ? linkedTracks[0].target
-                      : "",
-                  )
-                }
+                onClick={() => show("Match songs", linkedTrack.target)}
               >
                 Go to Match songs
+              </button>
+            )}
+            {saved && panel === "Match albums" && lastGroup && (
+              <button className="wa-btn" onClick={() => show("Manage groups")}>
+                Manage groups
               </button>
             )}
             {!!newMatches && (

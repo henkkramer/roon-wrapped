@@ -129,19 +129,28 @@ function CartWheel({
   const totals = sectors.map((s) =>
     weekday === undefined ? sum(s.slots) : s.slots[weekday],
   );
-  const peak = totals.reduce(
-    (best, value, i) => (value[measure] > totals[best][measure] ? i : best),
-    0,
-  );
-  const hour = unit === "hour" ? selectedHour : undefined;
-  const selected = preview?.sector ?? hour ?? peak;
-  const current = sectors[selected];
-  const summary =
-    preview?.day === undefined ? totals[selected] : current?.slots[preview.day];
-  const day = preview?.day ?? weekday;
-  const visible =
-    summary && (preview || hour !== undefined || summary[measure] > 0);
   const clock = unit === "hour";
+  const hour = clock ? selectedHour : undefined;
+  const current = preview && sectors[preview.sector];
+  const summary = current
+    ? preview.day === undefined
+      ? totals[preview.sector]
+      : current.slots[preview.day]
+    : sum(totals);
+  const day = preview?.day ?? weekday;
+  const label = current
+    ? day === undefined
+      ? "All days"
+      : weekdays[day]
+    : (weekday === undefined ? "" : days[weekday] + " · ") +
+      (measure === "seconds" ? "Total time" : "Total plays");
+  const alternate = measure === "seconds" ? "plays" : "seconds";
+  const description =
+    (current ? label + " " + current.name : label) + ", " + details(summary);
+  function select(filters: Filters) {
+    setPreview(undefined);
+    open?.(filters);
+  }
   const maximum = Math.max(
     1,
     ...sectors.map((s) =>
@@ -151,9 +160,6 @@ function CartWheel({
     ),
   );
   const step = 360 / Math.max(1, sectors.length);
-  const description = visible
-    ? current.name + ", " + details(summary)
-    : "No recorded " + (measure === "seconds" ? "time" : "plays");
   return (
     <>
       <div className="cart-figure" data-unit={unit}>
@@ -183,10 +189,10 @@ function CartWheel({
             const [x, y] = point(mid, 152);
             const rotate = mid > 90 && mid < 270 ? mid - 180 : mid;
             const total = totals[i];
-            const focused = selected === i && visible;
+            const focused = (preview?.sector ?? hour) === i;
             const label = sector.name + ", " + details(total);
             const openPeriod = () =>
-              open?.({
+              select({
                 ...sector.filters,
                 ...(weekday === undefined ? {} : { weekday: String(weekday) }),
               });
@@ -272,7 +278,7 @@ function CartWheel({
                             unit === "day"
                               ? openPeriod
                               : () =>
-                                  open({
+                                  select({
                                     ...sector.filters,
                                     weekday: String(d),
                                   })
@@ -287,24 +293,19 @@ function CartWheel({
           })}
         </svg>
         <div className="cart-center" aria-label={description}>
-          <span>
-            {preview
-              ? day === undefined
-                ? "All days"
-                : weekdays[day]
-              : (day === undefined ? "" : days[day] + " · ") +
-                (hour !== undefined ? "Selected hour" : "Peak " + unit)}
-          </span>
+          <span>{label}</span>
           <strong>
-            {visible ? (unit === "week" ? current.label : current.name) : "—"}
+            {current
+              ? unit === "week"
+                ? current.label
+                : current.name
+              : measure === "plays"
+                ? number(summary.plays)
+                : format(summary, measure)}
           </strong>
           <i />
-          <b>{visible ? format(summary, measure) : description}</b>
-          {!mini && visible && (
-            <small>
-              {format(summary, measure === "seconds" ? "plays" : "seconds")}
-            </small>
-          )}
+          <b>{format(summary, current ? measure : alternate)}</b>
+          {current && <small>{format(summary, alternate)}</small>}
         </div>
       </div>
       {!mini && (

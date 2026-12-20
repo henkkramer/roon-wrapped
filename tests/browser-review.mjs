@@ -1,10 +1,7 @@
 import { pushEvent, stubEvents } from "./browser-events.mjs";
 import assert from "node:assert/strict";
-import {
-  applyCorrections,
-  createAdmin,
-  readCorrections,
-} from "../server/admin.mjs";
+import { createAdmin, readCorrections } from "../server/admin.mjs";
+import { projectLibrary } from "../server/corrections.mjs";
 import { prepare } from "../server/core.mjs";
 import { submit } from "./admin-storage.mjs";
 
@@ -31,7 +28,7 @@ function fixture(year) {
   ]);
   const tracklists = new Map([
     [
-      "core/20",
+      "core/10",
       {
         source: "Loom",
         verified: year + "-01-01",
@@ -40,10 +37,35 @@ function fixture(year) {
           {
             disc: 1,
             number: 1,
+            trackId: "core/101",
+            title: "North Window",
+            artist: "Moon Trio",
+          },
+          {
+            disc: 1,
+            number: 2,
+            trackId: "core/102",
+            title: "Undertow",
+            artist: "Moon Trio",
+          },
+        ],
+      },
+    ],
+    [
+      "core/20",
+      {
+        source: "Loom",
+        verified: year + "-01-01",
+        expected: 3,
+        tracks: [
+          {
+            disc: 1,
+            number: 1,
             trackId: "core/201",
             title: "North Window [Edit]",
           },
           { disc: 1, number: 2, trackId: "core/202", title: "Slow Drift" },
+          { disc: 1, number: 3, trackId: "core/203", title: "Under Tow" },
         ],
       },
     ],
@@ -82,15 +104,20 @@ function fixture(year) {
   ];
   const report = async () => {
     const state = await readCorrections(null);
-    return prepare({
-      catalog,
-      tracklists,
-      genreChecks: new Map([["core/20", 0]]),
-      genreStatus: new Map([["core/20", "empty"]]),
-      asOf: year + "-12-31",
-      correctionVersion: state.version,
-      rows: applyCorrections(rows, state, tracklists),
-    });
+    return prepare(
+      projectLibrary(
+        {
+          catalog,
+          tracklists,
+          genreChecks: new Map([["core/20", 0]]),
+          genreStatus: new Map([["core/20", "empty"]]),
+          asOf: year + "-12-31",
+          correctionVersion: state.version,
+          rows,
+        },
+        state.changes,
+      ),
+    );
   };
   return {
     handle: createAdmin({ demo: true, report, invalidate() {} }),
@@ -297,22 +324,64 @@ export async function testReview(browser, local, year) {
     await fits();
     await undo();
 
-    // Once an album is chosen, several songs can be reviewed together.
+    // A cached tracklist can verify the exact original recording even
+    // when the album is no longer in the library.
+    await page.goto(songs);
+    await song("North Window").tap();
+    await albums.getByText("Early Takes", { exact: true }).tap();
+    await button("Preview correction").click();
+    await button("Confirm correction").click();
+    await button("Go to Match songs").click();
+    await cards.getByText(/Already on this album/).waitFor();
+    assert.match(await cards.innerText(), /Disc 1, track 1/);
+    assert.equal(await button("Keep separate").count(), 0);
+    await button("Confirm").tap();
+    assert.equal(await button("Confirm").getAttribute("aria-pressed"), "true");
+    await button("Clear decisions").tap();
+    await button("Confirm remaining on page").tap();
+    await fits();
+    await button("Preview decisions").tap();
+    assert.match(await dialog.innerText(), /Play counts stay the same/);
+    await button("Save decisions").tap();
+    await page.getByText("Song decisions saved.").waitFor();
+    await page.reload();
+    await page.getByText(/^No close matches to review/).waitFor();
+    const reviewed = (await report()).rows;
+    assert.equal(reviewed.length, original.length);
+    for (const [i, row] of reviewed.entries()) {
+      for (const field of [
+        "albumId",
+        "trackId",
+        "track",
+        "artist",
+        "at",
+        "seconds",
+        "profile",
+      ])
+        assert.equal(row[field], original[i][field]);
+    }
+    await button("Change log").tap();
+    await button("Undo latest").tap();
+    await button("Confirm undo").tap();
+    await button("Review songs").tap();
+    await button("Match songs").tap();
+    await cards.getByText(/Already on this album/).waitFor();
+    await undo();
+
+    // Match albums creates an editable group for the entire edition.
     await page.goto(songs);
     await button("Match albums").tap();
     const group = page.getByRole("group", { name: "Early Takes by Moon Trio" });
     await group.getByText("Same album and artist").waitFor();
     assert.match(await group.innerText(), /2024 Remaster/);
     await group.locator("summary").tap();
-    const subset = group.getByRole("checkbox", { name: /Undertow/ });
-    await subset.uncheck();
-    await button("Use album").tap();
+    assert.equal(await group.getByRole("checkbox").count(), 0);
+    await button("Group editions").tap();
     await fits();
-    await button("Preview albums").tap();
+    await button("Preview groups").tap();
     assert.match(await dialog.innerText(), /North Window/);
-    assert.doesNotMatch(await dialog.innerText(), /Undertow/);
+    assert.match(await dialog.innerText(), /Undertow/);
     await button("Cancel").tap();
-    await subset.check();
     await button("Search albums").tap();
     const findAlbum = group.getByRole("searchbox", {
       name: "Album, artist or song",
@@ -321,26 +390,31 @@ export async function testReview(browser, local, year) {
     await findAlbum.fill("Late Sessions");
     await button("Search").tap();
     await albums.filter({ hasText: "Late Sessions" }).tap();
-    await button("Use album").tap();
-    await button("Preview albums").tap();
+    await button("Group editions").tap();
+    await button("Preview groups").tap();
     assert.match(await dialog.innerText(), /3 plays affected/);
     await fits();
     assert.deepEqual((await report()).rows, original);
-    await button("Confirm albums").tap();
-    await page.getByText("No unconfirmed albums to review.").waitFor();
-    await button("Go to Match songs").tap();
+    await button("Confirm groups").tap();
+    await page.getByText("No albums to group.").waitFor();
+    await button("Manage groups").tap();
+    await page.reload();
+    await page.getByRole("heading", { name: "Manage groups" }).waitFor();
+    assert.match(
+      await page.locator(".wa-group-pick").innerText(),
+      /Late Sessions.*2 editions/s,
+    );
+    assert.equal((await play("3")).grouped, true);
+    await fits();
+    await button("Review songs").tap();
+    await button("Match songs").tap();
     await page.reload();
     await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
     assert.equal(await cards.count(), 2);
     const skipped = cards.filter({ hasText: "Undertow" });
-    assert.match(await skipped.innerText(), /No suggested track/);
-    assert.ok(
-      await skipped
-        .getByRole("button", { name: "Match", exact: true })
-        .isDisabled(),
-    );
+    assert.match(await skipped.innerText(), /Under Tow/);
+    await skipped.getByRole("button", { name: "Keep separate" }).tap();
     await button("Match remaining on page").tap();
-    await button("Keep remaining separate").tap();
     await button("Preview decisions").tap();
     assert.match(await dialog.innerText(), /Keep separate/);
     await fits();
