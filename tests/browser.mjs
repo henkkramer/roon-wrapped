@@ -83,6 +83,31 @@ try {
   assert.equal(await page.getByLabel("Listening year").inputValue(), year);
   await atLevel("year");
   assert.equal(await wheel.locator(".wheel-slice").count(), 12);
+  const panel = page.locator(".cart-panel");
+  const calendar = panel.locator("#over-time");
+  const clock = panel.locator("#tune-in");
+  const centers = panel.locator(".cart-center");
+  const totalsAgree = async () => {
+    await page.mouse.move(1, 1);
+    const time = await wheel.locator(".wheel-summary strong").innerText();
+    const plays = (await wheel.locator(".wheel-summary > div").innerText())
+      .split("\n")
+      .at(-1);
+    for (const center of await centers.all()) {
+      assert.equal(await center.locator("strong").innerText(), time);
+      assert.equal(await center.locator("b").innerText(), plays);
+    }
+  };
+  assert.equal(await centers.count(), 2);
+  await totalsAgree();
+  const january = calendar.locator(".cart-label").first();
+  await january.focus();
+  assert.equal(
+    await calendar.locator(".cart-center strong").innerText(),
+    "January",
+  );
+  await january.blur();
+  await totalsAgree();
   await page.locator(".trend-option > summary").click();
   await page.locator(".chart canvas").waitFor();
   await page.getByLabel("Time grouping").selectOption("hour");
@@ -112,8 +137,7 @@ try {
     await wheel.locator(".wheel-summary strong").innerText(),
     duration,
   );
-  const panel = page.locator(".cart-panel");
-  const calendar = panel.locator("#over-time");
+  await totalsAgree();
   const firstPeriod = calendar.locator(".cart-sector:has(.cart-hit)").first();
   const path = panel.getByRole("group", { name: "Listening period" });
   await panel.getByRole("button", { name: "Plays", exact: true }).click();
@@ -137,7 +161,6 @@ try {
   await atLevel("day");
   assert.ok(new URL(page.url()).searchParams.has("atlasDay"));
   assert.equal(await calendar.count(), 0);
-  const clock = panel.locator("#tune-in");
   const clearHour = panel.getByRole("button", { name: /Clear hour filter/ });
   await clock
     .locator(".cart-sector:has(.cart-hit) .cart-label")
@@ -239,6 +262,14 @@ try {
   await top.first().waitFor();
   const miniatures = page.locator(".cart-preview");
   assert.equal(await miniatures.count(), 3);
+  const miniTimes = await miniatures
+    .locator(".cart-center strong")
+    .allTextContents();
+  assert.equal(new Set(miniTimes).size, 1);
+  assert.deepEqual(
+    await miniatures.locator(".cart-center b").allTextContents(),
+    Array(3).fill(filtered.count.toLocaleString("en-GB") + " plays"),
+  );
   assert.deepEqual(
     await miniatures.nth(2).locator(".cart-sector text").allTextContents(),
     ["01", "04", "07", "10", "13", "16", "19", "22"],
@@ -298,33 +329,37 @@ try {
     "Listening over time",
     "When you tune in",
   ]);
-  const peakIndex = (values, field) =>
-    values.reduce(
-      (best, v, i) => (v[field] > values[best][field] ? i : best),
-      0,
-    );
   const clockLabel = (i) => String(i).padStart(2, "0") + ":00";
-  const clockPeak = panel.locator("#tune-in .cart-center strong");
-  await page.mouse.move(1, 1);
-  assert.equal(
-    await clockPeak.innerText(),
-    clockLabel(peakIndex(filtered.periods.hour, "seconds")),
+  await totalsAgree();
+  const touched = clock
+    .locator(".cart-sector:has(.cart-hit) .cart-label")
+    .first();
+  await touched.hover();
+  assert.match(
+    await clock.locator(".cart-center strong").innerText(),
+    /^\d\d:00$/,
   );
+  await totalsAgree();
   await panel.getByRole("button", { name: "Plays", exact: true }).click();
-  assert.equal(
-    await clockPeak.innerText(),
-    clockLabel(peakIndex(filtered.periods.hour, "plays")),
+  const checkPlayTotals = async (n) => {
+    assert.deepEqual(
+      await centers.locator("strong").allTextContents(),
+      Array(2).fill(n.toLocaleString("en-GB")),
+    );
+  };
+  await checkPlayTotals(filtered.count);
+  assert.deepEqual(
+    await centers.locator("b").allTextContents(),
+    miniTimes.slice(1),
   );
   const { weekday, hour, count } = filtered.peak;
   await panel
     .locator(".cart-days button")
     .nth(weekday + 1)
     .click();
-  assert.equal(
-    await clockPeak.innerText(),
-    clockLabel(peakIndex(filtered.weekly[weekday], "plays")),
-  );
+  await checkPlayTotals(filtered.periods.weekday[weekday].plays);
   await panel.locator(".cart-days button").first().click();
+  await checkPlayTotals(filtered.count);
   const shortDay = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][weekday];
   await page
     .getByRole("button", {
@@ -338,6 +373,8 @@ try {
     1,
   );
   assert.equal(await clock.locator(".cart-hit").count(), 1);
+  await page.mouse.move(1, 1);
+  await checkPlayTotals(count);
   assert.equal(
     await page.getByText("Listening history", { exact: true }).count(),
     0,
@@ -377,6 +414,7 @@ try {
   );
   assert.equal(picked.get("tab"), "Rhythm Atlas");
   assert.equal(picked.get("month"), "1");
+  await totalsAgree();
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

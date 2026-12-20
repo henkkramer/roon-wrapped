@@ -175,6 +175,8 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 **When do you tune in?** Compare hours of the day by time and play count.
 
+Both wheel centers show total listening time and plays for your selection. Choose **Plays** to put the play count first. Hover over a bar or focus a period label to see its breakdown.
+
 In **Listening over time**, select a period to zoom in or a colored bar to focus on one weekday in that period. Use the dates above the wheels to zoom back out. Select an hour in **When you tune in** to filter Rhythm Atlas in place. Select the × beside the hour or weekday to clear that filter. **View plays** opens the matching tracks in Listening Console.
 
 ![Listening time by month and hour, with 13:00 at the top and 01:00 at the bottom](docs/wheels-demo.png)
