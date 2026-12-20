@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { nextUnit, point, sectorStart } from "../src/radial.ts";
 
-test("the 24-hour wheel centers 16:00 at the top and 04:00 at the bottom", () => {
+test("the 24-hour wheel centers 13:00 at the top and 01:00 at the bottom", () => {
   const step = 360 / 24;
   for (const [hour, x, y] of [
-    [16, 0, -1],
-    [22, 1, 0],
-    [4, 0, 1],
-    [10, -1, 0],
+    [13, 0, -1],
+    [19, 1, 0],
+    [1, 0, 1],
+    [7, -1, 0],
   ]) {
     const start = sectorStart(hour, step, nextUnit.day);
     const [cx, cy] = point(start + step / 2, 1);
@@ -22,7 +22,7 @@ test("every hour keeps its own clockwise sector across noon and midnight", () =>
     const start = sectorStart(hour, step, "hour");
     const next = sectorStart((hour + 1) % 24, step, "hour");
     assert.equal((next - start + 360) % 360, step);
-    assert.equal(((start + step / 2) / step + 16) % 24, hour);
+    assert.equal(((start + step / 2) / step + 13) % 24, hour);
   }
 });
 

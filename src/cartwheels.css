@@ -37,6 +37,31 @@
 .cart-eyebrow span {
   margin: 0 6px;
 }
+.cart-period {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  gap: 10px;
+  flex-wrap: wrap;
+  --faint: #d5d2df;
+}
+.cart-period .wheel-path {
+  gap: 8px;
+}
+.cart-period .wheel-path :is(h2, button) {
+  font-size: 19px;
+  margin: 0;
+}
+.cart-period button {
+  min-height: 36px;
+}
+.cart-period > button {
+  background: #ffffff10;
+  border-radius: 10px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
 .cart-toggle {
   background: #20202e;
   padding: 4px;
@@ -293,6 +318,9 @@
     justify-content: center;
     text-align: center;
     padding: 15px 0;
+  }
+  .cart-period {
+    flex-basis: 100%;
   }
   .cart-previews {
     flex-direction: column;

@@ -309,6 +309,39 @@ function GenreKey({
   );
 }
 
+export function PeriodPath({
+  atlas,
+  filters,
+  change,
+}: Pick<Props, "atlas" | "filters" | "change">) {
+  const { year, month, atlasDay } = filters;
+  const path = [{ label: year === "all" ? "All time" : year, clear: "month" }];
+  if (year !== "all" && month && month !== "all")
+    path.push({
+      label: monthNames[Number(month) - 1] || month,
+      clear: "atlasWeek",
+    });
+  if (atlas.weekLabel) path.push({ label: atlas.weekLabel, clear: "atlasDay" });
+  if (atlas.level === "day")
+    path.push({ label: plainDate(atlasDay), clear: "hour" });
+  return (
+    <div className="wheel-path" role="group" aria-label="Listening period">
+      {path.map(({ label, clear }, i) => (
+        <React.Fragment key={clear}>
+          {i > 0 && <span aria-hidden="true">/</span>}
+          {i < path.length - 1 ? (
+            <button type="button" onClick={() => change({ [clear]: "" })}>
+              {label}
+            </button>
+          ) : (
+            <h2>{label}</h2>
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
 export function ListeningWheel({
   atlas,
   coverage,
@@ -319,7 +352,7 @@ export function ListeningWheel({
   missing,
 }: Props) {
   const [highlight, setHighlight] = useState<string>();
-  const { year, month, atlasDay, primaryGenre } = filters;
+  const { primaryGenre } = filters;
   const { level, buckets } = atlas;
   const palette = genreColours(atlas, primaryGenre);
   const peak = buckets.reduce<TimeBucket | undefined>(
@@ -351,14 +384,6 @@ export function ListeningWheel({
         break;
     }
   }
-  const path = [{ label: year === "all" ? "All time" : year, clear: "month" }];
-  if (year !== "all" && month && month !== "all")
-    path.push({
-      label: monthNames[Number(month) - 1] || month,
-      clear: "atlasWeek",
-    });
-  if (atlas.weekLabel) path.push({ label: atlas.weekLabel, clear: "atlasDay" });
-  if (level === "day") path.push({ label: plainDate(atlasDay), clear: "hour" });
   return (
     <section
       className="listening-wheel"
@@ -369,20 +394,7 @@ export function ListeningWheel({
       data-level={level}
     >
       <div className="wheel-toolbar">
-        <div className="wheel-path" aria-label="Listening period">
-          {path.map(({ label, clear }, i) => (
-            <React.Fragment key={clear}>
-              {i > 0 && <span aria-hidden="true">/</span>}
-              {i < path.length - 1 ? (
-                <button type="button" onClick={() => change({ [clear]: "" })}>
-                  {label}
-                </button>
-              ) : (
-                <h2>{label}</h2>
-              )}
-            </React.Fragment>
-          ))}
-        </div>
+        <PeriodPath atlas={atlas} filters={filters} change={change} />
         <select
           value=""
           aria-label={"Choose " + nextUnit[level]}

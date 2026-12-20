@@ -125,7 +125,7 @@ export function barsFor(
 }
 
 // Rotate only the 24-hour dial. Data, filters and keyboard order stay chronological.
-const bottomHour = 4;
+const bottomHour = 1;
 export function sectorStart(index: number, step: number, unit: string) {
   if (unit !== "hour") return index * step;
   const slot = (index + 12 - bottomHour) % 24;
