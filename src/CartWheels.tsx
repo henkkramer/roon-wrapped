@@ -113,12 +113,14 @@ function CartWheel({
   measure,
   weekday,
   highlight,
+  selectedHour,
   open,
 }: {
   chart: Chart;
   measure: Measure;
   weekday?: number;
   highlight?: number;
+  selectedHour?: number;
   open?: Pick;
 }) {
   const [preview, setPreview] = useState<Preview>();
@@ -131,12 +133,14 @@ function CartWheel({
     (best, value, i) => (value[measure] > totals[best][measure] ? i : best),
     0,
   );
-  const selected = preview?.sector ?? peak;
+  const hour = unit === "hour" ? selectedHour : undefined;
+  const selected = preview?.sector ?? hour ?? peak;
   const current = sectors[selected];
   const summary =
     preview?.day === undefined ? totals[selected] : current?.slots[preview.day];
   const day = preview?.day ?? weekday;
-  const visible = summary && (preview || summary[measure] > 0);
+  const visible =
+    summary && (preview || hour !== undefined || summary[measure] > 0);
   const clock = unit === "hour";
   const maximum = Math.max(
     1,
@@ -207,6 +211,7 @@ function CartWheel({
                   {...(!mini && {
                     role: "button",
                     "aria-label": label,
+                    "aria-pressed": clock ? hour === i : undefined,
                     tabIndex: 0,
                     onPointerEnter: () => setPreview({ sector: i }),
                     onPointerLeave: () => setPreview(undefined),
@@ -287,7 +292,8 @@ function CartWheel({
               ? day === undefined
                 ? "All days"
                 : weekdays[day]
-              : (day === undefined ? "" : days[day] + " · ") + "Peak " + unit}
+              : (day === undefined ? "" : days[day] + " · ") +
+                (hour !== undefined ? "Selected hour" : "Peak " + unit)}
           </span>
           <strong>
             {visible ? (unit === "week" ? current.label : current.name) : "—"}
@@ -320,9 +326,7 @@ function CartWheel({
                 disabled={!totals[i].seconds && !totals[i].plays}
               >
                 <span>{sector.name}</span>
-                <b>
-                  {format(totals[i], measure)} {clock ? "↗" : "→"}
-                </b>
+                <b>{format(totals[i], measure)} →</b>
               </button>
             ))}
           </div>
@@ -340,23 +344,23 @@ function fixedDay({ filters }: View) {
 
 export function CartWheels({
   change,
-  detail,
   loading,
   ...view
-}: View & { change: Pick; detail: Pick; loading: boolean }) {
+}: View & { change: Pick; loading: boolean }) {
   const [measure, setMeasure] = useState<Measure>("seconds");
   const [chosen, setChosen] = useState<number>();
   const [highlight, setHighlight] = useState<number>();
   const fixed = fixedDay(view);
   const filteredWeekday = weekdays[Number(view.filters.weekday)];
+  const selectedHour = /^(?:[0-9]|1[0-9]|2[0-3])$/.test(view.filters.hour)
+    ? Number(view.filters.hour)
+    : undefined;
   const weekday = fixed ?? chosen;
   const charts = buildCharts(view);
   function drill(filters: Filters) {
-    if ("hour" in filters) {
-      detail({ ...filters, timeline: measure === "seconds" ? "time" : "" });
-      return;
-    }
-    // The chosen weekday now travels with the period in the URL.
+    // A single date already fixes its weekday. Keep that implicit so
+    // zooming back out doesn't unexpectedly filter the rest of the month.
+    if (view.filters.atlasDay) delete filters.weekday;
     setChosen(undefined);
     change(filters);
   }
@@ -376,6 +380,19 @@ export function CartWheels({
             filters={view.filters}
             change={change}
           />
+          {selectedHour !== undefined && (
+            <button
+              type="button"
+              onClick={() => change({ hour: "" })}
+              aria-label={
+                "Clear hour filter for " +
+                String(selectedHour).padStart(2, "0") +
+                ":00"
+              }
+            >
+              {String(selectedHour).padStart(2, "0")}:00 ×
+            </button>
+          )}
           {filteredWeekday && (
             <button
               type="button"
@@ -418,6 +435,7 @@ export function CartWheels({
               measure={measure}
               weekday={weekday}
               highlight={weekday === undefined ? highlight : undefined}
+              selectedHour={selectedHour}
               open={drill}
             />
           </section>
@@ -466,8 +484,8 @@ export function CartWheels({
       )}
       <p className="cart-hint">
         {view.atlas.level !== "day" && "Select a period to zoom in. "}
-        Select an hour to see its plays. Colored bars narrow the selection to
-        one weekday. Each play counts once when it starts. Listening time is
+        Select an hour to filter the charts. Colored bars narrow the selection
+        to one weekday. Each play counts once when it starts. Listening time is
         divided across the hours it spans.
       </p>
     </section>

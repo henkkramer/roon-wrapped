@@ -137,6 +137,20 @@ try {
   await atLevel("day");
   assert.ok(new URL(page.url()).searchParams.has("atlasDay"));
   assert.equal(await calendar.count(), 0);
+  const clock = panel.locator("#tune-in");
+  const clearHour = panel.getByRole("button", { name: /Clear hour filter/ });
+  await clock
+    .locator(".cart-sector:has(.cart-hit) .cart-label")
+    .first()
+    .press("Enter");
+  await atLevel("day");
+  const dayHour = new URL(page.url()).searchParams;
+  assert.equal(dayHour.get("tab"), "Rhythm Atlas");
+  assert.equal(dayHour.get("primaryGenre"), name);
+  assert.ok(dayHour.has("hour") && !dayHour.has("weekday"));
+  await clearHour.click();
+  await atLevel("day");
+  assert.ok(!new URL(page.url()).searchParams.has("hour"));
   await path.getByRole("button", { name: year }).click();
   await atLevel("year");
   await panel
@@ -317,8 +331,17 @@ try {
       name: new RegExp("^" + shortDay + " " + clockLabel(hour) + ","),
     })
     .click();
-  await page.locator("main[aria-busy=false] tbody tr").first().waitFor();
-  await page.getByText("Listening history", { exact: true }).waitFor();
+  await atLevel("month");
+  assert.equal(new URL(page.url()).searchParams.get("tab"), "Rhythm Atlas");
+  assert.equal(
+    await clock.locator(".cart-label[aria-pressed=true]").count(),
+    1,
+  );
+  assert.equal(await clock.locator(".cart-hit").count(), 1);
+  assert.equal(
+    await page.getByText("Listening history", { exact: true }).count(),
+    0,
+  );
   assert.equal(
     new URL(page.url()).searchParams.get("weekday"),
     String(weekday),
@@ -333,6 +356,39 @@ try {
     count,
   );
   assert.equal(new URL(page.url()).searchParams.get("profile"), "Taylor");
+  await clearHour.click();
+  await atLevel("month");
+  assert.equal(
+    new URL(page.url()).searchParams.get("weekday"),
+    String(weekday),
+  );
+  await panel.getByRole("button", { name: /Clear weekday filter/ }).click();
+  await atLevel("month");
+  await page.setViewportSize({ width: 375, height: 720 });
+  await panel
+    .getByRole("button", { name: "Listening time", exact: true })
+    .click();
+  await clock.getByText("Show hour values").click();
+  await clock.locator(".chart-list button:enabled").first().click();
+  await atLevel("month");
+  const picked = new URL(page.url()).searchParams;
+  assert.ok(
+    picked.has("hour") && !picked.has("weekday") && !picked.has("timeline"),
+  );
+  assert.equal(picked.get("tab"), "Rhythm Atlas");
+  assert.equal(picked.get("month"), "1");
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.goBack();
+  await atLevel("month");
+  assert.ok(!new URL(page.url()).searchParams.has("hour"));
+  await clock.locator(".cart-label").first().press("Space");
+  await atLevel("month");
+  assert.equal(new URL(page.url()).searchParams.get("hour"), "0");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "Clear extra filters" }).click();
   await page.getByRole("button", { name: "Record Room", exact: true }).click();
   await page.locator(".shelf button").first().click();

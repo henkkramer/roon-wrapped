@@ -123,16 +123,33 @@ export async function registerView(db, input) {
 
 export function syncStatus(saved, now = Date.now()) {
   const live = saved?.seenAt > now - 35_000;
+  const connected = live && !!saved.connected;
+  const playing =
+    connected &&
+    !!(
+      saved.playing ??
+      saved.genreSchedule?.playing ??
+      saved.artSchedule?.playing ??
+      saved.state === "playing"
+    );
+  // Use the server clock. A phone may have a different clock, and a
+  // collector heartbeat may land a few seconds after the wait expires.
+  const quietSeconds =
+    connected && !playing && saved.quietAfter > now
+      ? Math.ceil((saved.quietAfter - now) / 1000)
+      : 0;
+  const state = live ? saved.state : "stale";
   return {
-    state: live ? saved.state : "stale",
-    connected: live && !!saved.connected,
+    state: state === "cooldown" && !quietSeconds ? "waiting" : state,
+    connected,
+    playing,
+    quietSeconds,
     lastSyncedAt: saved?.lastSyncedAt ?? null,
     updatedAt: saved?.updatedAt ?? null,
   };
 }
 
-export function handleSync(db, onUpdate) {
-  let latest = 0;
+export function handleSync(db) {
   return async (req, res) => {
     res.setHeader("content-type", "application/json");
     res.setHeader("cache-control", "no-store");
@@ -148,10 +165,6 @@ export function handleSync(db, onUpdate) {
         "SELECT body FROM metadata WHERE key='syncState'",
       );
       const status = syncStatus(rows[0]?.body);
-      if (status.updatedAt > latest) {
-        latest = status.updatedAt;
-        onUpdate();
-      }
       res.end(JSON.stringify(status));
     } catch (e) {
       const known = e instanceof SubmissionError;
@@ -163,4 +176,25 @@ export function handleSync(db, onUpdate) {
       );
     }
   };
+}
+
+// Share one short lease renewal across connected dashboards. A stream alone
+// cannot create a view, reopen a closed tab, or request a new history pass.
+export async function renewViews(db, ids, now = Date.now()) {
+  if (!ids.length) return new Set();
+  const { rows } = await db.query(
+    `UPDATE metadata m SET body = (
+      SELECT jsonb_object_agg(key,
+        CASE WHEN key = ANY($1) AND value->>'closed' IS NULL AND (value->>'expires')::bigint > $3
+          THEN jsonb_set(value, '{expires}', to_jsonb($2::bigint))
+          ELSE value END)
+      FROM jsonb_each(m.body))
+    WHERE m.key='syncViews' AND m.body ?| $1::text[]
+    RETURNING ARRAY(SELECT key FROM jsonb_each(m.body)
+                      WHERE key=ANY($1) AND value->>'closed' IS NULL
+                        AND (value->>'expires')::bigint > $3) AS active,
+              pg_notify('wrapped_lease', json_build_object('ids',$1::text[],'expires',$2::bigint)::text)`,
+    [ids, now + leaseMs, now],
+  );
+  return new Set(rows[0]?.active);
 }

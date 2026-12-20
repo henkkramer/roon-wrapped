@@ -257,26 +257,12 @@ function changeFor(rows, people, change) {
 
 export function createAdmin({ pool, report, invalidate, demo }) {
   const db = demo ? null : pool;
-  let lastProgress, artProgress;
   async function run(input) {
     if (input?.action === "artStatus" || input?.action === "artScan") {
-      const status = await artworkRequest(db, null, input);
-      if (status.job) {
-        const progress = status.job.id + "/" + status.job.done;
-        if (progress !== artProgress && status.job.done) invalidate();
-        artProgress = progress;
-      }
-      return status;
+      return artworkRequest(db, null, input);
     }
     if (input?.action === "genreStatus" || input?.action === "genreScan") {
-      // Status polling reads only a few metadata rows, never the full report.
-      const status = await genreScanRequest(db, input);
-      if (status.job) {
-        const progress = status.job.id + "/" + status.job.done;
-        if (progress !== lastProgress && status.job.done) invalidate();
-        lastProgress = progress;
-      }
-      return status;
+      return genreScanRequest(db, input);
     }
     requireValid(
       [

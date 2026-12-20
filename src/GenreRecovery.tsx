@@ -1,31 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { count } from "./format";
+import { scanDelay } from "./playback";
+import { useScanStatus, type AdminRequest } from "./useScanStatus";
+import type { Snapshot } from "./events";
+export type { AdminRequest } from "./useScanStatus";
 
-export type AdminRequest = <T>(
-  body: object,
-  signal?: AbortSignal,
-) => Promise<T>;
-type Mode = "unknown" | "all";
-type Scan = {
-  mode: Mode;
-  source: "nightly" | "manual";
-  state: "queued" | "running" | "paused" | "complete" | "error";
-  total: number;
-  done: number;
-  tagged: number;
-  empty: number;
-  failed: number;
-  finishedAt: number | null;
-};
-type Status = {
-  enabled: boolean;
-  reason?: string;
-  nightlyStart: string | null;
-  timeZone: string;
-  connected: boolean;
-  playing: boolean;
-  job: Scan | null;
-};
+type Status = Snapshot["genres"];
+type Scan = NonNullable<Status["job"]>;
 const number = (n: number) => n.toLocaleString("en-GB");
 
 function description(job: Scan, status: Status) {
@@ -44,11 +25,11 @@ function description(job: Scan, status: Status) {
       })
     );
   }
-  if (!status.connected) return "Waiting for Roon to reconnect";
-  if (status.playing) return "Paused for playback";
+  const reason = scanDelay(status);
+  if (reason) return reason;
   if (job.state === "paused" && job.source === "nightly")
-    return "Paused until Roon is quiet during a nightly check";
-  if (job.state === "paused") return "Waiting for playback to settle";
+    return "Waiting for a turn during the nightly check";
+  if (job.state === "paused") return "Waiting to resume";
   return job.state === "queued" ? "Queued" : "Scanning";
 }
 
@@ -61,72 +42,12 @@ export default function GenreRecovery({
   visibleAlbums: string[];
   dirty: boolean;
 }) {
-  const [status, setStatus] = useState<Status>();
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  const pending = useRef<{ ctrl: AbortController; mode?: Mode }>(null);
+  const { status, error, sending, send } = useScanStatus("genres", request);
   const dialog = useRef<HTMLDialogElement>(null);
   const job = status?.job;
   const active = job && job.state !== "complete" && job.state !== "error";
   const interruptedNight = job?.source === "nightly" && job.state === "paused";
   const disabled = (active && !interruptedNight) || sending || !!error;
-
-  const update = useCallback(
-    async (mode?: Mode, visibleAlbums?: string[]) => {
-      // A scan supersedes a status read. Polling can never replay a scan.
-      if (!mode && document.visibilityState !== "visible") return;
-      if (pending.current && (!mode || pending.current.mode)) return;
-      pending.current?.ctrl.abort();
-      const ctrl = new AbortController();
-      pending.current = { ctrl, mode };
-      if (mode) setSending(true);
-      try {
-        const current = await request<Status>(
-          mode
-            ? {
-                action: "genreScan",
-                mode,
-                visibleAlbums,
-                ...(mode === "all" && { confirmAll: true }),
-              }
-            : { action: "genreStatus" },
-          AbortSignal.any([ctrl.signal, AbortSignal.timeout(15000)]),
-        );
-        if (ctrl.signal.aborted) return;
-        setStatus(current);
-        setError("");
-      } catch {
-        if (!ctrl.signal.aborted)
-          setError(
-            mode
-              ? "Couldn’t confirm whether the scan was queued. Check its status before trying again."
-              : "Couldn’t load genre scan status.",
-          );
-      } finally {
-        if (!ctrl.signal.aborted) {
-          pending.current = null;
-          if (mode) setSending(false);
-        }
-      }
-    },
-    [request],
-  );
-
-  useEffect(() => {
-    const refresh = () => void update();
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      document.removeEventListener("visibilitychange", refresh);
-      pending.current?.ctrl.abort();
-      pending.current = null;
-    };
-  }, [update]);
-  useEffect(() => {
-    if (!status?.enabled) return;
-    const id = window.setInterval(() => void update(), active ? 5000 : 60000);
-    return () => window.clearInterval(id);
-  }, [active, status?.enabled, update]);
 
   if (status && !status.enabled)
     return (
@@ -160,7 +81,7 @@ export default function GenreRecovery({
             <button
               className="wa-primary"
               disabled={disabled}
-              onClick={() => void update("unknown", visibleAlbums)}
+              onClick={() => void send("unknown", visibleAlbums)}
             >
               Retry missing genres
             </button>
@@ -177,7 +98,7 @@ export default function GenreRecovery({
       {error ? (
         <div className="wa-row">
           <span role="alert">{error}</span>
-          <button className="wa-btn" onClick={() => void update()}>
+          <button className="wa-btn" onClick={() => void send()}>
             Check status
           </button>
         </div>
@@ -269,7 +190,7 @@ export default function GenreRecovery({
             disabled={disabled}
             onClick={() => {
               dialog.current?.close();
-              void update("all", visibleAlbums);
+              void send("all", visibleAlbums);
             }}
           >
             Confirm rescan

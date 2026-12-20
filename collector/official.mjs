@@ -58,9 +58,75 @@ export async function inspectBrowse(service, check = () => {}) {
     };
   return { supported: true, history, base, usable };
 }
+// The SDK reports an error without its close callback if the TCP connection
+// fails before opening. Always release discovery's slot or schedule one retry.
+export function readOnlyConnection(connect, opts, status, subscribed) {
+  let closed = false,
+    deadline;
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(deadline);
+    opts.onclose?.();
+  };
+  function abort() {
+    if (closed) return;
+    try {
+      channel.transport.close();
+    } finally {
+      finish();
+    }
+  }
+  const channel = connect({
+    ...opts,
+    onclose: finish,
+    onerror: (moo) => {
+      if (closed) return;
+      // SDK cleanup calls pending subscription callbacks synchronously.
+      // Let that complete before closing the transport ourselves.
+      queueMicrotask(abort);
+      opts.onerror?.(moo);
+    },
+  });
+  const send = channel.send_request.bind(channel);
+  deadline = setTimeout(abort, 15000);
+  channel.send_request = (name, ...args) => {
+    if (!allowedRequest(name))
+      throw Error("Read-only Roon request denied: " + name);
+    if (name.endsWith("/register")) {
+      // Server reached. First-time authorization can take as long as needed.
+      clearTimeout(deadline);
+      status(
+        "Roon Server reached. Enable Roon Wrapped in Settings → Extensions.",
+      );
+    }
+    if (name.endsWith("/subscribe_zones")) {
+      clearTimeout(deadline);
+      deadline = setTimeout(abort, 15000);
+      const receive = args.pop();
+      args.push((message, body) => {
+        if (closed) return;
+        if (message?.name === "Subscribed") {
+          clearTimeout(deadline);
+          subscribed?.();
+        } else if (message?.name !== "Changed") queueMicrotask(abort);
+        receive(message, body);
+      });
+    }
+    return send(name, ...args);
+  };
+  return channel;
+}
+
 export function official({ stateDir, status, connected, disconnected }) {
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const file = path.join(stateDir, "extension.json");
+  let active;
+  function lost(core) {
+    if (!active || (core && active !== core)) return;
+    active = null;
+    disconnected();
+  }
   const sdk = new Roon({
     extension_id: process.env.ROON_EXTENSION_ID || "org.roon-wrapped.dashboard",
     display_name: "Roon Wrapped",
@@ -74,8 +140,11 @@ export function official({ stateDir, status, connected, disconnected }) {
       fs.writeFileSync(file + ".new", JSON.stringify(state), { mode: 0o600 });
       fs.renameSync(file + ".new", file);
     },
-    core_paired: (core) => connected(core),
-    core_unpaired: () => disconnected(),
+    core_paired: (core) => {
+      active = core;
+      connected(core);
+    },
+    core_unpaired: lost,
   });
   sdk.init_services({
     required_services: [Browse, Transport, Images],
@@ -83,28 +152,21 @@ export function official({ stateDir, status, connected, disconnected }) {
   });
   // Wrap each connection before the socket opens, including discovery and reconnects.
   const connect = sdk.ws_connect.bind(sdk);
-  sdk.ws_connect = (opts) => {
-    const channel = connect(opts),
-      send = channel.send_request.bind(channel);
-    channel.send_request = (name, ...args) => {
-      if (!allowedRequest(name))
-        throw Error("Read-only Roon request denied: " + name);
-      if (name.endsWith("/register"))
-        status(
-          "Roon Server reached. Enable Roon Wrapped in Settings → Extensions.",
-        );
-      return send(name, ...args);
-    };
-    return channel;
-  };
+  // TCP success alone does not mean the zone subscription recovered.
+  let retryMs = 5000;
+  sdk.ws_connect = (opts) =>
+    readOnlyConnection(connect, opts, status, () => {
+      retryMs = 5000;
+    });
   if (process.env.ROON_HOST) {
     const dial = () =>
       sdk.ws_connect({
         host: process.env.ROON_HOST,
         port: Number(process.env.ROON_PORT || 9330),
         onclose: () => {
-          disconnected();
-          setTimeout(dial, 10000);
+          lost();
+          setTimeout(dial, retryMs);
+          retryMs = Math.min(60000, retryMs * 2);
         },
       });
     dial();

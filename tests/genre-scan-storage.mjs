@@ -158,9 +158,19 @@ export async function checkScans({
   );
   job = (await status()).job;
   assert.deepEqual([job.state, job.done, job.total], ["paused", 1, 2]);
+  const queue = await getMeta("genreQueue");
+  assert.deepEqual(queue.items, [key(5), key(7)]);
+  assert.equal(queue.offset, 0);
+  assert.ok(!("items" in job));
   await scan("all", { confirmAll: true }, 409);
   await schema();
+  await putMeta("syncState", {
+    ...(await getMeta("syncState")),
+    seenAt: Date.now(),
+  });
   await recoverGenres(manual, answer({ 7: ["Classical"] }));
+  // Restarting and updating the heartbeat must reuse the original queue.
+  assert.deepEqual(await getMeta("genreQueue"), queue);
   job = (await status()).job;
   assert.deepEqual(
     [job.state, job.done, job.total, job.tagged],
@@ -188,6 +198,7 @@ export async function checkScans({
   );
   await pauseInterruptedScan();
   assert.equal((await status()).job.state, "paused");
+  const partial = await getMeta("genreQueue");
   await recoverGenres(
     rescan,
     answer({
@@ -200,6 +211,7 @@ export async function checkScans({
     }),
   );
   job = (await status()).job;
+  assert.deepEqual(await getMeta("genreQueue"), partial);
   assert.deepEqual(
     [job.done, job.total, job.empty, job.failed, job.tagged],
     [7, 7, 3, 2, 2],

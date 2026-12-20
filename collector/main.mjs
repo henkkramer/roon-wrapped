@@ -3,9 +3,9 @@ import { pool, schema, saveBatch, getMeta, putMeta } from "../server/db.mjs";
 import { official, inspectBrowse } from "./official.mjs";
 import { syncLoom, checkSync } from "./import.mjs";
 import { managedHistory } from "./managed.mjs";
-import { observer } from "./observe.mjs";
+import { observations } from "./observe.mjs";
 import { digest } from "./loom.mjs";
-import { collectorSettings, scheduleReads } from "./schedule.mjs";
+import { collectorSettings, readAlarm, scheduleReads } from "./schedule.mjs";
 import { enrich, cacheArt } from "./enrich.mjs";
 import { pauseInterruptedArtwork, recoverArtwork } from "./artwork.mjs";
 import { activeArtwork } from "../server/artwork.mjs";
@@ -25,14 +25,17 @@ await pauseInterruptedArtwork();
 let core = null,
   subscribed = false,
   generation = 0;
-const seen = observer(),
-  zones = new Map();
-let writes = Promise.resolve();
+const zones = new Map();
+const seen = observations(
+  (await getMeta("coverage")) || [],
+  (updates) => saveBatch("segments", updates),
+  (coverage) => putMeta("coverage", coverage),
+);
+const observationError = (e) => console.error("Observation store:", e.message);
 const setStatus = (msg) => {
   console.log(msg);
   return putMeta("official", msg).catch((e) => console.error(e.message));
 };
-let coverage = (await getMeta("coverage")) || [];
 const reads = scheduleReads(settings, {
   initial: await getMeta("syncState"),
   save: (snapshot) => putMeta("syncState", snapshot),
@@ -49,12 +52,16 @@ const reads = scheduleReads(settings, {
       service: core?.services.RoonApiImage,
     }),
 });
+const alarm = readAlarm(reads, (e) => console.error("Sync:", e.message));
 
 // Keep the database listener responsive while a reader is between pages
 // or profiles. A close notification must be able to interrupt the active job.
 let readingViews = false,
-  queued = false;
-async function pollDemand() {
+  queued = false,
+  retry,
+  retryMs = 1000;
+async function refreshDemand() {
+  clearTimeout(retry);
   queued = true;
   if (readingViews) return;
   readingViews = true;
@@ -72,11 +79,18 @@ async function pollDemand() {
       reads.setArtworkScan(
         artJob?.source === "manual" && activeArtwork(artJob) ? artJob.id : null,
       );
-      void reads.tick().catch((e) => console.error("Sync:", e.message));
+      retryMs = 1000;
+      void alarm.run();
     } while (queued);
   } catch (e) {
     reads.setViews({});
+    reads.setManualScan(null);
+    reads.setArtworkScan(null);
+    alarm.arm();
     console.error("Dashboard status:", e.message);
+    // Recover a failed snapshot even if no further notifications arrive.
+    retry = setTimeout(refreshDemand, retryMs);
+    retryMs = Math.min(60000, retryMs * 2);
   } finally {
     readingViews = false;
   }
@@ -85,24 +99,28 @@ lock.on("error", () => {
   console.error("Lost collector database lock");
   process.exit(1);
 });
-lock.on("notification", () => void pollDemand());
-await lock.query("LISTEN wrapped_sync");
+lock.on("notification", ({ channel, payload }) => {
+  if (channel === "wrapped_sync") return void refreshDemand();
+  if (channel === "wrapped_lease") {
+    try {
+      reads.renewViews(JSON.parse(payload));
+      alarm.arm();
+    } catch (e) {
+      console.error("Dashboard lease:", e.message);
+    }
+  }
+});
+await lock.query("LISTEN wrapped_sync; LISTEN wrapped_lease");
 
-function persist() {
-  reads.observe([...zones.values()].some((z) => z.state === "playing"));
-  const value = seen.update(zones);
-  writes = writes
-    .then(async () => {
-      if (value.updates.length) await saveBatch("segments", value.updates);
-      if (value.coverage) {
-        const last = coverage.at(-1);
-        if (last && last.end === value.coverage.start)
-          last.end = value.coverage.end;
-        else coverage.push(value.coverage);
-        await putMeta("coverage", coverage);
-      }
-    })
-    .catch((e) => console.error("Observation store:", e.message));
+function persist(checkpoint = false) {
+  const changed = reads.observe(
+    [...zones.values()].some((z) => z.state === "playing"),
+  );
+  if (changed) {
+    changed.catch((e) => console.error("Playback status:", e.message));
+    alarm.arm();
+  }
+  seen.sample(zones, checkpoint)?.catch(observationError);
 }
 async function updateHistory(options) {
   const check = () => checkSync(options.shouldYield);
@@ -235,10 +253,12 @@ async function updateHistory(options) {
 }
 function resetSubscription() {
   subscribed = false;
-  reads.disconnect();
-  seen.reset();
+  reads
+    .disconnect()
+    .catch((e) => console.error("Connection status:", e.message));
+  alarm.arm();
+  seen.reset()?.catch(observationError);
   zones.clear();
-  void pollDemand();
 }
 function start(c) {
   core = c;
@@ -268,7 +288,7 @@ function start(c) {
       return;
     }
     persist();
-    if (kind === "Subscribed") void pollDemand();
+    if (kind === "Subscribed") void refreshDemand();
   });
 }
 await setStatus("Waiting for Roon extension authorization.");
@@ -289,9 +309,12 @@ console.log(
       ? "Nightly reconciliation enabled."
       : "Nightly reconciliation disabled."),
 );
-// Sample the subscribed state locally. No zone polling requests go to Roon.
+// One local clock maintains the 20s evidence limit and 35s health lease.
+// Neither the Roon transport nor dashboard demand is queried by this timer.
 setInterval(() => {
-  if (subscribed) persist();
+  if (subscribed) persist(true);
+  void reads
+    .heartbeat()
+    .catch((e) => console.error("Collector health:", e.message));
 }, 10000);
-setInterval(() => void pollDemand(), 5000);
-await pollDemand();
+await refreshDemand();

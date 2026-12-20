@@ -1,3 +1,4 @@
+import { pushEvent, stubEvents } from "./browser-events.mjs";
 import assert from "node:assert/strict";
 import {
   applyCorrections,
@@ -332,6 +333,7 @@ async function testGenreRecovery(page, url, button, fits) {
     } else return route.fallback();
     await route.fulfill({ json: status });
   };
+  const stream = await stubEvents(page, { genres: status });
   await page.route("**/api/admin", recovery);
   await page.clock.install();
   await page.goto(url);
@@ -371,22 +373,33 @@ async function testGenreRecovery(page, url, button, fits) {
       document.dispatchEvent(new Event("visibilitychange"));
     }, value);
   await visible("hidden");
+  assert.equal(await page.evaluate(() => window.stream), null);
   const previous = reads;
   await page.clock.fastForward(65000);
   assert.equal(reads, previous);
   status.job.state = "paused";
   status.playing = true;
+  await pushEvent(page, { genres: status });
   await visible("visible");
   await page.getByText(/Paused for playback/).waitFor();
   assert.ok(await retry.isDisabled());
   status.playing = false;
+  status.quietSeconds = 95;
+  await pushEvent(page, { genres: status });
+  await page.getByText(/Playback stopped.*1m 35s/).waitFor();
+  await page.clock.fastForward(2200);
+  await page.getByText(/Playback stopped.*1m 33s/).waitFor();
+  assert.equal(await page.getByText(/Paused for playback/).count(), 0);
+  status.quietSeconds = 0;
   Object.assign(status.job, {
     state: "complete",
     done: 5,
     tagged: 5,
     finishedAt: Date.now(),
   });
-  await page.clock.fastForward(6000);
+  await pushEvent(page, { genres: status });
+  await page.clock.fastForward(65000);
+  assert.equal(reads, 0);
   await button("Reload album list").waitFor();
   assert.equal(await genre.inputValue(), "Pop");
   await rescan.tap();
@@ -399,5 +412,6 @@ async function testGenreRecovery(page, url, button, fits) {
     confirmAll: true,
     visibleAlbums: ["core/20"],
   });
+  await stream.dispose();
   await page.unroute("**/api/admin", recovery);
 }

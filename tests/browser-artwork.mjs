@@ -1,3 +1,4 @@
+import { pushEvent, stubEvents } from "./browser-events.mjs";
 import assert from "node:assert/strict";
 
 export async function testArtwork(browser, local) {
@@ -71,31 +72,38 @@ export async function testArtwork(browser, local) {
     await page.getByText("Change undone.", { exact: true }).waitFor();
 
     // Exercise both request paths without ever opening a collector.
+    await page.clock.install();
+    const playback = { playing: false, quietSeconds: 0 };
+    let active = false;
     const queued = [];
+    const status = () => ({
+      enabled: true,
+      connected: true,
+      ...playback,
+      nightlyStart: "03:00",
+      timeZone: "Europe/Berlin",
+      job: active
+        ? {
+            state: "queued",
+            source: "manual",
+            done: 0,
+            total: 2,
+            saved: 0,
+            missing: 0,
+          }
+        : null,
+    });
+    await stubEvents(page, { artwork: status() });
+    let reads = 0;
     await page.route("**/api/admin", async (route) => {
       const body = route.request().postDataJSON();
       if (!["artStatus", "artScan"].includes(body.action))
         return route.continue();
-      if (body.action === "artScan") queued.push(body);
-      await route.fulfill({
-        json: {
-          enabled: true,
-          connected: true,
-          nightlyStart: "03:00",
-          timeZone: "Europe/Berlin",
-          job:
-            body.action === "artScan"
-              ? {
-                  state: "queued",
-                  source: "manual",
-                  done: 0,
-                  total: 2,
-                  saved: 0,
-                  missing: 0,
-                }
-              : null,
-        },
-      });
+      if (body.action === "artScan") {
+        queued.push(body);
+        active = true;
+      } else reads++;
+      await route.fulfill({ json: status() });
     });
     await page.goto(panel);
     await button("Rescan all covers").click();
@@ -107,6 +115,20 @@ export async function testArtwork(browser, local) {
     await page.getByText(/Scan queued/).waitFor();
     await fits();
     assert.ok(await button("Rescan all covers").isDisabled());
+    playback.playing = true;
+    await pushEvent(page, { artwork: status() });
+    await page.getByText("Paused for playback").waitFor();
+    playback.playing = false;
+    playback.quietSeconds = 90;
+    await pushEvent(page, { artwork: status() });
+    await page.getByText(/Playback stopped.*1m 30s/).waitFor();
+    await page.clock.fastForward(65000);
+    await page.getByText(/Playback stopped.*25s/).waitFor();
+    assert.equal(reads, 0);
+    await fits();
+    assert.equal(queued.length, 1);
+    active = false;
+    playback.quietSeconds = 0;
     await page.reload();
     await button("Rescan all covers").click();
     await button("Confirm cover rescan").click();

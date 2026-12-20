@@ -48,18 +48,8 @@ export async function genreScanRequest(db, input) {
         ).rows.map(({ key, body }) => [key, body]),
       )
     : {};
-  const schedule = meta.syncState?.genreSchedule;
-  const reason = !db
-    ? "Genre scans need a connected Roon installation. This demo uses sample data."
-    : (meta.historyProvider ?? "Loom") !== "Loom"
-      ? "Genre scans need album identifiers from Loom history."
-      : !schedule
-        ? "Waiting for the updated collector to report its genre schedule."
-        : !schedule.enabled
-          ? "Genre scans are disabled. Check the collector’s metadata setting and Loom reader."
-          : null;
-  let job = meta.genreJob;
   if (input.action === "genreScan") {
+    const { reason } = genreStatus(meta, !!db);
     if (reason) throw new SubmissionError(409, reason);
     const { mode, visibleAlbums = [] } = input;
     if (
@@ -75,7 +65,7 @@ export async function genreScanRequest(db, input) {
       );
     // Hints only affect ordering. The collector builds the eligible list
     // itself from the corrected play history of the paired Roon Server.
-    job = await queueScan(db, {
+    const job = await queueScan(db, {
       mode,
       visibleAlbums: visibleAlbums.filter((id) =>
         /^[^/]{1,128}\/[1-9]\d{0,31}$/.test(id),
@@ -83,14 +73,31 @@ export async function genreScanRequest(db, input) {
     });
     if (!job)
       throw new SubmissionError(409, "A genre scan is already in progress.");
+    meta.genreJob = job;
   }
-  const { connected } = syncStatus(meta.syncState);
+  return genreStatus(meta, !!db);
+}
+
+export function genreStatus(meta, live) {
+  const schedule = meta.syncState?.genreSchedule;
+  const reason = !live
+    ? "Genre scans need a connected Roon installation. This demo uses sample data."
+    : (meta.historyProvider ?? "Loom") !== "Loom"
+      ? "Genre scans need album identifiers from Loom history."
+      : !schedule
+        ? "Waiting for the updated collector to report its genre schedule."
+        : !schedule.enabled
+          ? "Genre scans are disabled. Check the collector’s metadata setting and Loom reader."
+          : null;
+  const job = meta.genreJob;
+  const { connected, playing, quietSeconds } = syncStatus(meta.syncState);
   const { visibleAlbums, date, ...progress } = job ?? {};
   return {
     enabled: !reason,
     reason: reason ?? undefined,
     connected,
-    playing: connected && !!schedule?.playing,
+    playing,
+    quietSeconds,
     nightlyStart: schedule?.start ?? null,
     timeZone,
     job: job ? progress : null,

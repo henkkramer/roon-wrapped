@@ -54,6 +54,8 @@ try {
       await delay(100);
     }
   }
+  const { checkLive } = await import("./live-storage.mjs");
+  await checkLive(db.pool, dir, container);
   await verify(db);
   await checkHistory(db.pool);
   await verifyGenreChecks(db);

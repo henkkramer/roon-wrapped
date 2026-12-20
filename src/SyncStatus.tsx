@@ -1,22 +1,20 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Filters, Rank } from "./model";
 import { timeZone } from "./timezone";
+import { elapsed } from "./format";
+import { subscribe, type Sync } from "./events";
+import { useCountdown } from "./playback";
 
 const labels = {
   idle: "Roon Server",
   waiting: "Sync queued",
   syncing: "Syncing…",
   playing: "Paused for playback",
+  cooldown: "Playback stopped",
   stale: "Status overdue",
   offline: "Roon disconnected",
   error: "Sync unavailable",
   maintenance: "Maintenance",
-};
-type Status = {
-  state: keyof typeof labels;
-  connected: boolean;
-  lastSyncedAt: number | null;
-  updatedAt: number | null;
 };
 type Action = "open" | "heartbeat" | "refresh" | "close";
 
@@ -47,7 +45,7 @@ function visibleAlbums() {
 
 // Failed images are hidden inside their placeholder sleeves. Only request
 // covers from the current viewport, including those visible placeholders.
-function covers(retryAt?: number) {
+function covers(retryAt?: string) {
   const keys = new Set<string>();
   for (const img of document.querySelectorAll<HTMLImageElement>(
     'img[src^="/api/art/"]',
@@ -68,7 +66,7 @@ function covers(retryAt?: number) {
     keys.add(key);
     if (retryAt && img.hidden) {
       img.hidden = false;
-      img.src = path + "?v=" + retryAt;
+      img.src = path + "?v=" + encodeURIComponent(retryAt);
     }
     if (keys.size === 32) break;
   }
@@ -78,16 +76,22 @@ function covers(retryAt?: number) {
 export function SyncStatus({
   filters,
   rank,
+  revision,
   reload,
 }: {
   filters: Filters;
   rank: Rank;
-  reload: RefObject<() => void>;
+  revision: string | null;
+  reload: RefObject<(revision: string) => void>;
 }) {
-  const [status, setStatus] = useState<Status>();
+  const [snapshot, setSnapshot] = useState<Sync>();
+  const status = useCountdown(snapshot);
   const [refreshing, setRefreshing] = useState(false);
+  const [online, setOnline] = useState(false);
   const send = useRef<(action: Action) => void>(null);
   const need = useRef(demand(filters, rank));
+  // A change can land between the initial report and the first snapshot.
+  const seen = useRef(revision);
 
   useEffect(() => {
     need.current = demand(filters, rank);
@@ -99,107 +103,130 @@ export function SyncStatus({
       v.toString(16).padStart(2, "0"),
     ).join("");
     let seq = 0,
+      received = 0,
       active = false;
-    let updatedAt: number | null | undefined;
-    let heartbeat: number, fallback: number;
-
-    async function post(action: Action) {
+    let firstSnapshot = true;
+    let previous = "";
+    let timer: number;
+    function unavailable() {
+      setSnapshot((old) => ({
+        state: "error",
+        connected: false,
+        playing: false,
+        quietSeconds: 0,
+        lastSyncedAt: old?.lastSyncedAt ?? null,
+        updatedAt: old?.updatedAt ?? null,
+      }));
+    }
+    async function request(action: Action) {
       const closing = action === "close";
       if (!closing && (!active || document.visibilityState !== "visible"))
         return;
+      const hints = {
+        need: need.current,
+        artwork: closing ? [] : covers(),
+        visibleAlbums: closing ? [] : visibleAlbums(),
+      };
+      // The existing heartbeat action now only describes changed demand.
+      const key = JSON.stringify(hints);
+      if (action === "heartbeat" && key === previous) return;
+      previous = key;
       const sent = ++seq;
+      const before = received;
       if (action === "refresh") setRefreshing(true);
       try {
         const res = await fetch("/api/sync", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Wrapped": "1" },
-          body: JSON.stringify({
-            id,
-            seq: sent,
-            action,
-            need: need.current,
-            artwork: closing ? [] : covers(),
-            visibleAlbums: closing ? [] : visibleAlbums(),
-          }),
+          body: JSON.stringify({ id, seq: sent, action, ...hints }),
           keepalive: closing,
           signal: closing ? undefined : AbortSignal.timeout(8000),
         });
         if (closing) return;
         if (!res.ok) throw Error();
-        const next: Status = await res.json();
-        if (sent !== seq) return;
-        // The collector may not have received this new request yet.
-        setStatus(
-          action === "refresh" &&
-            next.state === "idle" &&
-            updatedAt === next.updatedAt
-            ? { ...next, state: "waiting" }
-            : next,
-        );
-        if (updatedAt !== undefined && next.updatedAt !== updatedAt) {
-          if (next.updatedAt) covers(next.updatedAt);
-          reload.current();
+        // An event pushed while this request was in flight is authoritative.
+        if (action === "refresh") {
+          const next: Sync = await res.json();
+          if (sent === seq && before === received)
+            setSnapshot(
+              next.state === "idle" ? { ...next, state: "waiting" } : next,
+            );
         }
-        updatedAt = next.updatedAt;
       } catch {
-        if (!closing && sent === seq)
-          setStatus((old) => ({
-            state: "error",
-            connected: false,
-            lastSyncedAt: old?.lastSyncedAt ?? null,
-            updatedAt: old?.updatedAt ?? null,
-          }));
+        if (!closing && sent === seq) {
+          previous = "";
+          if (before === received) unavailable();
+        }
       } finally {
-        if (!closing && sent === seq) setRefreshing(false);
+        if (action === "refresh") setRefreshing(false);
       }
     }
-
-    function close() {
+    function viewport() {
       if (!active) return;
-      active = false;
-      clearInterval(heartbeat);
-      clearInterval(fallback);
-      void post("close");
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void request("heartbeat"), 200);
     }
-    function visibility() {
-      if (document.visibilityState !== "visible") return close();
-      if (active) return;
-      active = true;
-      if (seq) reload.current();
-      void post("open");
-      heartbeat = window.setInterval(() => post("heartbeat"), 10000);
-      // Transport observations and household edits can arrive between syncs.
-      fallback = window.setInterval(() => reload.current(), 60000);
-    }
-    send.current = post;
-    visibility();
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pageshow", visibility);
-    window.addEventListener("pagehide", close);
+    send.current = request;
+    const stop = subscribe({
+      id,
+      unavailable,
+      open() {
+        firstSnapshot = true;
+        setOnline(true);
+        active = true;
+        void request("open");
+      },
+      close() {
+        setOnline(false);
+        window.clearTimeout(timer);
+        if (active) void request("close");
+        active = false;
+      },
+      receive({ sync, revision }) {
+        received++;
+        if (sync) setSnapshot(sync);
+        const changed = seen.current !== null && seen.current !== revision;
+        if (changed) covers(revision);
+        // Reconcile against the actual loaded report on reconnect, in case
+        // a fetch was interrupted when this phone lost its connection.
+        if (firstSnapshot || changed) reload.current(revision);
+        firstSnapshot = false;
+        seen.current = revision;
+      },
+    });
+    window.addEventListener("scroll", viewport, { passive: true });
+    window.addEventListener("resize", viewport);
     return () => {
-      close();
+      stop();
       send.current = null;
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pageshow", visibility);
-      window.removeEventListener("pagehide", close);
+      window.removeEventListener("scroll", viewport);
+      window.removeEventListener("resize", viewport);
     };
   }, [reload]);
 
-  const state = status?.state;
+  const state =
+    status?.state === "cooldown" && !status.quietSeconds
+      ? "waiting"
+      : status?.state;
   const explanation = {
     idle: "History refreshes when this tab is visible and new data is available.",
     playing:
-      "History refresh waits for two quiet minutes after playback. Keep this tab visible for the next check.",
+      "Music is playing in a Roon zone. Sync waits for two quiet minutes after playback stops.",
+    cooldown:
+      "Sync waits for two quiet minutes after playback stops. " +
+      (status?.quietSeconds
+        ? elapsed(status.quietSeconds) + " remaining."
+        : ""),
     waiting:
-      "Your request is queued. Leave this tab visible to refresh after playback.",
+      "Your request is queued. Leave this tab visible for the next check.",
     stale:
       "Wrapped hasn’t heard from its collector recently. You can still browse saved plays. Check the collector before restarting Roon.",
     offline:
-      "The collector reports a lost connection to Roon. Check the server address and extension access.",
+      "The collector is trying to reconnect. If Roon stays offline, check the server address and extension access.",
     error:
       "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
     maintenance:
-      "Wrapped is checking history or missing genres in the nightly window.",
+      "Wrapped is checking history, genres or covers in the nightly window.",
     syncing:
       "Wrapped is checking history or album details. You can browse while it updates.",
   };
@@ -247,8 +274,17 @@ export function SyncStatus({
       <button
         type="button"
         aria-label="Refresh"
-        title="Refresh listening history"
-        disabled={refreshing || state === "syncing" || state === "maintenance"}
+        title={
+          online
+            ? "Refresh listening history"
+            : "Waiting for Wrapped to reconnect"
+        }
+        disabled={
+          !online ||
+          refreshing ||
+          state === "syncing" ||
+          state === "maintenance"
+        }
         onClick={() => send.current?.("refresh")}
       >
         <svg
