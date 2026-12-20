@@ -1,4 +1,5 @@
 import {
+  addedTrack,
   credit,
   liveEvidence,
   reviewTracks,
@@ -42,15 +43,16 @@ function ordered(source, main) {
   return ids;
 }
 
-function targets(group, heard, editions) {
+function targets(group, heard, editions, additions) {
   const { items, complete } = reviewTracks(
     editions.get(group.target),
     heard,
     group,
     editions,
+    additions,
   );
   // A fallback is useful for review, never for automatic recording links.
-  const native = items.filter((t) => !t.otherAlbum && !t.partial);
+  const native = items.filter((t) => !t.otherAlbum && !t.partial && !t.added);
   return {
     verified: complete,
     items,
@@ -114,6 +116,7 @@ function linkCompanions(links) {
     if (
       dest.items.some(
         (t) =>
+          !t.added &&
           !t.otherAlbum &&
           !t.partial &&
           t.concert === song.concert &&
@@ -190,10 +193,25 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
   }
   const main = new Map(),
     orders = new Map();
-  for (const [id, g] of mains) main.set(id, targets(g, heard.get(id), byId));
+  const decisions = decisionsFor(changes, sources);
+  const additions = new Map();
+  for (const member of sources.values()) {
+    const { source, target, row, assignment, song } = member;
+    if (row.reviewed && !assignment) continue;
+    const choice = decisions.get(decisionKey(member));
+    if (!choice?.addToAlbum) continue;
+    if (!additions.has(target)) additions.set(target, new Map());
+    additions.get(target).set(source, {
+      ...song,
+      trackId: song.trackId || "wrapped:" + source,
+      concert: choice.concert,
+      added: true,
+    });
+  }
+  for (const [id, g] of mains)
+    main.set(id, targets(g, heard.get(id), byId, additions.get(id)));
   for (const [id, g] of albums)
     orders.set(id, ordered(byId.get(id), byId.get(g.target)));
-  const decisions = decisionsFor(changes, sources);
   const signature = ({ id, song }) =>
     JSON.stringify([id, song.credit, song.concert, song.base]);
   const names = Map.groupBy(
@@ -220,6 +238,7 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
       assignment &&
       id === target &&
       dest.verified &&
+      !dest.byId.get(song.trackId)?.added &&
       compatibleTrack(song, dest.byId.get(song.trackId));
     const unmatchedEdition = !sameTrack;
     const exact = dest.byId.get(orders.get(id)?.get(row.trackId));
@@ -237,7 +256,14 @@ export function linkGroupedSongs(rows, albums, editions = [], changes = []) {
     // Reopen review when a refreshed tracklist contradicts it.
     const conflict = choice?.sameTrack && dest.verified && !sameTrack;
     if (choice && !changedPerformance && !conflict) {
-      if (choice.sameTrack)
+      if (choice.addToAlbum)
+        links.set(source, {
+          [addedTrack]: additions.get(target).get(source),
+          unmatchedEdition: true,
+          approvedMatch: true,
+          reviewed: true,
+        });
+      else if (choice.sameTrack)
         links.set(source, {
           unmatchedEdition,
           reviewed: true,
@@ -341,15 +367,18 @@ function candidates({ song, dest, assignment, id, target }) {
     if (score < 60) continue;
     const { trackId, track, artist, disc, number } = item;
     const pick = { trackId, track, artist, disc, number, score };
-    if (item.otherAlbum || item.partial) {
+    if (item.otherAlbum || item.partial || item.added) {
       if (item.trackId === song.trackId && !compatibleTrack(song, item))
         continue;
-      const reason = item.otherAlbum
-        ? "This track comes from another grouped edition. The full main tracklist is unavailable."
-        : "This track appears on a partial list from Roon.";
+      const reason = item.added
+        ? "A listener added this track in Wrapped."
+        : item.otherAlbum
+          ? "This track comes from another grouped edition. The full main tracklist is unavailable."
+          : "This track appears on a partial list from Roon.";
       picks.push({
         ...pick,
         reason,
+        ...(item.added && { added: true }),
         otherAlbum: item.otherAlbum,
         partial: item.partial,
       });
@@ -463,6 +492,7 @@ export function matchTracks(data, { source }) {
         disc,
         number,
         concert,
+        added,
         otherAlbum,
         partial,
       }) => ({
@@ -473,6 +503,7 @@ export function matchTracks(data, { source }) {
         number,
         otherAlbum,
         partial,
+        ...(added && { added: true }),
         performanceMismatch: concert !== request.song.concert,
       }),
     ),
@@ -494,6 +525,17 @@ export function matchChange(data, input) {
   const saved = decisions.map((d) => {
     const song = suggestions.get(d?.source);
     const suggested = song?.candidates.find((t) => t.trackId === d.trackId);
+    if (
+      d?.addToAlbum !== undefined &&
+      (d.addToAlbum !== true ||
+        d.trackId !== null ||
+        d.manual !== undefined ||
+        d.allowPerformanceChange !== undefined)
+    )
+      throw new SubmissionError(
+        400,
+        "Add the song or choose an existing track.",
+      );
     let choice = suggested;
     if (d?.manual === true) {
       const item = destinations.get(d.source)?.byId.get(d.trackId);
@@ -531,6 +573,7 @@ export function matchChange(data, input) {
       target: song.target,
       ...(song.assigned && { assignment: song[albumAssigned] }),
       ...(choice?.sameTrack && { sameTrack: true }),
+      ...(d.addToAlbum && { addToAlbum: true }),
       ...(d.manual && { manual: true }),
       ...(d.allowPerformanceChange && { allowPerformanceChange: true }),
       trackId: d.trackId,
@@ -545,13 +588,15 @@ export function matchChange(data, input) {
   const n = saved.length;
   const label =
     n === 1
-      ? (saved[0].manual
-          ? "Manually matched "
-          : saved[0].sameTrack
-            ? "Confirmed "
-            : saved[0].trackId
-              ? "Matched "
-              : "Kept separate ") +
+      ? (saved[0].addToAlbum
+          ? "Added to album · "
+          : saved[0].manual
+            ? "Manually matched "
+            : saved[0].sameTrack
+              ? "Confirmed "
+              : saved[0].trackId
+                ? "Matched "
+                : "Kept separate ") +
         saved[0].track +
         " · " +
         saved[0].album

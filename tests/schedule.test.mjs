@@ -271,6 +271,7 @@ test("daytime views request artwork and tracklists but never genre lookups", asy
         ? collectorSettings({ METADATA_INTERVAL_MINUTES: "0" })
         : defaults,
       recover: async () => assert.fail("daytime genre lookup"),
+      recoverTracklists: async () => assert.fail("daytime tracklist scan"),
     });
     f.observe(false);
     f.open();
@@ -448,7 +449,7 @@ test("a manual scan makes room for scheduled history and resumes afterwards", as
   assert.equal(f.status.lastManualScan, "all");
 });
 
-test("disabling metadata or nightly maintenance suppresses automatic genre calls", async () => {
+test("disabling metadata or nightly maintenance suppresses automatic scans", async () => {
   for (const env of [
     { METADATA_INTERVAL_MINUTES: "0" },
     { NIGHTLY_DURATION_MINUTES: "0" },
@@ -457,8 +458,12 @@ test("disabling metadata or nightly maintenance suppresses automatic genre calls
       time: night,
       settings: collectorSettings(env),
       recover: async () => assert.fail("disabled"),
+      recoverTracklists: async () => assert.fail("disabled"),
     });
-    if (env.METADATA_INTERVAL_MINUTES) f.setManualScan("disabled");
+    if (env.METADATA_INTERVAL_MINUTES) {
+      f.setManualScan("disabled");
+      f.setTrackScan("disabled");
+    }
     f.observe(false);
     await f.tick();
     await f.tick();
@@ -466,6 +471,7 @@ test("disabling metadata or nightly maintenance suppresses automatic genre calls
       f.status.genreSchedule.enabled,
       !env.METADATA_INTERVAL_MINUTES,
     );
+    assert.deepEqual(f.status.trackSchedule, f.status.genreSchedule);
     assert.deepEqual(f.calls, env.NIGHTLY_DURATION_MINUTES ? [] : ["full"]);
   }
 });
@@ -553,7 +559,7 @@ test("overnight windows and the repeated autumn hour belong to the same calendar
     );
 });
 
-test("only the full nightly import borrows its first reader for grouped main tracklists", async () => {
+test("full history imports every profile and honours playback interruptions", async () => {
   const profiles = ["a", "b"].map((id) => ({ id, name: "Family " + id }));
   const calls = [];
   let stop = false;
@@ -565,10 +571,6 @@ test("only the full nightly import borrows its first reader for grouped main tra
       calls.push(s.profileId);
       return "ok";
     },
-    refreshMains: async (reader) => {
-      calls.push("main " + reader.profileId);
-      throw Error("offline");
-    },
     shouldYield: () => stop,
   };
   await managedHistory("room", options);
@@ -578,7 +580,7 @@ test("only the full nightly import borrows its first reader for grouped main tra
     await managedHistory("room", { ...options, full: true }),
     "ok · ok",
   );
-  assert.deepEqual(calls, ["a", "main a", "b"]);
+  assert.deepEqual(calls, ["a", "b"]);
   calls.length = 0;
   await assert.rejects(
     managedHistory("room", {
@@ -592,4 +594,98 @@ test("only the full nightly import borrows its first reader for grouped main tra
     { code: "SYNC_PAUSED" },
   );
   assert.deepEqual(calls, []);
+});
+
+test("nightly tracklists share quiet time fairly with genre and artwork backlogs", async () => {
+  const date = "2026-01-04";
+  const worker =
+    (name) =>
+    async ({ date: window, manualId, shouldYield }) => {
+      assert.equal(window, date);
+      assert.equal(manualId, null);
+      assert.equal(f.status.state, "maintenance");
+      const first = !f.calls.includes(name);
+      f.calls.push(name);
+      if (first) {
+        f.advance(2 * minute - 1);
+        assert.equal(shouldYield(), false);
+        f.advance(1);
+        assert.equal(shouldYield(), true);
+      }
+      return 1;
+    };
+  const f = fixture({
+    time: night,
+    recover: worker("genres"),
+    recoverArtwork: worker("covers"),
+    recoverTracklists: worker("tracklists"),
+  });
+  await f.observe(false);
+  for (let i = 0; i < 4; i++) await f.tick();
+  assert.equal(f.status.lastTrackNight, undefined);
+  assert.deepEqual(f.status.trackSchedule, {
+    start: "03:00",
+    enabled: true,
+    playing: false,
+  });
+  for (let i = 0; i < 3; i++) await f.tick();
+  assert.deepEqual(f.calls, [
+    "full",
+    "genres",
+    "covers",
+    "tracklists",
+    "genres",
+    "covers",
+    "tracklists",
+  ]);
+  assert.equal(f.status.updatedAt, night + 6 * minute);
+  assert.equal(f.status.lastTrackNight, date);
+  const restart = fixture({
+    time: night + 10 * minute,
+    initial: f.status,
+    recoverTracklists: async () => assert.fail("already complete"),
+  });
+  await restart.observe(false);
+  await restart.tick();
+  assert.deepEqual(restart.calls, []);
+  assert.equal(restart.wakeAt(), night + 60 * minute);
+});
+
+test("manual tracklists resume after playback and back off on failure without polling", async () => {
+  const f = fixture({
+    settings: collectorSettings({ NIGHTLY_DURATION_MINUTES: "0" }),
+    recoverTracklists: async ({ date, manualId, shouldYield }) => {
+      assert.equal(date, null);
+      assert.equal(shouldYield(), false);
+      f.calls.push(manualId);
+      if (f.calls.length === 1) {
+        await f.observe(true);
+        assert.equal(shouldYield(), true);
+        throw Object.assign(Error(), { code: "SYNC_PAUSED" });
+      }
+      if (f.calls.length === 2) throw Error("offline");
+      f.advance(3 * minute);
+      assert.equal(shouldYield(), false); // No other scan needs a turn.
+      return 2;
+    },
+  });
+  f.setTrackScan("request");
+  assert.equal(f.wakeAt(), Infinity);
+  await f.observe(false);
+  await f.tick();
+  assert.equal(f.status.trackSchedule.playing, true);
+  assert.equal(f.status.lastManualTrack, undefined);
+  await f.observe(false);
+  assert.equal(f.wakeAt(), day + 2 * minute);
+  f.advance(2 * minute);
+  await assert.rejects(f.tick(), /offline/);
+  assert.equal(f.wakeAt(), day + 3 * minute);
+  f.advance(minute - 1);
+  await f.tick();
+  assert.equal(f.calls.length, 2);
+  f.advance(1);
+  await f.tick();
+  assert.equal(f.status.lastManualTrack, "request");
+  assert.equal(f.wakeAt(), Infinity);
+  assert.deepEqual(f.calls, ["request", "request", "request"]);
 });

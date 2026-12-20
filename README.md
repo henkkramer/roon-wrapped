@@ -76,6 +76,14 @@ In **Match songs**, select **Choose track** even if you see **No suggested track
 
 ![A listener reviews a live recording with a missing live label on its linked album](docs/manual-track-demo.png)
 
+### What if a bonus song is missing?
+
+In **Match songs**, select **Choose track → Add to Album**. Preview your decision and save it. The song becomes a choice for future matches, even when the album has no tracklist. Wrapped keeps the original plays and leaves the disc and track number open.
+
+![A listener adds the fictional song Paper Planets to Glass Houses in Wrapped](docs/add-to-album-demo.png)
+
+**Admin → Tracklists** shows [nightly progress and manual retries](INSTALL.md#recover-album-tracklists). Wrapped checks missing lists and revisits every edition when you create or change a group. Your additions survive rescans.
+
 ### Did a moved album leave a dozen songs to fix?
 
 Open **Admin → Review songs → Match albums**. Wrapped suggests a main edition using the artist, album name and shared song titles. Choose **Group editions**, then **Preview groups** to see how the songs line up. You can save several groups together and undo each one separately.

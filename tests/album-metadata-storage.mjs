@@ -64,6 +64,8 @@ try {
   await checkScans(db);
   const { checkArtwork } = await import("./artwork-storage.mjs");
   await checkArtwork(db);
+  const { checkTracklists } = await import("./tracklist-storage.mjs");
+  await checkTracklists(db.pool);
   console.log(
     "Album schema, isolated batches, refresh and retry checks passed",
   );
@@ -89,10 +91,9 @@ async function checkMissingMains(pool) {
       INSERT INTO album_tracklists(key,source,status,checked)
       VALUES ('core/800','Loom','unavailable',now()-interval '25 hours')
     `);
-    const nightly = () => albumWork(db, { albums: true, mainsOnly: true });
     const byDemand = () =>
       albumWork(db, { albums: true, artwork: ["visible"] });
-    assert.deepEqual(await nightly(), []);
+    assert.deepEqual(await byDemand(), [{ key: other, tracks: true }]);
     await db.query(
       "INSERT INTO wrapped_corrections(version,changes) VALUES (3,$1)",
       [
@@ -113,7 +114,6 @@ async function checkMissingMains(pool) {
       ],
     );
     const work = [{ key: main, tracks: true }];
-    assert.deepEqual(await nightly(), work);
     assert.deepEqual(
       (await byDemand()).map((w) => w.key),
       [main, other],
@@ -145,7 +145,6 @@ async function checkMissingMains(pool) {
     assert.equal(saved.verified, null);
     assert.equal(saved.tracks, null);
     assert.deepEqual(saved.details.partialTracks, bonus);
-    assert.deepEqual(await nightly(), []);
     assert.deepEqual(
       (await byDemand()).map((w) => w.key),
       [other],
@@ -159,7 +158,7 @@ async function checkMissingMains(pool) {
         [main],
       );
     await overdue();
-    assert.deepEqual(await nightly(), work);
+    assert.deepEqual((await byDemand()).slice(0, 1), work);
     await refresh({
       ...partial,
       missingTracks: false,
@@ -181,7 +180,7 @@ async function checkMissingMains(pool) {
     const after = await get();
     assert.deepEqual(after.tracks, good.tracks);
     assert.deepEqual(after.details, good.details);
-    assert.deepEqual(await nightly(), []);
+    assert.equal(after.status, "incomplete");
   } finally {
     await db.query("ROLLBACK");
     db.release();

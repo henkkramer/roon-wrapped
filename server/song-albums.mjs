@@ -67,7 +67,7 @@ function lookup(data) {
     // Use independent track credits before the display artist from play history.
     const source = list ?? album.tracks;
     for (const t of source) {
-      if (t.otherAlbum) continue;
+      if (t.otherAlbum || t.added) continue;
       const id = list ? t.trackId : t.id;
       const { base, concert } = title(fold(t.title));
       const key = name(base);

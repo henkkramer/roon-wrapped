@@ -226,7 +226,7 @@ export function SyncStatus({
     error:
       "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
     maintenance:
-      "Wrapped is checking history, genres or covers in the nightly window.",
+      "Wrapped is checking history, genres, covers or tracklists in the nightly window.",
     syncing:
       "Wrapped is checking history or album details. You can browse while it updates.",
   };

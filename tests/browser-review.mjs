@@ -330,6 +330,45 @@ export async function testReview(browser, local, year) {
     await fits();
     await undo();
 
+    // A missing bonus song can be added without choosing an unrelated
+    // recording from the destination album or changing the play count.
+    await page.goto(songs);
+    await song("Distant Stars").tap();
+    await albumSearch.fill("Late Sessions");
+    await button("Search albums").tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    assert.equal(await track.inputValue(), "");
+    await button("Preview correction").tap();
+    await button("Confirm correction").tap();
+    await button("Go to Match songs").tap();
+    const bonus = cards.filter({ hasText: "Distant Stars" });
+    await bonus.getByText("No suggested track").waitFor();
+    await button("Choose track").tap();
+    await bonus
+      .getByRole("combobox", { name: "Album track" })
+      .selectOption({ label: "Add to Album" });
+    await button("Add to Album").tap();
+    await fits();
+    await button("Preview decisions").tap();
+    assert.match(await dialog.innerText(), /Distant Stars/);
+    await fits();
+    await button("Save decisions").tap();
+    await page.getByText("Song decisions saved.").waitFor();
+    await page.reload();
+    await page.getByRole("heading", { name: "Match songs" }).waitFor();
+    assert.equal(await cards.count(), 0);
+    const added = await play("4");
+    assert.equal(added.albumId, "core/20");
+    assert.equal(added.track, "Distant Stars");
+    assert.equal((await report()).rows.length, original.length);
+    await button("Change log").tap();
+    await button("Undo latest").tap();
+    await button("Confirm undo").tap();
+    await button("Review songs").tap();
+    await button("Match songs").tap();
+    await bonus.getByText("No suggested track").waitFor();
+    await undo();
+
     // A cached tracklist can verify the exact original recording even
     // when the album is no longer in the library.
     await page.goto(songs);
@@ -575,6 +614,7 @@ export async function testReview(browser, local, year) {
     assert.equal((await play("3")).trackId, "core/102");
     await undo();
 
+    await testTracklistRecovery(page, songs, button, fits);
     const genres = local + "/?admin=1&panel=genres";
     await testGenreRecovery(page, genres, button, fits);
     await page.goto(genres);
@@ -608,6 +648,69 @@ export async function testReview(browser, local, year) {
   } finally {
     await page.close();
   }
+}
+
+async function testTracklistRecovery(page, songs, button, fits) {
+  const status = {
+    enabled: true,
+    nightlyStart: "03:00",
+    timeZone: "Europe/Berlin",
+    connected: true,
+    playing: false,
+    quietSeconds: 0,
+    job: {
+      source: "nightly",
+      mode: "missing",
+      state: "paused",
+      done: 3,
+      total: 5,
+      verified: 1,
+      incomplete: 1,
+      failed: 1,
+      finishedAt: null,
+    },
+  };
+  const stream = await stubEvents(page, { tracklists: status });
+  const scans = [];
+  const recovery = async (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action !== "trackScan") return route.fallback();
+    scans.push(input);
+    await route.fulfill({
+      json: {
+        ...status,
+        job: {
+          ...status.job,
+          source: "manual",
+          state: "queued",
+          mode: input.mode,
+        },
+      },
+    });
+  };
+  await page.route("**/api/admin", recovery);
+  await page.goto(songs);
+  await button("Tracklists").tap();
+  await page.getByRole("heading", { name: "Tracklist recovery" }).waitFor();
+  await page.getByText("03:00").waitFor();
+  const progress = page.getByRole("progressbar", { name: "Tracklist scan" });
+  assert.equal(await progress.getAttribute("value"), "3");
+  await page.getByText(/1 verified · 1 incomplete · 1 failed/).waitFor();
+  await fits();
+  const rescan = button("Rescan all tracklists");
+  await rescan.tap();
+  const dialog = page.getByRole("dialog", { name: "Rescan all tracklists?" });
+  await dialog.waitFor();
+  await fits();
+  await button("Cancel").tap();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(scans, []);
+  await button("Retry missing tracklists").tap();
+  await page.getByText(/Scan queued/).waitFor();
+  assert.deepEqual(scans, [{ action: "trackScan", mode: "missing" }]);
+  assert.ok(await rescan.isDisabled());
+  await stream.dispose();
+  await page.unroute("**/api/admin", recovery);
 }
 
 // Simulate collector progress independently of the in-memory genre editor.

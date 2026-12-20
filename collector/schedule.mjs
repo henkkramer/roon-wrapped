@@ -78,6 +78,7 @@ export function scheduleReads(
     artwork,
     recover,
     recoverArtwork,
+    recoverTracklists,
     initial = {},
     save = async () => {},
     now = Date.now,
@@ -87,19 +88,40 @@ export function scheduleReads(
   const checkpoint = { ...initial };
   // The old per-view genre cooldown no longer governs genre lookups.
   delete checkpoint.genresAfter;
-  const enabled = !!(metadataMs && recover);
-  const coversEnabled = !!(metadataMs && recoverArtwork);
+  // Each durable queue has its own cursor in the job store. Keep only the
+  // completed window and request IDs here, including older checkpoint keys.
+  function scan(kind, run, nightlyKey, manualKey) {
+    return {
+      kind,
+      run,
+      nightlyKey,
+      manualKey,
+      enabled: !!(metadataMs && run),
+      id: null,
+      retry: null,
+    };
+  }
+  const genres = scan("genres", recover, "lastGenreNight", "lastManualScan");
+  const covers = scan(
+    "covers",
+    recoverArtwork,
+    "lastArtworkNight",
+    "lastManualArtwork",
+  );
+  const tracks = scan(
+    "tracklists",
+    recoverTracklists,
+    "lastTrackNight",
+    "lastManualTrack",
+  );
+  const scans = [genres, covers, tracks];
   const start = settings.nightMinutes
     ? [Math.floor(settings.nightStart / 60), settings.nightStart % 60]
         .map((n) => String(n).padStart(2, "0"))
         .join(":")
     : null;
   let views = {},
-    manualId = null,
-    artId = null,
-    artRetry = null,
     lastWorker = null,
-    retry = null,
     connected = false,
     playing = false,
     quietAfter = checkpoint.lastPlay ? checkpoint.lastPlay + 2 * minute : 0,
@@ -120,21 +142,20 @@ export function scheduleReads(
         (!checkpoint.lastSyncedAt ||
           d.opened - checkpoint.lastSyncedAt >= historyMs ||
           checkpoint.lastPlay > checkpoint.lastSyncedAt)));
-  function coverTask(date) {
-    if (!coversEnabled) return;
-    if (artId && artId !== checkpoint.lastManualArtwork) {
-      if (artRetry?.id !== artId || now() >= artRetry.after)
-        return { kind: "covers", date: null, manualId: artId };
-    } else if (date && date !== checkpoint.lastArtworkNight)
-      return { kind: "covers", date, manualId: null };
-  }
-  function genreTask(date, d) {
-    if (!enabled) return;
-    if (manualId && manualId !== checkpoint.lastManualScan) {
-      if (retry?.id !== manualId || now() >= retry.after)
-        return { kind: "genres", date: null, manualId, artwork: d.artwork };
-    } else if (date && date !== checkpoint.lastGenreNight)
-      return { kind: "genres", date, manualId: null, artwork: d.artwork };
+  // Rotate after each completed or paused slice. If nobody else is waiting,
+  // keep the current reader open instead of reconnecting every two minutes.
+  function nextScan(date, exclude) {
+    const last = scans.indexOf(lastWorker);
+    for (let i = 1; i <= scans.length; i++) {
+      const worker = scans[(last + i) % scans.length];
+      if (!worker.enabled || worker === exclude) continue;
+      const { kind, id, retry, manualKey, nightlyKey } = worker;
+      if (id && id !== checkpoint[manualKey]) {
+        if (retry?.id !== id || now() >= retry.after)
+          return { kind, worker, date: null, manualId: id };
+      } else if (date && date !== checkpoint[nightlyKey])
+        return { kind, worker, date, manualId: null };
+    }
   }
   function foreground(d) {
     if (!metadataMs || (!d.albums && !d.artwork.length)) return {};
@@ -153,12 +174,8 @@ export function scheduleReads(
     const d = demand(),
       date = night();
     if (date && date !== checkpoint.lastNight) return { kind: "night", date };
-    // Alternate durable scans when both have work. One large backlog must
-    // not consume every quiet minute of the nightly maintenance window.
-    const covers = coverTask(date),
-      genres = genreTask(date, d);
-    if (covers && (!genres || lastWorker === "genres")) return covers;
-    if (genres) return genres;
+    const scanTask = nextScan(date);
+    if (scanTask) return scanTask;
     if (historyRequested(d)) return { kind: "history" };
     const { albums, art } = foreground(d);
     if (albums && !(checkpoint.albumsAfter > now()))
@@ -169,18 +186,13 @@ export function scheduleReads(
   function needed(task) {
     if (!quiet()) return false;
     if (task.kind === "night") return night() === task.date;
-    if (task.kind === "genres" || task.kind === "covers") {
+    if (task.worker) {
       const date = night();
-      const art = task.kind === "covers";
-      if (
-        now() >= task.yieldAt &&
-        (art ? genreTask(date, demand()) : coverTask(date))
-      )
-        return false;
+      if (now() >= task.yieldAt && nextScan(date, task.worker)) return false;
       if (task.date) return date === task.date;
       // Let the nightly history pass run even during a long manual rescan.
       return (
-        task.manualId === (art ? artId : manualId) &&
+        task.manualId === task.worker.id &&
         (!date || date === checkpoint.lastNight)
       );
     }
@@ -207,8 +219,8 @@ export function scheduleReads(
     for (const view of Object.values(views))
       if (!view.closed) consider(view.expires);
     if (!playing) consider(quietAfter);
-    if (retry && retry.id === manualId) consider(retry.after);
-    if (artRetry && artRetry.id === artId) consider(artRetry.after);
+    for (const { id, retry } of scans)
+      if (retry && retry.id === id) consider(retry.after);
     if (job) consider(job.yieldAt);
     else if (quiet()) {
       const task = next();
@@ -235,7 +247,6 @@ export function scheduleReads(
   }
   function publish(force = false) {
     const state = status(),
-      genreSchedule = { start, enabled, playing },
       seenAt = now(),
       resumeAt =
         connected && !playing && quietAfter > seenAt ? quietAfter : null;
@@ -247,7 +258,7 @@ export function scheduleReads(
       seenAt - lastSaved.seenAt < 15000
     )
       return pending;
-    const artSchedule = { ...genreSchedule, enabled: coversEnabled };
+    const schedule = ({ enabled }) => ({ start, enabled, playing });
     const snapshot = {
       ...checkpoint,
       state,
@@ -255,8 +266,9 @@ export function scheduleReads(
       playing,
       quietAfter: resumeAt,
       seenAt,
-      genreSchedule,
-      artSchedule,
+      genreSchedule: schedule(genres),
+      artSchedule: schedule(covers),
+      trackSchedule: schedule(tracks),
     };
     lastSaved = snapshot;
     pending = pending.catch(() => {}).then(() => save(snapshot));
@@ -308,11 +320,15 @@ export function scheduleReads(
       }
     },
     setManualScan(id) {
-      manualId = id || null;
+      genres.id = id || null;
       cancelIfNeeded();
     },
     setArtworkScan(id) {
-      artId = id || null;
+      covers.id = id || null;
+      cancelIfNeeded();
+    },
+    setTrackScan(id) {
+      tracks.id = id || null;
       cancelIfNeeded();
     },
     async tick() {
@@ -327,9 +343,9 @@ export function scheduleReads(
       )
         return publish();
       job = task;
-      if (task.kind === "genres" || task.kind === "covers") {
+      if (task.worker) {
         task.yieldAt = now() + 2 * minute;
-        lastWorker = task.kind;
+        lastWorker = task.worker;
       }
       const shouldYield = () => !!task.paused || !needed(task);
       try {
@@ -346,30 +362,20 @@ export function scheduleReads(
           checkpoint.updatedAt = now();
           checkpoint.failed = !ok;
           if (ok) checkpoint.lastSyncedAt = now();
-        } else if (task.kind === "covers") {
-          const changed = await recoverArtwork({
-            date: task.date,
-            manualId: task.manualId,
-            shouldYield,
-          });
-          if (changed) checkpoint.updatedAt = now();
-          if (!shouldYield()) {
-            if (task.date) checkpoint.lastArtworkNight = task.date;
-            else checkpoint.lastManualArtwork = task.manualId;
-          }
-        } else if (task.kind === "genres") {
-          const changed = await recover({
-            date: task.date,
-            manualId: task.manualId,
-            artwork: task.artwork,
+        } else if (task.worker) {
+          const { worker, date, manualId } = task;
+          const changed = await worker.run({
+            date,
+            manualId,
+            ...(worker === genres && { artwork: demand().artwork }),
             shouldYield,
           });
           if (changed) checkpoint.updatedAt = now();
           // Partial scans have their own durable cursor. Resume when quiet,
           // and only within this maintenance window for an automatic pass.
           if (!shouldYield()) {
-            if (task.date) checkpoint.lastGenreNight = task.date;
-            else checkpoint.lastManualScan = task.manualId;
+            if (date) checkpoint[worker.nightlyKey] = date;
+            else checkpoint[worker.manualKey] = manualId;
           }
         } else {
           const options = {
@@ -396,14 +402,11 @@ export function scheduleReads(
         if (isHistory) {
           checkpoint.failed = true;
           checkpoint.consumed = now();
-        } else if (task.kind === "covers") {
-          if (task.date) checkpoint.lastArtworkNight = task.date;
-          else artRetry = { id: task.manualId, after: now() + minute };
-        } else if (task.kind === "genres") {
+        } else if (task.worker) {
           // A failed automatic attempt waits for another night. Back off if
           // the manual job store itself is unavailable and still says queued.
-          if (task.date) checkpoint.lastGenreNight = task.date;
-          else retry = { id: task.manualId, after: now() + minute };
+          if (task.date) checkpoint[task.worker.nightlyKey] = task.date;
+          else task.worker.retry = { id: task.manualId, after: now() + minute };
         }
         throw e;
       } finally {

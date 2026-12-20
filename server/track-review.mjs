@@ -1,4 +1,4 @@
-import { reviewTracks } from "./edition-tracks.mjs";
+import { addedTrack, reviewTracks } from "./edition-tracks.mjs";
 import { albumKey, basis } from "./core.mjs";
 import { SubmissionError } from "./submission.mjs";
 
@@ -187,7 +187,9 @@ export function destinations(data) {
     const context = data[basis];
     const group = context?.plan.groups.get(id);
     const heard = new Map();
-    for (const r of rows)
+    const additions = new Map();
+    for (const r of rows) {
+      if (r[addedTrack]) additions.set(songKey(r), r[addedTrack]);
       if (
         r.trackId &&
         !r.grouped &&
@@ -196,11 +198,13 @@ export function destinations(data) {
         (!r.remapped || songKey(r) === JSON.stringify([id, r.trackId]))
       )
         heard.set(r.trackId, r);
+    }
     const { complete, items } = reviewTracks(
       context?.editions.get(id) ?? data.tracklists?.get(id),
       heard,
       group,
       context?.editions,
+      additions,
     );
     const tracks = items.map((t) => ({
       id: t.trackId,
@@ -210,6 +214,7 @@ export function destinations(data) {
       number: t.number,
       otherAlbum: t.otherAlbum,
       partial: t.partial,
+      ...(t.added && { added: true }),
       ...(t.concert && { isLive: true }),
     }));
     albums.set(id, {
@@ -303,6 +308,7 @@ export function songChange(
     ...(track && { trackId: track.id, track: track.title }),
     ...(track?.otherAlbum && { otherAlbum: track.otherAlbum }),
     ...(track?.partial && { partial: true }),
+    ...(track?.added && { added: true }),
     label:
       item.track +
       " · " +
@@ -362,6 +368,7 @@ export function songMapper(changes) {
       unmatchedEdition:
         !!rule.otherAlbum ||
         !!rule.partial ||
+        !!rule.added ||
         (!rule.trackId &&
           (assigned ||
             albumKey(row) !== rule.target ||

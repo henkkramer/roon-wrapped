@@ -6,6 +6,7 @@ import {
   songChange,
 } from "./track-review.mjs";
 import { listGenres, genreChange } from "./genre-review.mjs";
+import { trackScanRequest } from "./tracklist-scan.mjs";
 import { genreScanRequest } from "./genre-scan.mjs";
 import { randomUUID } from "node:crypto";
 import { albumKey, basis } from "./core.mjs";
@@ -270,6 +271,9 @@ export function createAdmin({ pool, report, invalidate, demo }) {
   async function run(input) {
     if (input?.action === "artStatus" || input?.action === "artScan") {
       return artworkRequest(db, null, input);
+    }
+    if (input?.action === "trackStatus" || input?.action === "trackScan") {
+      return trackScanRequest(db, input);
     }
     if (input?.action === "genreStatus" || input?.action === "genreScan") {
       return genreScanRequest(db, input);

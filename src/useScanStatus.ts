@@ -7,7 +7,9 @@ export type AdminRequest = <T>(
   signal?: AbortSignal,
 ) => Promise<T>;
 
-export function useScanStatus<P extends "genres" | "artwork">(
+const scanActions = { genres: "genre", artwork: "art", tracklists: "track" };
+
+export function useScanStatus<P extends keyof typeof scanActions>(
   panel: P,
   request: AdminRequest,
 ) {
@@ -47,8 +49,7 @@ export function useScanStatus<P extends "genres" | "artwork">(
     const before = received.current;
     pending.current = ctrl;
     setSending(true);
-    const action =
-      (panel === "genres" ? "genre" : "art") + (mode ? "Scan" : "Status");
+    const action = scanActions[panel] + (mode ? "Scan" : "Status");
     try {
       const current = await request<Status>(
         {

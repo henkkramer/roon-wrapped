@@ -1,4 +1,5 @@
 import { artworkStatus } from "./artwork.mjs";
+import { trackStatus } from "./tracklist-scan.mjs";
 import { genreStatus } from "./genre-scan.mjs";
 import { listen } from "./notifications.mjs";
 import { reportCache } from "./reports.mjs";
@@ -22,6 +23,7 @@ export function liveUpdates(db, load) {
         revision: reports.revision(),
         sync: db ? syncStatus(meta.syncState) : null,
         genres: genreStatus(meta, !!db),
+        tracklists: trackStatus(meta, !!db),
         artwork: artworkStatus(meta, !!db),
       }) +
       "\n\n"
@@ -60,7 +62,7 @@ export function liveUpdates(db, load) {
       do {
         again = false;
         const { rows } = await db.query(
-          "SELECT key,body FROM metadata WHERE key IN ('syncState','genreJob','artJob','historyProvider')",
+          "SELECT key,body FROM metadata WHERE key IN ('syncState','genreJob','artJob','trackJob','historyProvider')",
         );
         meta = Object.fromEntries(rows.map(({ key, body }) => [key, body]));
       } while (again && clients.size);

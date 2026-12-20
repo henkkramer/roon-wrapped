@@ -99,7 +99,6 @@ export async function managedHistory(
     open = openProfile,
     sync = importSource,
     pause = pace,
-    refreshMains,
     full = false,
     shouldYield = () => false,
   } = {},
@@ -115,7 +114,6 @@ export async function managedHistory(
   async function attempt(profile, work) {
     try {
       results.set(profile.id, await work());
-      return true;
     } catch (e) {
       if (e.code === "SYNC_PAUSED") {
         if (expectedCore) resume = { core: expectedCore, id: profile.id, full };
@@ -140,20 +138,10 @@ export async function managedHistory(
         await putMeta("artPort", Number(new URL(s.artBase).port) || 80);
       const current = s.profiles.find((p) => p.id === s.profileId);
       if (!current) throw Error("Loom did not identify its active profile");
-      const imported = await attempt(current, () => {
+      await attempt(current, () => {
         checkSync(shouldYield);
         return sync(s, { core: s.core, profileId: current.id }, options);
       });
-      if (full && refreshMains && !shouldYield() && imported) {
-        try {
-          await refreshMains(s, shouldYield);
-        } catch (error) {
-          if (error.code === "SYNC_PAUSED") throw error;
-          console.warn(
-            "Main edition tracklists pending. Keeping cached tracks.",
-          );
-        }
-      }
       return { core: s.core, profiles: s.profiles };
     },
     options,
