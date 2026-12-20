@@ -6,13 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import { count, playCount } from "./format";
+import GenreRecovery, { type AdminRequest } from "./GenreRecovery";
 
 export type GenreChange = { kind: "genre"; target: string; genre: string };
 type Props = {
   overview: { version: number; revision: string };
   preview: (change: GenreChange, detail: ReactNode) => void;
   stale: () => void;
-  request: <T>(body: object, signal?: AbortSignal) => Promise<T>;
+  request: AdminRequest;
 };
 type Album = {
   id: string;
@@ -103,6 +104,13 @@ export default function GenreReview({
 
   return (
     <div className="wa-columns">
+      <GenreRecovery
+        request={request}
+        dirty={!!value}
+        visibleAlbums={(data?.albums ?? [])
+          .map(({ id }) => id)
+          .sort((a, b) => Number(b === selected) - Number(a === selected))}
+      />
       <section className="wa-sheet">
         <h2>Missing genres</h2>
         <p>

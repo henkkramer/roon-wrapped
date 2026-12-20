@@ -57,7 +57,7 @@ Open **Admin** (`/?admin=1`) to select those plays and move them to another list
 
 **Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Select a song to search for albums by its title. You can edit the search or select the same song again to start over. Choose an album and optionally a track, then preview the correction before saving. If the credits are already right, choose **Keep as is**.
 
-**Missing genres** explains each gap and lets you supply a genre until Roon has one.
+**Admin → Missing genres** explains each gap. Wrapped checks unknown genres after the nightly 03:00 history sync, even with the dashboard closed. You can [track progress, retry missing genres or confirm a full rescan](INSTALL.md#recover-missing-genres) after editing tags in Roon. Scans pause during playback.
 
 <details>
 <summary>See how to correct a track or fill a missing genre</summary>
@@ -65,6 +65,8 @@ Open **Admin** (`/?admin=1`) to select those plays and move them to another list
 ![Selecting North Window automatically finds two possible albums](docs/song-search-demo.png)
 
 ![Choosing the right edition and track for North Window](docs/song-review-demo.png)
+
+![A simulated nightly genre scan with 87 of 124 albums checked](docs/genre-recovery-demo.png)
 
 ![Choosing a local fallback for an album without genre tags](docs/genre-review-demo.png)
 
@@ -154,7 +156,7 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 - **Sessions.** The default long-session threshold is three plays and 30 measured minutes, with up to 60 seconds between tracks. Estimates group by profile and room when known. They exclude transition gaps, count overlap once and break on an unknown duration. Filters apply to the opener. A session can cross a period boundary.
 - **Album journeys.** In **Record Room → Explore records → Album journeys**, choose **Only albums played in order** to list multi-track editions played from first to last in one estimated session. The tracklist must match that edition. A repeat, a missing duration or a gap over 60 seconds can break the sequence. Very short plays still count for order. The detail flags those plays and unknown rooms. A matching sequence can’t prove every second was heard.
 - **Lookbacks.** Forgotten favorites have at least three recorded plays and default to six calendar months away. Discoveries track a later listening day within 30 or 90 days. First plays mean the earliest recorded play available.
-- **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play. A fresh installation can show many plays under Unknown while album tags arrive. Follow **Genre lookup** in Listening Console to see how many albums have been checked and how many have tags.
+- **Genres.** A play can match several tags. Charts that add up to the total use one primary genre per play. A fresh installation can show many plays under Unknown until the first nightly scan. **Genre lookup** in Listening Console shows how many albums have been checked and how many have tags. You can also supply a fallback in **Admin → Missing genres**.
 
 ## Data and privacy
 
@@ -184,7 +186,7 @@ npm run build
 npm run test:browser
 ```
 
-- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check the tracklist cache in a temporary database.
+- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, genre recovery, interruption and rescan safeguards in a temporary database.
 - With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
 - Run `node tests/round-two.mjs` to exercise the 37 new panels against a running dashboard. This read-only check accepts the same `DASHBOARD_URL`.
 - The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. `GET /api/sync` reads collector status. The live dashboard sends same-origin POST requests to `/api/sync` for visible views and refresh requests. `/api/household` accepts contributions to Wrapped. Neither endpoint can change Roon.

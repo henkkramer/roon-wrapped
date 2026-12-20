@@ -72,8 +72,8 @@ function fixture({ time = day, settings = defaults, ...tasks } = {}) {
       calls.push(full ? "full" : "history");
       return true;
     },
-    metadata: async ({ limit, albums, genres }) =>
-      calls.push({ limit, albums, genres }),
+    metadata: async ({ limit, albums, artwork }) =>
+      calls.push({ limit, albums, artwork }),
     artwork: async ({ artwork }) => calls.push(artwork),
     save: async (status) => {
       states.push(status);
@@ -240,12 +240,13 @@ test("partial failures retain previous successful sync time, no retries without 
   await f.tick();
   assert.equal(f.status.lastSyncedAt, day + 2 * minute);
 });
-test("metadata and images depend on visible scope, use independent budgets and honor opt out", async () => {
+test("daytime views request artwork and tracklists but never genre lookups", async () => {
   for (const off of [false, true]) {
     const f = fixture({
       settings: off
         ? collectorSettings({ METADATA_INTERVAL_MINUTES: "0" })
         : defaults,
+      recover: async () => assert.fail("daytime genre lookup"),
     });
     f.observe(false);
     f.open();
@@ -255,7 +256,7 @@ test("metadata and images depend on visible scope, use independent budgets and h
     await f.tick();
     await f.tick();
     await f.tick();
-    f.open({ need: "albums" });
+    f.open({ need: "albums", artwork: ["c"] });
     await f.tick();
     f.setViews({});
     f.advance(45 * minute);
@@ -264,14 +265,208 @@ test("metadata and images depend on visible scope, use independent budgets and h
       f.calls,
       off
         ? ["history"]
-        : [
-            "history",
-            { limit: 4, albums: false, genres: true },
-            ["a", "b"],
-            { limit: 4, albums: true, genres: false },
-          ],
+        : ["history", ["a", "b"], { limit: 4, albums: true, artwork: ["c"] }],
     );
   }
+});
+
+test("03:00 recovery follows history even without a dashboard and runs once across restarts", async () => {
+  const date = "2026-01-04";
+  const f = fixture({
+    time: night,
+    initial: { genresAfter: night + minute * 10 },
+    recover: async ({ date: window, artwork, manualId, shouldYield }) => {
+      assert.equal(window, date);
+      assert.equal(manualId, null);
+      assert.deepEqual(artwork, []);
+      assert.equal(f.status.state, "maintenance");
+      assert.equal(shouldYield(), false);
+      f.calls.push("recovered");
+      return 2;
+    },
+  });
+  f.observe(false);
+  await f.tick();
+  assert.deepEqual(f.calls, ["full"]);
+  assert.equal(f.status.lastNight, date);
+  assert.deepEqual(f.status.genreSchedule, {
+    start: "03:00",
+    enabled: true,
+    playing: false,
+  });
+  f.advance(5000);
+  await Promise.all([f.tick(), f.tick()]);
+  assert.deepEqual(f.calls, ["full", "recovered"]);
+  assert.equal(f.status.updatedAt, night + 5000);
+  assert.equal(f.status.lastGenreNight, date);
+  assert.equal(f.status.genresAfter, undefined);
+  const restart = fixture({
+    time: night + 15 * minute,
+    initial: f.status,
+    recover: async () => assert.fail("already complete"),
+  });
+  restart.observe(false);
+  await restart.tick();
+  assert.deepEqual(restart.calls, []);
+});
+
+test("playback pauses nightly recovery and the two quiet minutes survive a restart", async () => {
+  const f = fixture({
+    time: night,
+    recover: async ({ shouldYield }) => {
+      f.observe(true);
+      assert.ok(shouldYield());
+      throw Object.assign(Error(), { code: "SYNC_PAUSED" });
+    },
+  });
+  f.observe(false);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.status.lastGenreNight, undefined);
+  assert.equal(f.status.genreSchedule.playing, true);
+  const restart = fixture({
+    time: night + minute,
+    initial: f.status,
+    recover: async ({ artwork }) => restart.calls.push(artwork),
+  });
+  restart.observe(false);
+  await restart.tick();
+  assert.deepEqual(restart.calls, []);
+  assert.equal(restart.status.state, "playing");
+  restart.open({ need: "genres", artwork: ["visible"] });
+  restart.advance(minute);
+  await restart.tick();
+  assert.deepEqual(restart.calls, [["visible"]]);
+  assert.equal(restart.status.lastGenreNight, "2026-01-04");
+  assert.equal(restart.status.genreSchedule.playing, false);
+});
+
+test("unfinished nightly genre work waits for the next local window", async () => {
+  const f = fixture({
+    time: night,
+    recover: async ({ date, shouldYield }) => {
+      f.calls.push(date);
+      f.advance(60 * minute);
+      assert.ok(shouldYield());
+      return 1;
+    },
+  });
+  f.observe(false);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.status.updatedAt, night + 60 * minute);
+  await f.tick();
+  f.advance(22 * 60 * minute);
+  await f.tick();
+  assert.deepEqual(f.calls, ["full", "2026-01-04"]);
+  f.advance(60 * minute);
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.calls, ["full", "2026-01-04", "full", "2026-01-05"]);
+});
+
+test("manual genre recovery survives closing the page and resumes only when connected and quiet", async () => {
+  const f = fixture({
+    settings: collectorSettings({ NIGHTLY_DURATION_MINUTES: "0" }),
+    recover: async ({ date, manualId, artwork, shouldYield }) => {
+      assert.equal(date, null);
+      assert.equal(f.status.state, "syncing");
+      f.calls.push([manualId, artwork]);
+      f.setViews({});
+      assert.ok(!shouldYield());
+      if (f.calls.length === 1) {
+        f.observe(true);
+        assert.ok(shouldYield());
+      }
+      return 1;
+    },
+  });
+  f.setManualScan("requested");
+  await f.tick();
+  assert.equal(f.status.genreSchedule.start, null);
+  assert.deepEqual(f.calls, []);
+  f.open({ artwork: ["cover"] });
+  f.observe(false);
+  await f.tick();
+  assert.equal(f.status.lastManualScan, undefined);
+  f.observe(false);
+  f.advance(2 * minute - 1);
+  await f.tick();
+  assert.deepEqual(f.calls, [["requested", ["cover"]]]);
+  f.advance(1);
+  await f.tick();
+  assert.equal(f.status.lastManualScan, "requested");
+  f.setManualScan("requested");
+  await f.tick();
+  assert.deepEqual(f.calls, [
+    ["requested", ["cover"]],
+    ["requested", []],
+  ]);
+});
+
+test("a manual scan makes room for scheduled history and resumes afterwards", async () => {
+  const f = fixture({
+    time: night - minute,
+    recover: async ({ shouldYield, manualId }) => {
+      f.calls.push(manualId);
+      f.advance(minute);
+      assert.equal(shouldYield(), f.calls.length === 1);
+    },
+  });
+  f.observe(false);
+  f.setManualScan("all");
+  await f.tick();
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.calls, ["all", "full", "all"]);
+  assert.equal(f.status.lastManualScan, "all");
+});
+
+test("disabling metadata or nightly maintenance suppresses automatic genre calls", async () => {
+  for (const env of [
+    { METADATA_INTERVAL_MINUTES: "0" },
+    { NIGHTLY_DURATION_MINUTES: "0" },
+  ]) {
+    const f = fixture({
+      time: night,
+      settings: collectorSettings(env),
+      recover: async () => assert.fail("disabled"),
+    });
+    if (env.METADATA_INTERVAL_MINUTES) f.setManualScan("disabled");
+    f.observe(false);
+    await f.tick();
+    await f.tick();
+    assert.equal(
+      f.status.genreSchedule.enabled,
+      !env.METADATA_INTERVAL_MINUTES,
+    );
+    assert.deepEqual(f.calls, env.NIGHTLY_DURATION_MINUTES ? [] : ["full"]);
+  }
+});
+
+test("reader errors do not retry on every tick or invalidate successful history", async () => {
+  const f = fixture({
+    time: night,
+    recover: async ({ manualId }) => {
+      f.calls.push(manualId || "automatic");
+      throw Error("unavailable");
+    },
+  });
+  f.observe(false);
+  await f.tick();
+  await assert.rejects(f.tick(), /unavailable/);
+  f.advance(minute);
+  await f.tick();
+  assert.equal(f.status.lastGenreNight, "2026-01-04");
+  assert.equal(f.status.lastSyncedAt, night);
+  assert.equal(f.status.failed, false);
+  f.setManualScan("request-1");
+  await assert.rejects(f.tick(), /unavailable/);
+  f.advance(5000);
+  await f.tick();
+  f.setManualScan("request-2");
+  await assert.rejects(f.tick(), /unavailable/);
+  assert.deepEqual(f.calls, ["full", "automatic", "request-1", "request-2"]);
 });
 test("nightly history runs once per local window while quiet, across restarts, unless disabled", async () => {
   const f = fixture({ time: night - 1 });

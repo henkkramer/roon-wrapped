@@ -140,7 +140,7 @@ test("a private album reader issues only hello and openAlbum and waits for the m
   ]);
 });
 
-test("backfill combines requests and reserves the full reader timeout for both lookup types", async (t) => {
+test("tracklist work reserves the full reader timeout and leaves album genres untouched", async (t) => {
   let now = 0;
   t.mock.method(Date, "now", () => now);
   const queries = [],
@@ -168,39 +168,26 @@ test("backfill combines requests and reserves the full reader timeout for both l
     ["13", true],
   ]);
   assert.deepEqual(queries[0].slice(0, 3), ["core/12", "verified", 2]);
-  assert.deepEqual(queries[1], ["core/12", '["Soul"]', "tagged"]);
-  assert.deepEqual(queries[2], ["core/13", "unavailable", null, null]);
+  assert.deepEqual(queries[1], ["core/13", "unavailable", null, null]);
+  assert.equal(queries.length, 2);
 });
 
-test("genre-only requests also stop before the 12 second deadline", async (t) => {
-  let now = 0;
-  t.mock.method(Date, "now", () => now);
-  const calls = [];
-  await enrichAlbums(
-    { query: async () => {} },
-    {
-      core: "core",
-      albumDetails: async (key) => {
-        calls.push(key);
-        now += 3500;
-        return null;
-      },
-    },
-    [1, 2, 3, 4, 5].map((id) => ({
-      key: "core/" + id,
-      genres: true,
-      tracks: id === 2,
-    })),
+test("daytime work ignores genre-only requests", async () => {
+  const unexpected = () => assert.fail("Unexpected genre request or write");
+  assert.equal(
+    await enrichAlbums(
+      { query: unexpected },
+      { core: "core", albumDetails: unexpected },
+      [{ key: "core/1", genres: true, tracks: false }],
+    ),
+    0,
   );
-  // There is room for two more short requests after the first genre lookup.
-  assert.deepEqual(calls, ["1", "3", "4"]);
 });
 
-test("mixed metadata batches share one limit and yield before the next request", async () => {
+test("tracklist batches have a single limit and yield before the next request", async () => {
   const work = Array.from({ length: 10 }, (_, i) => ({
     key: "core/" + (i + 1),
-    genres: true,
-    tracks: i % 2 === 0,
+    tracks: true,
   }));
   const calls = [];
   const run = async (options) => {
@@ -245,7 +232,7 @@ test("a playback interruption does not mark the album as missing", async () => {
   assert.deepEqual(queries, []);
 });
 
-test("a failed album lookup stops the batch and records both missing fields for backoff", async () => {
+test("a failed tracklist lookup backs off without altering genre status", async () => {
   const queries = [];
   let calls = 0;
   await assert.rejects(
@@ -267,13 +254,10 @@ test("a failed album lookup stops the batch and records both missing fields for 
     /Reader closed/,
   );
   assert.equal(calls, 1);
-  assert.deepEqual(queries, [
-    ["core/1", "unavailable", null, null],
-    ["core/1"],
-  ]);
+  assert.deepEqual(queries, [["core/1", "unavailable", null, null]]);
 });
 
-test("tracklist reads can fill genres only from the matching loaded album", async () => {
+test("daytime tracklist reads never update the genre cache, even when tags are available", async () => {
   const queries = [];
   const results = [
     { ...album, key: "12", genres: [" Soul ", null, 2, " "] },
@@ -290,10 +274,7 @@ test("tracklist reads can fill genres only from the matching loaded album", asyn
       tracks: true,
     })),
   );
-  assert.deepEqual(
-    queries
-      .filter(({ sql }) => sql.includes("album_info"))
-      .map(({ params }) => params),
-    [["core/12", '["Soul"]', "tagged"]],
-  );
+  assert.equal(queries.length, 4);
+  assert.ok(queries.every(({ sql }) => sql.includes("album_tracklists")));
+  assert.ok(queries.every(({ sql }) => !sql.includes("album_info")));
 });

@@ -30,6 +30,21 @@ function demand(filters: Filters, rank: Rank) {
   return "history";
 }
 
+// Listening Console rows have no cover to identify them to the scheduler.
+function visibleAlbums() {
+  const keys = new Set<string>();
+  for (const row of document.querySelectorAll<HTMLElement>(
+    "[data-genre-album]",
+  )) {
+    const key = row.dataset.genreAlbum;
+    if (!key || !/^[^/]{1,128}\/[1-9]\d{0,31}$/.test(key)) continue;
+    const rect = row.getBoundingClientRect();
+    if (rect.height && rect.bottom > 0 && rect.top < innerHeight) keys.add(key);
+    if (keys.size === 24) break;
+  }
+  return [...keys];
+}
+
 // Failed images are hidden inside their placeholder sleeves. Only request
 // covers from the current viewport, including those visible placeholders.
 function covers(retryAt?: number) {
@@ -104,6 +119,7 @@ export function SyncStatus({
             action,
             need: need.current,
             artwork: closing ? [] : covers(),
+            visibleAlbums: closing ? [] : visibleAlbums(),
           }),
           keepalive: closing,
           signal: closing ? undefined : AbortSignal.timeout(8000),
@@ -182,9 +198,10 @@ export function SyncStatus({
       "The collector reports a lost connection to Roon. Check the server address and extension access.",
     error:
       "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
-    maintenance: "The scheduled history check is running.",
+    maintenance:
+      "Wrapped is checking history or missing genres in the nightly window.",
     syncing:
-      "Wrapped is reading listening history. You can browse while it updates.",
+      "Wrapped is checking history or album details. You can browse while it updates.",
   };
   const stamp = status?.lastSyncedAt && new Date(status.lastSyncedAt);
   return (

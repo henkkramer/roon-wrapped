@@ -1,13 +1,14 @@
 import { albumKey } from "./core.mjs";
 import { SubmissionError } from "./submission.mjs";
-const known = (value) =>
+export const knownGenre = (value) =>
   typeof value === "string" && value.trim() && !/^unknown$/i.test(value.trim());
 const reasons = {
   pending:
-    "Wrapped hasn’t checked this album yet. Open Rhythm Atlas while playback is idle.",
+    "Wrapped hasn’t checked this album yet. It’s eligible for the next scan.",
   failed:
-    "The reader couldn’t load the album’s genres. Wrapped can retry after a day.",
-  empty: "Roon returned the album with no usable genre tags.",
+    "The reader couldn’t load the album’s genres. The next nightly scan can try again.",
+  empty:
+    "Roon returned no usable tags. Wrapped waits a week before checking automatically again.",
   unlinked:
     "No current Roon album is linked for a genre lookup. Check the song mapping first.",
   legacy:
@@ -23,8 +24,8 @@ export function withGenres(rows, changes, info = new Map()) {
       fallbacks.set(c.target, c.genre);
   if (!info.size && !fallbacks.size) return rows;
   return rows.map((row) => {
-    if (known(row.genre)) return row;
-    const tags = info.get(row.albumId)?.genres?.filter(known);
+    if (knownGenre(row.genre)) return row;
+    const tags = info.get(row.albumId)?.genres?.filter(knownGenre);
     if (tags?.length) return { ...row, genres: tags, genre: tags[0] };
     const genre = fallbacks.get(albumKey(row));
     return genre
@@ -33,7 +34,7 @@ export function withGenres(rows, changes, info = new Map()) {
   });
 }
 
-function why(data, key, rows) {
+export function genreReason(data, key, rows) {
   if (
     !data.genreChecks?.has(key) ||
     (rows.every(
@@ -52,17 +53,17 @@ function missing(data) {
   const albums = new Map(),
     genres = new Set();
   const groups = Map.groupBy(
-    data.rows.filter((r) => !known(r.genre)),
+    data.rows.filter((r) => !knownGenre(r.genre)),
     albumKey,
   );
   for (const r of data.rows) {
     const tags = r.genres?.length ? r.genres : [r.genre];
-    for (const g of tags) if (known(g)) genres.add(g);
+    for (const g of tags) if (knownGenre(g)) genres.add(g);
   }
   for (const [id, rows] of groups) {
     const first = rows[0],
       meta = data.catalog?.get(id);
-    const filter = why(data, id, rows);
+    const filter = genreReason(data, id, rows);
     albums.set(id, {
       id,
       album: first.album,
@@ -125,7 +126,7 @@ export function genreChange(data, { target, genre }) {
   if (!album)
     throw new SubmissionError(400, "Choose an album with missing genres.");
   if (
-    !known(genre) ||
+    !knownGenre(genre) ||
     genre.trim().length > 80 ||
     /[\u0000-\u001f]/.test(genre)
   )
