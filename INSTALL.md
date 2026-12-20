@@ -107,7 +107,13 @@ The collector checks whether Roon’s Browse API exposes complete, timestamped p
 
 The dashboard displays cached reports straight away. Keep it visible during the first import. The status shows when a sync is running, waiting for quiet or finished. **Last synced** marks the most recent successful history pass across all profiles. Select **Refresh** to request a new check. The collector combines simultaneous requests and spaces history passes at least a minute apart. Profiles can appear one at a time.
 
-On later visits, the collector checks history when the cache is stale or there has been playback since the last sync. With Loom, it compares the latest page and count. When new plays appear, it verifies the boundary against the old page before appending them. If this fails it stages a fresh copy. A full reconciliation in the nightly window also picks up changes to older entries. Play IDs and saved Roon data stay intact when Wrapped recalculates estimated start times from Loom completion timestamps and measured durations.
+Open the status beside **Refresh** for **Sync activity**. The first row shows listening history. Other rows show album details, genres, tracklists and artwork. Progress bars count albums checked in a manual or nightly scan. A completed scan can still leave gaps if Roon could not supply everything.
+
+- **Refresh** requests listening history, even while a scan is running. The collector saves progress and gives history the next available turn after the current lookup. It still waits for two quiet minutes after playback and allows at least a minute between history checks. Keep the tab visible until the refresh finishes.
+- **Pause** holds background work for everyone, including queued scans and new album and cover lookups. The setting survives page reloads and restarts. Listening history, including the nightly history pass, stays on.
+- **Continue** releases the hold. Manual scans resume when playback is quiet. Scheduled scans use the nightly window. You can queue scans from Admin during a pause.
+
+A visible dashboard also requests a history check when a new listening session ends. It does this once after playback stops and the quiet period has passed. On later visits, the collector checks history when the cache is stale or there has been playback since the last sync. With Loom, it compares the latest page and count. When new plays appear, it verifies the boundary against the old page before appending them. If this fails it stages a fresh copy. A full reconciliation in the nightly window also picks up changes to older entries. Play IDs and saved Roon data stay intact when Wrapped recalculates estimated start times from Loom completion timestamps and measured durations.
 
 Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader checks the library album index at most once a day while an album view is open. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
 
@@ -132,7 +138,8 @@ Choose **Admin** next to **Listening Console**. Open it at [the default local ad
 - **Review songs → Match albums.** Open [albums awaiting a match](http://127.0.0.1:3120/?admin=1&panel=album-matches). Check the suggested main edition or use **Search albums**. Choose **Group editions** for each copy you want to include. Searching for one song still selects the whole edition. You can select up to 100 editions across pages and searches. Choose **Preview groups** and check the affected plays before confirming. To move one song, use **Check credits**.
 - **Managing a match.** All copies pointing to the same main edition join one group in **Album editions → Manage groups**. Past and future plays for every listener follow the group. Individual song corrections stay in place. Each main edition gets its own change log entry, so you can undo just one group.
 - **Earlier album matches.** Older versions linked individual songs. When those links point to one destination, **Songs linked earlier** lets you review the whole edition for grouping. Confirming replaces those batch links. Decisions you made for the same main edition still apply. Undo the grouping to restore the earlier links. Dissolving the group instead releases the original editions. Songs you moved individually or split across destinations keep their own links.
-- **Review songs → Match songs.** [Review tracks](http://127.0.0.1:3120/?admin=1&panel=matches) for saved album links and close matches from grouped editions. **Confirm** accepts the same recording when the verified tracklist agrees with its ID, title and available credits. **Match** combines song totals across recordings. **Keep separate** keeps the original song identity on the chosen album. Use **Choose track** to see all available tracks on the linked album, even without a suggestion. If no tracks are available, change the album under **Check credits → Already reviewed**.
+- **Review songs → Match songs.** [Review tracks](http://127.0.0.1:3120/?admin=1&panel=matches) for saved album links and close matches from grouped editions. **Confirm** accepts the same recording when the verified tracklist agrees with its ID, title and available credits. **Match** combines song totals across recordings. **Keep separate** keeps the original song identity on the chosen album. Use **Choose track** to see all available tracks on the linked album, even without a suggestion. If the album is wrong, change it under **Check credits → Already reviewed**.
+- **Add a missing song.** Select **Choose track → Album track → Add to Album**, then click **Add to Album → Preview decisions → Save decisions**. This works even if the tracklist is empty. The song becomes a choice under **Added in Wrapped** for that album. Wrapped keeps the original recording and play counts. Only a verified list can supply track order. Undo the addition in **Change log**.
 - **Override a song match.** Select the recording under **Album track**, then choose **Override match → Preview decisions → Save decisions**. Automatic matches keep live and studio recordings separate. A live album tag can identify a live song even when its title omits “Live”. If the labels disagree, the picker and preview show a warning. Only an individual override accepts that exception. Page actions skip open manual picks. An override applies to this song and its current album link for all listeners. You can undo it in **Change log**.
 - **Review a batch.** Pick a track where several are possible. **Match remaining on page** skips rows without a suggested or selected track and preserves existing choices. If all the songs already match their tracklists, use **Confirm remaining on page**. Choose **Preview decisions** before saving. Undoing a batch of song decisions keeps the album links.
 
@@ -178,6 +185,17 @@ Open **Admin → Missing genres** to see how many albums were checked, how many 
 
 Both buttons start a single scan that can run outside the nightly window. Viewing a chart or refreshing history never starts a genre scan. Roon stays read-only.
 
+### Recover album tracklists
+
+Open [Admin → Tracklists](http://127.0.0.1:3120/?admin=1&panel=tracklists) to see the last scan or watch the current one. The managed Loom reader checks albums in your corrected history, including archived plays. It also checks every edition in a new or changed group, even a main edition with no plays. Changing the main edition or adding another copy makes the group eligible for the next scan.
+
+Each night Wrapped skips unchanged verified lists. It retries failed lookups the next night and waits a week between checks of incomplete lists. A removed edition may stay unavailable. Wrapped keeps the last verified list when a lookup fails. If a later scan finds a song you added, the picker prefers the matching Roon entry. The addition stays in your change log.
+
+- **Retry missing tracklists** skips the waiting period for incomplete lists. It also checks failed lookups and changed groups.
+- **Rescan all tracklists** asks for confirmation before rechecking every eligible edition, including verified lists. Large libraries can take a while.
+
+Both actions can run outside the nightly window. Scans pause for playback and resume when quiet. Your groups, song decisions and play counts stay intact. All additions live in Wrapped. Roon stays read-only.
+
 ### Recover album covers
 
 Open [Admin → Artwork](http://127.0.0.1:3120/?admin=1&panel=artwork). Each missing cover has an explanation. Roon may have retired an old image reference, a request may have timed out, or the album may have no usable link. Choose a played album, search for a cover already saved in Wrapped, then preview and confirm. A manual cover stays in place through all scans until you replace or undo it.
@@ -191,7 +209,7 @@ You can close the page while the collector works. Open **Artwork** again to chec
 
 ## 4. Open the dashboard from another device
 
-**The dashboard and Admin have no login or password.** Anyone who can reach the web port can view all profiles, change or undo corrections, submit votes and edit memories. The database password does not control browser access. Keep the default loopback binding and grant access only to trusted household members over a private connection. Keep the port off the public internet.
+**The dashboard and Admin have no login or password.** Anyone who can reach the web port can view all profiles, pause or resume background syncs, change or undo corrections, submit votes and edit memories. The database password does not control browser access. Keep the default loopback binding and grant access only to trusted household members over a private connection. Keep the port off the public internet.
 
 ### Another computer
 
@@ -221,14 +239,14 @@ The collector keeps its lightweight connection check and saves a local health ti
 
 If you use a reverse proxy, preserve the original Host header and allow streaming responses on `/api/events`. Disable response buffering and caching on this path and allow more than 20 seconds between writes. Upgrade the web and collector services together. Startup installs change notifications in Wrapped’s PostgreSQL database.
 
-During nightly history sync, the managed Loom reader also tries one small batch of missing tracklists for grouped main editions. It reuses the first profile’s connection and the configured metadata batch limit. This includes editions known only from archived plays. It skips verified lists and waits at least 24 hours after an unsuccessful lookup. An album view can also pick up overdue work. Set `METADATA_INTERVAL_MINUTES=0` to pause metadata lookups. A removed Roon edition may stay unavailable.
+The [tracklist scan](#recover-album-tracklists) runs alongside genre and cover recovery. Opening an album view can also fetch a small batch of overdue album details. Set `METADATA_INTERVAL_MINUTES=0` to pause metadata lookups.
 
-By default, the collector runs one full history check followed by missing genre and cover scans during **03:00–04:00** in `LISTENING_TIMEZONE`, even when the dashboard is closed. When both scans have work, they take turns about every two minutes. Requests are spaced at least 1.2 seconds apart within each scan. Both scans slow down after repeated failures. Each scan keeps a work list and its progress in Wrapped so that switching jobs or restarting can reuse completed work. A profile correction, library update or new history sync can change which albums qualify. Nightly work stops at the end of the window. A large backlog may take several nights. Set `NIGHTLY_DURATION_MINUTES=0` to disable scheduled checks. Manual scans and the live subscription remain available.
+By default, the collector runs one full history check followed by missing genre, cover and tracklist scans during **03:00–04:00** in `LISTENING_TIMEZONE`, even when the dashboard is closed. When several scans have work, they take turns about every two minutes. Requests are spaced at least 1.2 seconds apart within each scan. They slow down after repeated failures. Each scan keeps a work list and its progress in Wrapped so that switching jobs or restarting can reuse completed work. A profile correction, library update or new history sync can change which albums qualify. Nightly work stops at the end of the window. A large backlog may take several nights. Set `NIGHTLY_DURATION_MINUTES=0` to disable scheduled checks. Manual scans and the live subscription remain available.
 
 | Optional setting in `.env` | Default | Effect |
 | --- | --- | --- |
 | `HISTORY_INTERVAL_MINUTES` | 30 | Cache lifetime on opening, from 5 to 1440 minutes. Leaving a tab open does not start repeated history imports. |
-| `METADATA_INTERVAL_MINUTES` | 15 | Minutes between catalog and artwork batches, from 5 to 1440. Use 0 to pause these and disable genre and cover scans while history continues. |
+| `METADATA_INTERVAL_MINUTES` | 15 | Minutes between catalog and artwork batches, from 5 to 1440. Use 0 to pause these and disable genre, cover and tracklist scans while history continues. |
 | `METADATA_BATCH_SIZE` | 4 | Maximum tracklist and catalog lookups per batch, from 1 to 8. A visible cover batch can fetch up to twice that many images. Recovery scans have separate pacing. |
 | `NIGHTLY_START` | 03:00 | Local start in 24-hour HH:MM format. |
 | `NIGHTLY_DURATION_MINUTES` | 60 | Maintenance window from 5 to 1440 minutes, or 0 to disable. |

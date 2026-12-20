@@ -47,6 +47,12 @@ function Recovery({ request }: { request: AdminRequest }) {
     (active && !(job.state === "paused" && job.source === "nightly"));
   return (
     <section className="wa-recovery" aria-label="Cover recovery">
+      {status?.backgroundPaused && (
+        <p role="status">
+          Background syncs are paused for everyone. Choose <b>Continue</b> in
+          the dashboard’s sync pane to resume queued scans.
+        </p>
+      )}
       <div className="wa-recovery-head">
         <div>
           <h2>Cover recovery</h2>

@@ -1,8 +1,9 @@
 import { artworkStatus } from "./artwork.mjs";
+import { trackStatus } from "./tracklist-scan.mjs";
 import { genreStatus } from "./genre-scan.mjs";
 import { listen } from "./notifications.mjs";
 import { reportCache } from "./reports.mjs";
-import { renewViews, syncStatus } from "./sync.mjs";
+import { renewViews, syncSnapshot, syncStatus } from "./sync.mjs";
 
 // A single database listener and a shared status snapshot serve all clients.
 // Streams carry only the public status fields and an opaque report revision.
@@ -20,8 +21,9 @@ export function liveUpdates(db, load) {
       "data: " +
       JSON.stringify({
         revision: reports.revision(),
-        sync: db ? syncStatus(meta.syncState) : null,
+        sync: db ? syncSnapshot(meta) : null,
         genres: genreStatus(meta, !!db),
+        tracklists: trackStatus(meta, !!db),
         artwork: artworkStatus(meta, !!db),
       }) +
       "\n\n"
@@ -60,7 +62,7 @@ export function liveUpdates(db, load) {
       do {
         again = false;
         const { rows } = await db.query(
-          "SELECT key,body FROM metadata WHERE key IN ('syncState','genreJob','artJob','historyProvider')",
+          "SELECT key,body FROM metadata WHERE key IN ('syncState','genreJob','artJob','trackJob','historyProvider','backgroundPaused')",
         );
         meta = Object.fromEntries(rows.map(({ key, body }) => [key, body]));
       } while (again && clients.size);

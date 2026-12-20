@@ -11,6 +11,7 @@ import AlbumFinder, { type SongAlbums } from "./AlbumFinder";
 import MatchAlbums, { type AlbumGroupMatches } from "./MatchAlbums";
 import GenreReview, { type GenreChange } from "./GenreReview";
 import { Pages, Cover, fold, title } from "./AdminControls";
+import Tracklists from "./Tracklists";
 import Artwork, { type ArtworkChange } from "./Artwork";
 import {
   ManageGroups,
@@ -708,6 +709,7 @@ type AlbumMatch = Pick<
     artist: string;
     otherAlbum?: string;
     partial?: boolean;
+    added?: boolean;
     disc?: number;
     number?: number;
   }[];
@@ -715,11 +717,13 @@ type AlbumMatch = Pick<
 function TrackOptions({ album }: { album: AlbumMatch }) {
   const sections = new Map<string, AlbumMatch["tracks"]>();
   for (const track of album.tracks) {
-    const section = track.otherAlbum
-      ? "Other edition · " + track.otherAlbum
-      : track.disc
-        ? "Disc " + track.disc + (track.partial ? " · Partial list" : "")
-        : "From listening history";
+    const section = track.added
+      ? "Added in Wrapped"
+      : track.otherAlbum
+        ? "Other edition · " + track.otherAlbum
+        : track.disc
+          ? "Disc " + track.disc + (track.partial ? " · Partial list" : "")
+          : "From listening history";
     if (!sections.has(section)) sections.set(section, []);
     sections.get(section)!.push(track);
   }
@@ -1462,6 +1466,7 @@ const panels = [
   "Review songs",
   "Missing genres",
   "Artwork",
+  "Tracklists",
   "Move plays",
   "Change log",
 ] as const;
@@ -1480,6 +1485,7 @@ const routes: Record<Panel, string> = {
   "Match songs": "matches",
   "Missing genres": "genres",
   Artwork: "artwork",
+  Tracklists: "tracklists",
   "Move plays": "plays",
   "Change log": "history",
 };
@@ -1658,8 +1664,8 @@ export default function Admin() {
             </div>
             <h1>Listening history</h1>
             <p>
-              Manage album groups, songs, genres and covers. Move plays between
-              listeners or revisit earlier changes.
+              Manage album groups, songs, genres, covers and tracklists. Move
+              plays between listeners or revisit earlier changes.
             </p>
           </div>
           <p className="wa-guide">
@@ -1865,6 +1871,7 @@ export default function Admin() {
                 stale={stale}
               />
             )}
+            {panel === "Tracklists" && <Tracklists request={request} />}
             {panel === "Artwork" && (
               <Artwork
                 overview={overview}

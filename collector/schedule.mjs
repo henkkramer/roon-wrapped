@@ -78,7 +78,9 @@ export function scheduleReads(
     artwork,
     recover,
     recoverArtwork,
+    recoverTracklists,
     initial = {},
+    backgroundPaused = false,
     save = async () => {},
     now = Date.now,
   },
@@ -87,19 +89,40 @@ export function scheduleReads(
   const checkpoint = { ...initial };
   // The old per-view genre cooldown no longer governs genre lookups.
   delete checkpoint.genresAfter;
-  const enabled = !!(metadataMs && recover);
-  const coversEnabled = !!(metadataMs && recoverArtwork);
+  // Each durable queue has its own cursor in the job store. Keep only the
+  // completed window and request IDs here, including older checkpoint keys.
+  function scan(kind, run, nightlyKey, manualKey) {
+    return {
+      kind,
+      run,
+      nightlyKey,
+      manualKey,
+      enabled: !!(metadataMs && run),
+      id: null,
+      retry: null,
+    };
+  }
+  const genres = scan("genres", recover, "lastGenreNight", "lastManualScan");
+  const covers = scan(
+    "artwork",
+    recoverArtwork,
+    "lastArtworkNight",
+    "lastManualArtwork",
+  );
+  const tracks = scan(
+    "tracklists",
+    recoverTracklists,
+    "lastTrackNight",
+    "lastManualTrack",
+  );
+  const scans = [genres, covers, tracks];
   const start = settings.nightMinutes
     ? [Math.floor(settings.nightStart / 60), settings.nightStart % 60]
         .map((n) => String(n).padStart(2, "0"))
         .join(":")
     : null;
   let views = {},
-    manualId = null,
-    artId = null,
-    artRetry = null,
     lastWorker = null,
-    retry = null,
     connected = false,
     playing = false,
     quietAfter = checkpoint.lastPlay ? checkpoint.lastPlay + 2 * minute : 0,
@@ -116,25 +139,35 @@ export function scheduleReads(
   const historyRequested = (d) =>
     d.visible &&
     (d.manual > (checkpoint.consumed || 0) ||
+      // A new playback session can end while the dashboard stays open.
+      // Consume that signal once, even if the history read fails.
+      checkpoint.lastPlay >
+        Math.max(checkpoint.consumed || 0, checkpoint.lastSyncedAt || 0) ||
       (d.opened > (checkpoint.consumed || 0) &&
         (!checkpoint.lastSyncedAt ||
           d.opened - checkpoint.lastSyncedAt >= historyMs ||
           checkpoint.lastPlay > checkpoint.lastSyncedAt)));
-  function coverTask(date) {
-    if (!coversEnabled) return;
-    if (artId && artId !== checkpoint.lastManualArtwork) {
-      if (artRetry?.id !== artId || now() >= artRetry.after)
-        return { kind: "covers", date: null, manualId: artId };
-    } else if (date && date !== checkpoint.lastArtworkNight)
-      return { kind: "covers", date, manualId: null };
-  }
-  function genreTask(date, d) {
-    if (!enabled) return;
-    if (manualId && manualId !== checkpoint.lastManualScan) {
-      if (retry?.id !== manualId || now() >= retry.after)
-        return { kind: "genres", date: null, manualId, artwork: d.artwork };
-    } else if (date && date !== checkpoint.lastGenreNight)
-      return { kind: "genres", date, manualId: null, artwork: d.artwork };
+  // Rotate after each completed or paused slice. If nobody else is waiting,
+  // keep the current reader open instead of reconnecting every two minutes.
+  function scanTasks(date) {
+    const tasks = [];
+    const last = scans.indexOf(lastWorker);
+    for (let i = 1; i <= scans.length; i++) {
+      const worker = scans[(last + i) % scans.length];
+      if (!worker.enabled) continue;
+      const { kind, id, retry, manualKey, nightlyKey } = worker;
+      if (id && id !== checkpoint[manualKey]) {
+        tasks.push({
+          kind,
+          worker,
+          date: null,
+          manualId: id,
+          after: retry?.id === id ? retry.after : null,
+        });
+      } else if (date && date !== checkpoint[nightlyKey])
+        tasks.push({ kind, worker, date, manualId: null });
+    }
+    return tasks;
   }
   function foreground(d) {
     if (!metadataMs || (!d.albums && !d.artwork.length)) return {};
@@ -149,46 +182,64 @@ export function scheduleReads(
       art: d.artwork.length > 0 && needed(lastArt),
     };
   }
-  function next() {
+  // Use one priority order for the worker and the dashboard. No viewer,
+  // release identifier or artwork key needs to leave the collector.
+  function queue() {
     const d = demand(),
       date = night();
-    if (date && date !== checkpoint.lastNight) return { kind: "night", date };
-    // Alternate durable scans when both have work. One large backlog must
-    // not consume every quiet minute of the nightly maintenance window.
-    const covers = coverTask(date),
-      genres = genreTask(date, d);
-    if (covers && (!genres || lastWorker === "genres")) return covers;
-    if (genres) return genres;
-    if (historyRequested(d)) return { kind: "history" };
+    const tasks = scanTasks(date);
+    const scheduled = date && date !== checkpoint.lastNight;
+    if (scheduled || historyRequested(d))
+      tasks.unshift({
+        kind: "history",
+        date: scheduled ? date : null,
+        after: checkpoint.historyAfter,
+      });
     const { albums, art } = foreground(d);
-    if (albums && !(checkpoint.albumsAfter > now()))
-      return { kind: "metadata", artwork: d.artwork };
-    if (art && !(checkpoint.artAfter > now()))
-      return { kind: "art", artwork: d.artwork };
+    if (albums)
+      tasks.push({
+        kind: "albums",
+        artwork: d.artwork,
+        after: checkpoint.albumsAfter,
+      });
+    if (art)
+      tasks.push({
+        kind: "artwork",
+        artwork: d.artwork,
+        after: checkpoint.artAfter,
+      });
+    return tasks;
+  }
+  // Keep suspended work visible and retain each worker's durable cursor.
+  // Only release the reader for history while background work is paused.
+  const allowed = (task) => task.kind === "history" || !backgroundPaused;
+  const ready = (task) => allowed(task) && !(task.after > now());
+  function next(tasks) {
+    // The nightly pass always starts with history. During a daytime refresh
+    // cooldown, let existing work continue until the history slot opens.
+    const first = tasks[0];
+    if (first?.kind === "history" && first.date && !ready(first)) return;
+    return tasks.find(ready);
   }
   function needed(task) {
-    if (!quiet()) return false;
-    if (task.kind === "night") return night() === task.date;
-    if (task.kind === "genres" || task.kind === "covers") {
-      const date = night();
-      const art = task.kind === "covers";
+    if (!quiet() || !allowed(task)) return false;
+    const d = demand(),
+      date = night();
+    if (task.kind === "history")
+      return task.date ? date === task.date : d.visible;
+    if (date && date !== checkpoint.lastNight) return false;
+    if (historyRequested(d) && !(checkpoint.historyAfter > now())) return false;
+    if (task.worker) {
       if (
         now() >= task.yieldAt &&
-        (art ? genreTask(date, demand()) : coverTask(date))
+        scanTasks(date).some((t) => t.worker !== task.worker && ready(t))
       )
         return false;
-      if (task.date) return date === task.date;
-      // Let the nightly history pass run even during a long manual rescan.
-      return (
-        task.manualId === (art ? artId : manualId) &&
-        (!date || date === checkpoint.lastNight)
-      );
+      return task.date ? date === task.date : task.manualId === task.worker.id;
     }
-    const d = demand();
-    if (task.kind === "art")
+    if (task.kind === "artwork")
       return task.artwork.every((k) => d.artwork.includes(k));
-    if (task.kind === "metadata") return d.albums;
-    return d.visible;
+    return d.albums;
   }
   function cancelIfNeeded() {
     if (job && !needed(job)) job.paused = true;
@@ -207,56 +258,63 @@ export function scheduleReads(
     for (const view of Object.values(views))
       if (!view.closed) consider(view.expires);
     if (!playing) consider(quietAfter);
-    if (retry && retry.id === manualId) consider(retry.after);
-    if (artRetry && artRetry.id === artId) consider(artRetry.after);
-    if (job) consider(job.yieldAt);
-    else if (quiet()) {
-      const task = next();
-      if (task) {
-        if (
-          (task.kind === "night" || task.kind === "history") &&
-          checkpoint.historyAfter > ms
-        )
-          consider(checkpoint.historyAfter);
-        else return ms;
-      } else {
-        const { albums, art } = foreground(demand());
-        if (albums) consider(checkpoint.albumsAfter);
-        if (art) consider(checkpoint.artAfter);
-      }
+    if (job) {
+      if (!job.paused) consider(job.yieldAt);
+      if (job.kind !== "history" && historyRequested(demand()))
+        consider(checkpoint.historyAfter);
+    } else if (quiet()) {
+      const tasks = queue();
+      if (next(tasks)) return ms;
+      for (const task of tasks) if (allowed(task)) consider(task.after);
     }
     return at;
   }
-  function status() {
+  function status(tasks) {
     if (!connected) return "offline";
     if (job && !job.paused) return job.date ? "maintenance" : "syncing";
-    if (next()) return playing ? "playing" : quiet() ? "waiting" : "cooldown";
+    if (tasks[0]?.kind === "history" || next(tasks))
+      return playing ? "playing" : quiet() ? "waiting" : "cooldown";
     return checkpoint.failed ? "error" : "idle";
   }
   function publish(force = false) {
-    const state = status(),
-      genreSchedule = { start, enabled, playing },
+    const tasks = queue();
+    const state = status(tasks),
       seenAt = now(),
+      activeTask = job && !job.paused ? job.kind : null,
+      pendingTasks = [...new Set(tasks.map((t) => t.kind))].filter(
+        (kind) => kind !== activeTask,
+      ),
+      historyReadyAt =
+        pendingTasks.includes("history") && checkpoint.historyAfter > seenAt
+          ? checkpoint.historyAfter
+          : null,
       resumeAt =
         connected && !playing && quietAfter > seenAt ? quietAfter : null;
     if (
       !force &&
       lastSaved?.state === state &&
+      lastSaved.activeTask === activeTask &&
+      lastSaved.historyReadyAt === historyReadyAt &&
+      lastSaved.pendingTasks.join() === pendingTasks.join() &&
       lastSaved.playing === playing &&
       lastSaved.quietAfter === resumeAt &&
       seenAt - lastSaved.seenAt < 15000
     )
       return pending;
-    const artSchedule = { ...genreSchedule, enabled: coversEnabled };
+    const schedule = ({ enabled }) => ({ start, enabled, playing });
     const snapshot = {
       ...checkpoint,
       state,
+      activeTask,
+      pendingTasks,
+      historyReadyAt,
       connected,
       playing,
       quietAfter: resumeAt,
       seenAt,
-      genreSchedule,
-      artSchedule,
+      genreSchedule: schedule(genres),
+      artSchedule: schedule(covers),
+      trackSchedule: schedule(tracks),
     };
     lastSaved = snapshot;
     pending = pending.catch(() => {}).then(() => save(snapshot));
@@ -307,79 +365,72 @@ export function scheduleReads(
           v.expires = expires;
       }
     },
+    setBackgroundPaused(paused) {
+      backgroundPaused = paused;
+      cancelIfNeeded();
+    },
     setManualScan(id) {
-      manualId = id || null;
+      genres.id = id || null;
       cancelIfNeeded();
     },
     setArtworkScan(id) {
-      artId = id || null;
+      covers.id = id || null;
+      cancelIfNeeded();
+    },
+    setTrackScan(id) {
+      tracks.id = id || null;
       cancelIfNeeded();
     },
     async tick() {
       cancelIfNeeded();
-      const task = next();
-      const isHistory = task?.kind === "history" || task?.kind === "night";
-      if (
-        job ||
-        !task ||
-        !quiet() ||
-        (isHistory && checkpoint.historyAfter > now())
-      )
-        return publish();
+      if (job || !quiet()) return publish();
+      const task = next(queue());
+      if (!task) return publish();
+      const isHistory = task.kind === "history";
       job = task;
-      if (task.kind === "genres" || task.kind === "covers") {
+      if (task.worker) {
         task.yieldAt = now() + 2 * minute;
-        lastWorker = task.kind;
+        lastWorker = task.worker;
       }
       const shouldYield = () => !!task.paused || !needed(task);
       try {
-        if (task.kind === "night") checkpoint.lastNight = task.date;
+        if (isHistory && task.date) checkpoint.lastNight = task.date;
         // Reserve maintenance before contacting Roon, even across a restart.
         await publish(true);
         if (shouldYield()) return;
         if (isHistory) {
           const ok = await history({
-            full: task.kind === "night",
+            full: !!task.date,
             shouldYield,
           });
           checkpoint.consumed = now();
           checkpoint.updatedAt = now();
           checkpoint.failed = !ok;
           if (ok) checkpoint.lastSyncedAt = now();
-        } else if (task.kind === "covers") {
-          const changed = await recoverArtwork({
-            date: task.date,
-            manualId: task.manualId,
-            shouldYield,
-          });
-          if (changed) checkpoint.updatedAt = now();
-          if (!shouldYield()) {
-            if (task.date) checkpoint.lastArtworkNight = task.date;
-            else checkpoint.lastManualArtwork = task.manualId;
-          }
-        } else if (task.kind === "genres") {
-          const changed = await recover({
-            date: task.date,
-            manualId: task.manualId,
-            artwork: task.artwork,
+        } else if (task.worker) {
+          const { worker, date, manualId } = task;
+          const changed = await worker.run({
+            date,
+            manualId,
+            ...(worker === genres && { artwork: demand().artwork }),
             shouldYield,
           });
           if (changed) checkpoint.updatedAt = now();
           // Partial scans have their own durable cursor. Resume when quiet,
           // and only within this maintenance window for an automatic pass.
           if (!shouldYield()) {
-            if (task.date) checkpoint.lastGenreNight = task.date;
-            else checkpoint.lastManualScan = task.manualId;
+            if (date) checkpoint[worker.nightlyKey] = date;
+            else checkpoint[worker.manualKey] = manualId;
           }
         } else {
           const options = {
             limit,
             shouldYield,
-            albums: task.kind === "metadata",
+            albums: task.kind === "albums",
             artwork: task.artwork,
           };
           const changed =
-            task.kind === "art"
+            task.kind === "artwork"
               ? await artwork(options)
               : await metadata(options);
           if (changed) checkpoint.updatedAt = now();
@@ -387,7 +438,7 @@ export function scheduleReads(
             // One bounded batch per visible selection. A failed or paused
             // batch can retry after its deadline while demand remains.
             const served = { at: now(), keys: new Set(task.artwork) };
-            if (task.kind === "metadata") lastAlbums = served;
+            if (task.kind === "albums") lastAlbums = served;
             else lastArt = served;
           }
         }
@@ -396,22 +447,19 @@ export function scheduleReads(
         if (isHistory) {
           checkpoint.failed = true;
           checkpoint.consumed = now();
-        } else if (task.kind === "covers") {
-          if (task.date) checkpoint.lastArtworkNight = task.date;
-          else artRetry = { id: task.manualId, after: now() + minute };
-        } else if (task.kind === "genres") {
+        } else if (task.worker) {
           // A failed automatic attempt waits for another night. Back off if
           // the manual job store itself is unavailable and still says queued.
-          if (task.date) checkpoint.lastGenreNight = task.date;
-          else retry = { id: task.manualId, after: now() + minute };
+          if (task.date) checkpoint[task.worker.nightlyKey] = task.date;
+          else task.worker.retry = { id: task.manualId, after: now() + minute };
         }
         throw e;
       } finally {
         if (isHistory) checkpoint.historyAfter = now() + minute;
-        else if (task.kind === "metadata" || task.kind === "art") {
+        else if (!task.worker) {
           const paused = shouldYield();
           const after = now() + (paused ? minute : metadataMs);
-          if (task.kind === "metadata") checkpoint.albumsAfter = after;
+          if (task.kind === "albums") checkpoint.albumsAfter = after;
           else checkpoint.artAfter = after;
         }
         job = null;

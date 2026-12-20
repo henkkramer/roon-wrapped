@@ -3,6 +3,7 @@ import type { Filters, Rank } from "./model";
 import { timeZone } from "./timezone";
 import { elapsed } from "./format";
 import { subscribe, type Sync } from "./events";
+import { SyncActivity, type Scans } from "./SyncActivity";
 import { useCountdown } from "./playback";
 
 const labels = {
@@ -16,7 +17,20 @@ const labels = {
   error: "Sync unavailable",
   maintenance: "Maintenance",
 };
-type Action = "open" | "heartbeat" | "refresh" | "close";
+const activeLabels = {
+  history: "Syncing plays",
+  albums: "Syncing albums",
+  genres: "Syncing genres",
+  artwork: "Syncing artwork",
+  tracklists: "Syncing tracklists",
+};
+type Action =
+  | "open"
+  | "heartbeat"
+  | "refresh"
+  | "close"
+  | "pauseBackground"
+  | "continueBackground";
 
 function demand(filters: Filters, rank: Rank) {
   const { tab, view, genre, primaryGenre } = filters;
@@ -85,8 +99,11 @@ export function SyncStatus({
   reload: RefObject<(revision: string) => void>;
 }) {
   const [snapshot, setSnapshot] = useState<Sync>();
+  const [scans, setScans] = useState<Scans>();
   const status = useCountdown(snapshot);
   const [refreshing, setRefreshing] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [controlError, setControlError] = useState(false);
   const [online, setOnline] = useState(false);
   const send = useRef<(action: Action) => void>(null);
   const need = useRef(demand(filters, rank));
@@ -122,6 +139,30 @@ export function SyncStatus({
       const closing = action === "close";
       if (!closing && (!active || document.visibilityState !== "visible"))
         return;
+      // Household controls outlive a view. Never repeat them on reconnect
+      // or assign them a sequence number from this tab.
+      if (action === "pauseBackground" || action === "continueBackground") {
+        const before = received;
+        setChanging(true);
+        setControlError(false);
+        try {
+          const res = await fetch("/api/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Wrapped": "1" },
+            body: JSON.stringify({ action }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) throw Error();
+          const next: Sync = await res.json();
+          if (typeof next.backgroundPaused !== "boolean") throw Error();
+          if (before === received) setSnapshot(next);
+        } catch {
+          setControlError(true);
+        } finally {
+          setChanging(false);
+        }
+        return;
+      }
       const hints = {
         need: need.current,
         artwork: closing ? [] : covers(),
@@ -149,7 +190,18 @@ export function SyncStatus({
           const next: Sync = await res.json();
           if (sent === seq && before === received)
             setSnapshot(
-              next.state === "idle" ? { ...next, state: "waiting" } : next,
+              next.activeTask === "history"
+                ? next
+                : {
+                    ...next,
+                    state: next.state === "idle" ? "waiting" : next.state,
+                    pendingTasks: [
+                      "history",
+                      ...(next.pendingTasks ?? []).filter(
+                        (task) => task !== "history",
+                      ),
+                    ],
+                  },
             );
         }
       } catch {
@@ -182,7 +234,8 @@ export function SyncStatus({
         if (active) void request("close");
         active = false;
       },
-      receive({ sync, revision }) {
+      receive({ sync, revision, genres, artwork, tracklists }) {
+        setScans({ genres, artwork, tracklists });
         received++;
         if (sync) setSnapshot(sync);
         const changed = seen.current !== null && seen.current !== revision;
@@ -208,8 +261,11 @@ export function SyncStatus({
     status?.state === "cooldown" && !status.quietSeconds
       ? "waiting"
       : status?.state;
+  const historyBusy =
+    status?.activeTask === "history" ||
+    status?.pendingTasks?.includes("history");
   const explanation = {
-    idle: "History refreshes when this tab is visible and new data is available.",
+    idle: "Keep this tab visible to pick up new plays after playback stops.",
     playing:
       "Music is playing in a Roon zone. Sync waits for two quiet minutes after playback stops.",
     cooldown:
@@ -217,19 +273,27 @@ export function SyncStatus({
       (status?.quietSeconds
         ? elapsed(status.quietSeconds) + " remaining."
         : ""),
-    waiting:
-      "Your request is queued. Leave this tab visible for the next check.",
+    waiting: "Leave this tab visible for the next check.",
     stale:
       "Wrapped hasn’t heard from its collector recently. You can still browse saved plays. Check the collector before restarting Roon.",
     offline:
       "The collector is trying to reconnect. If Roon stays offline, check the server address and extension access.",
     error:
       "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
-    maintenance:
-      "Wrapped is checking history, genres or covers in the nightly window.",
-    syncing:
-      "Wrapped is checking history or album details. You can browse while it updates.",
+    maintenance: "Nightly checks continue when you close this tab.",
+    syncing: "You can keep browsing while Wrapped updates.",
   };
+  const paused = status?.backgroundPaused === true;
+  const summary =
+    paused &&
+    (state === "idle" ||
+      (status?.activeTask && status.activeTask !== "history"))
+      ? "Scans paused"
+      : status?.activeTask
+        ? activeLabels[status.activeTask]
+        : state
+          ? labels[state]
+          : "Roon Server";
   const stamp = status?.lastSyncedAt && new Date(status.lastSyncedAt);
   return (
     <div className="source sync">
@@ -238,7 +302,7 @@ export function SyncStatus({
           <span role="status" aria-atomic="true">
             <strong>
               <i className={status?.connected ? "connected" : ""} />
-              {state ? labels[state] : "Roon Server"}
+              {summary}
             </strong>
             {stamp ? (
               <time
@@ -265,11 +329,59 @@ export function SyncStatus({
             )}
           </span>
         </summary>
-        <p>
-          {state ? explanation[state] : "Checking the collector…"}
-          <br />
-          Hiding this tab pauses its requests. Scheduled checks run separately.
-        </p>
+        <div className="sync-panel">
+          <div className="sync-title">
+            <b>Sync activity</b>
+            {status && (
+              <span>
+                {status.connected ? "Connected" : "Checking connection"}
+              </span>
+            )}
+          </div>
+          {status && <SyncActivity status={status} scans={scans} />}
+          <div className="sync-controls">
+            <div id="background-sync-scope">
+              <b>{paused ? "Background syncs paused" : "Background syncs"}</b>
+              <p>For all listeners. History stays on.</p>
+            </div>
+            <button
+              type="button"
+              disabled={!online || changing || !status}
+              aria-describedby="background-sync-scope"
+              onClick={() =>
+                send.current?.(
+                  paused ? "continueBackground" : "pauseBackground",
+                )
+              }
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+                fill="currentColor"
+              >
+                <path
+                  d={paused ? "M4 2L14 8L4 14Z" : "M3 2H7V14H3ZM9 2H13V14H9Z"}
+                />
+              </svg>
+              {paused ? "Continue" : "Pause"}
+            </button>
+          </div>
+          {controlError && (
+            <p role="alert">
+              Couldn’t confirm the change. Check the connection and try again.
+            </p>
+          )}
+          <p>
+            {state ? explanation[state] : "Checking the collector…"}{" "}
+            {status?.connected &&
+              !paused &&
+              (historyBusy
+                ? "Listening history takes priority over album updates."
+                : "Refresh checks for new plays first.")}
+          </p>
+        </div>
       </details>
       <button
         type="button"
@@ -279,12 +391,7 @@ export function SyncStatus({
             ? "Refresh listening history"
             : "Waiting for Wrapped to reconnect"
         }
-        disabled={
-          !online ||
-          refreshing ||
-          state === "syncing" ||
-          state === "maintenance"
-        }
+        disabled={!online || refreshing || historyBusy}
         onClick={() => send.current?.("refresh")}
       >
         <svg

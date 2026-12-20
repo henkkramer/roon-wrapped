@@ -108,22 +108,18 @@ function partialTracks(core, key, album) {
     .sort(byPosition);
 }
 
-// The nightly reader can limit work to missing Main editions. Both it and
-// visible album views share the same last-attempt timestamp and retry delay.
-export async function albumWork(
-  db,
-  { albums = false, artwork = [], mainsOnly = false } = {},
-) {
+// A visible album view can pick up overdue metadata in a small batch.
+// The separate nightly queue also includes unplayed group members.
+export async function albumWork(db, { albums = false, artwork = [] } = {}) {
   if (!albums) return [];
   const { changes } = await readCorrections(db);
   const mains = [...groupPlan(changes).groups.keys()].filter((id) =>
     /^[^/]+\/[1-9]\d*$/.test(id),
   );
-  if (mainsOnly && !mains.length) return [];
   const { rows } = await db.query(
     `
     WITH history AS (
-      SELECT body FROM plays WHERE NOT $3::boolean OR body->>'albumId'=ANY($2::text[])
+      SELECT body FROM plays
       UNION ALL
       SELECT body FROM play_archive
       WHERE cardinality($2::text[])>0 AND body->>'albumId'=ANY($2::text[])
@@ -143,22 +139,24 @@ export async function albumWork(
         t.key IS NULL AS fresh, t.checked AS last_check,
         t.key IS NULL OR t.checked < now() - CASE
           WHEN t.status='verified' AND (t.details IS NOT NULL OR NOT EXISTS (SELECT 1 FROM library))
-          THEN interval '30 days' ELSE interval '1 day' END AS tracks
+          THEN interval '30 days'
+          WHEN t.status='incomplete' AND t.track_scan_id IS NOT NULL THEN interval '7 days'
+          ELSE interval '1 day' END AS tracks
       FROM editions e FULL JOIN library l USING (key)
       LEFT JOIN album_tracklists t USING (key)
       WHERE coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
     )
-    SELECT key, tracks FROM candidates WHERE tracks AND (NOT $3::boolean OR priority)
+    SELECT key, tracks FROM candidates WHERE tracks
     ORDER BY priority DESC, visible DESC, fresh DESC, row_number() OVER (
       PARTITION BY priority, visible, fresh, owned
       ORDER BY last_check NULLS FIRST, plays DESC, heard DESC, key
     ), owned DESC LIMIT 40`,
-    [artwork, mains, mainsOnly],
+    [artwork, mains],
   );
   return rows;
 }
 
-async function saveTracks(db, key, album, tracks) {
+export async function saveTracks(db, key, album, tracks, scan) {
   const status = tracks ? "verified" : album ? "incomplete" : "unavailable";
   const [core, edition] = key.split("/");
   let details = catalogDetail(core, edition, album, tracks);
@@ -166,20 +164,33 @@ async function saveTracks(db, key, album, tracks) {
     const choices = partialTracks(core, edition, album);
     if (choices.length) details = { ...details, partialTracks: choices };
   }
+  // Checkpoint the scan and edition together. A daytime lookup has no
+  // job and must leave the cursor and membership fingerprint untouched.
+  const progress = scan
+    ? `WITH progress AS (
+      UPDATE metadata SET body=$6 WHERE key='trackJob'
+        AND body->>'id'=$7 AND body->>'state'='running'
+      RETURNING 1
+    )`
+    : "";
   // Status and checked describe the last attempt. A failed refresh leaves
   // the last verified edition intact, including its original verified time.
-  await db.query(
-    `
-    INSERT INTO album_tracklists AS old(key, source, status, expected, tracks, verified,details)
-    VALUES ($1,'Loom',$2,$3,$4,CASE WHEN $2='verified' THEN now() END,${details ? "$5" : "NULL"})
+  return db.query(
+    `${progress}
+    INSERT INTO album_tracklists AS old(key, source, status, expected, tracks, verified, details
+      ${scan ? ", track_scan_id, track_group" : ""})
+    SELECT $1,'Loom',$2,$3,$4,CASE WHEN $2='verified' THEN now() END,${details || scan ? "$5" : "NULL"}
+      ${scan ? ", $7::text::uuid, $8 FROM progress" : ""}
     ON CONFLICT(key) DO UPDATE SET
       checked=excluded.checked, status=excluded.status,
+      ${scan ? "track_scan_id=excluded.track_scan_id, track_group=excluded.track_group," : ""}
       tracks=coalesce(excluded.tracks,old.tracks),
       details=CASE
         WHEN excluded.tracks IS NOT NULL THEN coalesce(excluded.details, nullif(old.details - 'partialTracks','{}'::jsonb))
         WHEN old.verified IS NOT NULL THEN coalesce(old.details, nullif(excluded.details - 'partialTracks','{}'::jsonb))
-        WHEN old.details ? 'partialTracks' AND NOT (excluded.details ? 'partialTracks')
-          THEN old.details || excluded.details
+        WHEN jsonb_array_length(old.details->'partialTracks') >
+             coalesce(jsonb_array_length(excluded.details->'partialTracks'),0)
+          THEN old.details || coalesce(excluded.details - 'partialTracks','{}'::jsonb)
         ELSE coalesce(excluded.details,old.details) END,
       expected=coalesce(excluded.expected,old.expected),
       verified=coalesce(excluded.verified,old.verified)`,
@@ -188,7 +199,8 @@ async function saveTracks(db, key, album, tracks) {
       status,
       tracks?.length ?? null,
       tracks ? JSON.stringify(tracks) : null,
-      ...(details ? [JSON.stringify(details)] : []),
+      ...(details ? [JSON.stringify(details)] : scan ? [null] : []),
+      ...(scan ? [scan.job, scan.job.id, scan.group] : []),
     ],
   );
 }

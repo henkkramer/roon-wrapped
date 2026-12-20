@@ -3,6 +3,7 @@ import { elapsed } from "./format";
 
 export type Playback = {
   connected: boolean;
+  backgroundPaused?: boolean;
   playing: boolean;
   quietSeconds: number;
 };
@@ -32,7 +33,13 @@ export function useCountdown<T extends Playback>(snapshot?: T): T | undefined {
     : snapshot;
 }
 
-export function scanDelay({ connected, playing, quietSeconds }: Playback) {
+export function scanDelay({
+  connected,
+  playing,
+  quietSeconds,
+  backgroundPaused,
+}: Playback) {
+  if (backgroundPaused) return "Background syncs paused";
   if (!connected) return "Waiting for Roon to reconnect";
   if (playing) return "Paused for playback";
   if (quietSeconds > 0)

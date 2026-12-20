@@ -10,9 +10,10 @@ import {
 import {
   matchChange,
   matchSuggestions,
+  matchTracks,
   pendingAssigned,
 } from "../server/track-links.mjs";
-import { listSongs, songKey } from "../server/track-review.mjs";
+import { destinations, listSongs, songKey } from "../server/track-review.mjs";
 import { verifiedEdition } from "../server/records.mjs";
 
 const artist = "Night Choir";
@@ -367,4 +368,129 @@ test("keep, typed credits and direct track selections bypass the assignment queu
     { trackId: "new1", track: title },
   ])
     assert.deepEqual(matchSuggestions(report([assign(source, options)])), []);
+});
+
+test("Add to Album supplies a reusable track even on an empty list, without certifying order", () => {
+  const rule = assign();
+  const another = {
+    ...source,
+    id: "p3",
+    trackId: "third",
+    track: "Evening Star",
+  };
+  const rows = [source, { ...source, id: "p2" }, another];
+  const rules = [rule, assign(another, { id: "other" })];
+  const data = report(rules, rows, []);
+  const key = songKey(source);
+  assert.deepEqual(matchTracks(data, { source: key }).tracks, []);
+  const decision = { source: key, trackId: null, addToAlbum: true };
+  const add = { ...matchChange(data, { decisions: [decision] }), id: "add" };
+  assert.equal(add.count, 2);
+  assert.match(add.label, /Added to album/);
+  const history = [add, ...rules];
+  const replay = (changes, editions = []) =>
+    report(
+      readJournal({
+        changes: JSON.parse(JSON.stringify(encodeJournal(changes))),
+      }).changes,
+      rows,
+      editions,
+    );
+  const saved = replay(history);
+  assert.equal(saved.rows.length, 3);
+  assert.deepEqual(
+    matchSuggestions(saved).map((s) => s.source),
+    [songKey(another)],
+  );
+  const added = saved.rows.filter((row) => songKey(row) === key);
+  assert.equal(added.length, 2);
+  assert.ok(
+    added.every(
+      (row) =>
+        row.albumId === "new" &&
+        row.trackId === source.trackId &&
+        row.approvedMatch &&
+        row.unmatchedEdition,
+    ),
+  );
+  const tracks = (r) => destinations(r).get("new").tracks;
+  assert.deepEqual(
+    tracks(saved).map((t) => [t.title, t.added, t.number]),
+    [[title, true, undefined]],
+  );
+  const options = matchTracks(saved, { source: songKey(another) }).tracks;
+  assert.deepEqual(
+    options.map((t) => [t.track, t.added]),
+    [[title, true]],
+  );
+  const undo = toggle(history, { id: "add", active: false });
+  assert.equal(tracks(replay(undo)).length, 0);
+  assert.equal(matchSuggestions(replay(undo)).length, 2);
+  assert.equal(
+    tracks(replay(toggle(undo, { id: "add", active: true }))).length,
+    1,
+  );
+  assert.equal(
+    tracks(report([choose(data, null), ...rules], rows, [])).length,
+    0,
+  );
+  assert.equal(
+    tracks(replay([assign(source, { id: "reassigned" }), ...history])).length,
+    0,
+  );
+  const scanned = replay(history, [edition("new", ["Opening"])]);
+  assert.deepEqual(
+    tracks(scanned).map((t) => t.title),
+    ["Opening", title],
+  );
+  assert.equal(verifiedEdition(scanned, "new", scanned.rows), false);
+  const restored = replay(history, [edition("new", ["Opening", title])]);
+  assert.deepEqual(
+    tracks(restored).map((t) => [t.title, t.number]),
+    [
+      ["Opening", 1],
+      [title, 2],
+    ],
+  );
+  assert.equal(matchSuggestions(restored).length, 1);
+  assert.equal(tracks(replay(history)).length, 1);
+  for (const invalid of [
+    { addToAlbum: 1 },
+    { trackId: "new1" },
+    { manual: true },
+    { allowPerformanceChange: true },
+    { source: "invalid" },
+  ])
+    assert.throws(
+      () => matchChange(data, { decisions: [{ ...decision, ...invalid }] }),
+      { status: 400 },
+    );
+  assert.throws(() => matchChange(saved, { decisions: [decision] }), {
+    status: 400,
+  });
+});
+
+test("a grouped song can be added as a distinct bonus recording without changing the main disc", () => {
+  const group = {
+    kind: "albums",
+    sources: ["old"],
+    target: "new",
+    album: "New edition",
+  };
+  const main = edition("new", ["Winter Light"]);
+  const data = report([group], [source], [main]);
+  const add = matchChange(data, {
+    decisions: [{ source: songKey(source), trackId: null, addToAlbum: true }],
+  });
+  const saved = report([add, group], [source], [main]);
+  assert.equal(matchSuggestions(saved).length, 0);
+  assert.deepEqual(
+    destinations(saved)
+      .get("new")
+      .tracks.map((t) => t.title),
+    ["Winter Light", title],
+  );
+  assert.equal(saved.rows[0].trackId, source.trackId);
+  assert.equal(main.tracks.length, 1);
+  assert.ok(saved.rows[0].unmatchedEdition);
 });

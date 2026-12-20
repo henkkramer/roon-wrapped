@@ -134,7 +134,7 @@ function index(data) {
         album.id,
         album.album,
         album.artist,
-        tracks.filter((t) => !t.otherAlbum),
+        tracks.filter((t) => !t.otherAlbum && !t.added),
       ),
       destination: album,
     });

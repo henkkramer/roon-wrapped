@@ -47,6 +47,8 @@ export async function schema() {
  );
  CREATE TABLE IF NOT EXISTS art_misses(key text PRIMARY KEY,checked timestamptz NOT NULL DEFAULT now());
  ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS details jsonb;
+ ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS track_scan_id uuid;
+ ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS track_group text;
  CREATE TABLE IF NOT EXISTS art(key text PRIMARY KEY, bytes bytea NOT NULL, mime text NOT NULL);
  ${artworkSchema}
  ${notificationSchema}

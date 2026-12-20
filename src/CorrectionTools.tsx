@@ -43,6 +43,7 @@ type Candidate = {
   sameTrack?: boolean;
   otherAlbum?: string;
   partial?: boolean;
+  added?: boolean;
   disc?: number;
   number?: number;
 };
@@ -109,6 +110,7 @@ export type ToolChange =
       decisions: {
         source: string;
         trackId: string | null;
+        addToAlbum?: true;
         manual?: true;
         allowPerformanceChange?: true;
       }[];
@@ -426,12 +428,16 @@ const candidateLabel = (c: Candidate) =>
   " · " +
   c.artist +
   position(c) +
-  (c.otherAlbum
-    ? " · From " + c.otherAlbum
-    : c.partial
-      ? " · Partial list"
-      : "");
+  (c.added
+    ? " · Added in Wrapped"
+    : c.otherAlbum
+      ? " · From " + c.otherAlbum
+      : c.partial
+        ? " · Partial list"
+        : "");
 const maxBatch = 500;
+// Local select value only. The server derives every credit from the pending song.
+const addToAlbum = ":add-to-album";
 
 type TrackReader = {
   request: AdminRequest;
@@ -442,14 +448,15 @@ function ManualTrack({
   request,
   stale,
   overview: { version, revision },
-  source,
+  song,
   selected,
   choose,
 }: TrackReader & {
-  source: string;
+  song: Suggestion;
   selected?: Candidate;
   choose: (track: Candidate | null) => void;
 }) {
+  const { source } = song;
   const [tracks, setTracks] = useState<Candidate[] | null>();
   useEffect(() => {
     const controller = new AbortController();
@@ -475,13 +482,6 @@ function ManualTrack({
         Couldn’t load the tracks. Close the picker and try again.
       </span>
     );
-  if (!tracks.length)
-    return (
-      <span role="status">
-        No tracks are available on this album yet. You can change the album in
-        Check credits.
-      </span>
-    );
   return (
     <>
       <label className="wa-label">
@@ -490,10 +490,20 @@ function ManualTrack({
           aria-label="Album track"
           value={selected?.trackId ?? ""}
           onChange={(event) =>
-            choose(tracks.find((t) => t.trackId === event.target.value) ?? null)
+            choose(
+              event.target.value === addToAlbum
+                ? {
+                    trackId: addToAlbum,
+                    track: song.track,
+                    artist: song.artist,
+                  }
+                : (tracks.find((t) => t.trackId === event.target.value) ??
+                    null),
+            )
           }
         >
           <option value="">Select a track…</option>
+          <option value={addToAlbum}>Add to Album</option>
           {tracks.map((t) => (
             <option key={t.trackId} value={t.trackId}>
               {candidateLabel(t)}
@@ -503,9 +513,22 @@ function ManualTrack({
       </label>
       {selected && <b>{candidateLabel(selected)}</b>}
       <small role="status">
-        {selected?.performanceMismatch
-          ? "Live and studio labels differ. Choose Override match only if you know this is the same recording."
-          : "Choose Override match to use this recording for this song only."}
+        {selected?.trackId === addToAlbum ? (
+          <>
+            Add “{song.track}” to {song.album} in Wrapped. Your plays stay the
+            same. No disc or track number is assigned.
+          </>
+        ) : !selected ? (
+          tracks.length ? (
+            "Missing a song? Choose Add to Album to include it in Wrapped."
+          ) : (
+            "No tracks found. Choose Add to Album to include this song in Wrapped."
+          )
+        ) : selected.performanceMismatch ? (
+          "Live and studio labels differ. Choose Override match only if you know this is the same recording."
+        ) : (
+          "Choose Override match to use this recording for this song only."
+        )}
       </small>
     </>
   );
@@ -582,17 +605,21 @@ export function MatchSongs({
     preview(
       {
         kind: "matches",
-        decisions: Array.from(decisions, ([source, trackId]) => ({
-          source,
-          trackId,
-          ...(trackId &&
-            manual.has(source) && {
-              manual: true as const,
-              ...(manual.get(source)?.performanceMismatch && {
-                allowPerformanceChange: true as const,
-              }),
-            }),
-        })),
+        decisions: Array.from(decisions, ([source, trackId]) =>
+          trackId === addToAlbum
+            ? { source, trackId: null, addToAlbum: true as const }
+            : {
+                source,
+                trackId,
+                ...(trackId &&
+                  manual.has(source) && {
+                    manual: true as const,
+                    ...(manual.get(source)?.performanceMismatch && {
+                      allowPerformanceChange: true as const,
+                    }),
+                  }),
+              },
+        ),
       },
       <ul className="wa-list">
         {selected.map((s) => {
@@ -606,20 +633,24 @@ export function MatchSongs({
                 {s.sourceAlbum} · {playCount(s.count)}
               </span>
               <span>
-                {link?.sameTrack
-                  ? "Confirm “" +
-                    candidateLabel(link) +
-                    "” on " +
+                {link?.trackId === addToAlbum
+                  ? "Add to " +
                     s.album +
-                    ". Play counts stay the same."
-                  : link
-                    ? (manual.has(s.source)
-                        ? "Manually match with “"
-                        : "Match with “") +
+                    " in Wrapped without a track number. Play counts stay the same."
+                  : link?.sameTrack
+                    ? "Confirm “" +
                       candidateLabel(link) +
                       "” on " +
-                      s.album
-                    : "Keep separate"}
+                      s.album +
+                      ". Play counts stay the same."
+                    : link
+                      ? (manual.has(s.source)
+                          ? "Manually match with “"
+                          : "Match with “") +
+                        candidateLabel(link) +
+                        "” on " +
+                        s.album
+                      : "Keep separate"}
               </span>
               {link?.performanceMismatch && (
                 <strong>
@@ -636,7 +667,13 @@ export function MatchSongs({
   const approved = selected.filter(
     (s) => decisions.get(s.source) !== null,
   ).length;
-  const confirmations = selected.filter((s) => choice(s)?.sameTrack).length;
+  const confirmations = selected.filter(
+    (s) => decisions.get(s.source) !== null && choice(s)?.sameTrack,
+  ).length;
+  const additions = selected.filter(
+    (s) => decisions.get(s.source) === addToAlbum,
+  ).length;
+  const matchesPicked = approved - confirmations - additions;
   return (
     <section className="wa-sheet">
       <h2>Match songs</h2>
@@ -763,7 +800,7 @@ export function MatchSongs({
                       request={request}
                       stale={stale}
                       overview={overview}
-                      source={s.source}
+                      song={s}
                       selected={candidate}
                       choose={(track) => override(s.source, track)}
                     />
@@ -826,11 +863,13 @@ export function MatchSongs({
                       candidate && decide(s.source, candidate.trackId)
                     }
                   >
-                    {manual.has(s.source)
-                      ? "Override match"
-                      : candidate?.sameTrack
-                        ? "Confirm"
-                        : "Match"}
+                    {candidate?.trackId === addToAlbum
+                      ? "Add to Album"
+                      : manual.has(s.source)
+                        ? "Override match"
+                        : candidate?.sameTrack
+                          ? "Confirm"
+                          : "Match"}
                   </button>
                   {!candidate?.sameTrack && (
                     <button
@@ -860,8 +899,8 @@ export function MatchSongs({
           <b role="status">
             {[
               confirmations && count(confirmations, "confirmation"),
-              approved > confirmations &&
-                count(approved - confirmations, "match", "matches"),
+              additions && count(additions, "addition"),
+              matchesPicked && count(matchesPicked, "match", "matches"),
               picked > approved && picked - approved + " kept separate",
             ]
               .filter(Boolean)

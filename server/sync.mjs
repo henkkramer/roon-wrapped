@@ -121,6 +121,7 @@ export async function registerView(db, input) {
   }
 }
 
+const tasks = new Set(["history", "albums", "artwork", "genres", "tracklists"]);
 export function syncStatus(saved, now = Date.now()) {
   const live = saved?.seenAt > now - 35_000;
   const connected = live && !!saved.connected;
@@ -139,13 +140,44 @@ export function syncStatus(saved, now = Date.now()) {
       ? Math.ceil((saved.quietAfter - now) / 1000)
       : 0;
   const state = live ? saved.state : "stale";
+  // Publish only the type of work. Album IDs, view leases and collector
+  // checkpoints stay private. Older collectors have no task information.
+  const activity = {};
+  if (live && Array.isArray(saved.pendingTasks)) {
+    const active =
+      connected && tasks.has(saved.activeTask) ? saved.activeTask : null;
+    const pending = [
+      ...new Set(
+        saved.pendingTasks.filter((t) => t !== active && tasks.has(t)),
+      ),
+    ];
+    activity.activeTask = active;
+    activity.pendingTasks = pending;
+    activity.historyFailed = saved.failed === true;
+    activity.historyReadyAt =
+      pending.includes("history") &&
+      Number.isSafeInteger(saved.historyReadyAt) &&
+      saved.historyReadyAt > now
+        ? saved.historyReadyAt
+        : null;
+  }
   return {
+    ...activity,
     state: state === "cooldown" && !quietSeconds ? "waiting" : state,
     connected,
     playing,
     quietSeconds,
     lastSyncedAt: saved?.lastSyncedAt ?? null,
     updatedAt: saved?.updatedAt ?? null,
+  };
+}
+
+// Shared control is independent of a dashboard lease and of the collector's
+// heartbeat. Neither closing a view nor writing syncState can clear it.
+export function syncSnapshot(meta) {
+  return {
+    ...syncStatus(meta.syncState),
+    backgroundPaused: meta.backgroundPaused === true,
   };
 }
 
@@ -159,13 +191,32 @@ export function handleSync(db) {
         throw new SubmissionError(405, "Unsupported method.");
       }
       if (!db) throw new SubmissionError(404, "Demo mode uses local data.");
-      if (req.method === "POST")
-        await registerView(db, await submission(req, "1", 12 * 1024));
+      if (req.method === "POST") {
+        const input = await submission(req, "1", 12 * 1024);
+        if (
+          input?.action === "pauseBackground" ||
+          input?.action === "continueBackground"
+        ) {
+          if (Object.keys(input).length !== 1)
+            throw new SubmissionError(400, "Invalid background sync request.");
+          await db.query(
+            `INSERT INTO metadata AS old(key,body) VALUES ('backgroundPaused',$1::jsonb)
+            ON CONFLICT(key) DO UPDATE SET body=excluded.body
+            WHERE old.body IS DISTINCT FROM excluded.body`,
+            [input.action === "pauseBackground"],
+          );
+        } else await registerView(db, input);
+      }
       const { rows } = await db.query(
-        "SELECT body FROM metadata WHERE key='syncState'",
+        "SELECT key,body FROM metadata WHERE key IN ('syncState','backgroundPaused')",
       );
-      const status = syncStatus(rows[0]?.body);
-      res.end(JSON.stringify(status));
+      res.end(
+        JSON.stringify(
+          syncSnapshot(
+            Object.fromEntries(rows.map(({ key, body }) => [key, body])),
+          ),
+        ),
+      );
     } catch (e) {
       const known = e instanceof SubmissionError;
       res.statusCode = known ? e.status : 503;

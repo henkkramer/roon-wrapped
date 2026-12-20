@@ -6,8 +6,12 @@ import { managedHistory } from "./managed.mjs";
 import { observations } from "./observe.mjs";
 import { digest } from "./loom.mjs";
 import { collectorSettings, readAlarm, scheduleReads } from "./schedule.mjs";
-import { enrich, cacheArt, refreshMains } from "./enrich.mjs";
+import { enrich, cacheArt } from "./enrich.mjs";
 import { pauseInterruptedArtwork, recoverArtwork } from "./artwork.mjs";
+import {
+  pauseInterruptedTracklists,
+  recoverTracklists,
+} from "./tracklist-recovery.mjs";
 import { activeArtwork } from "../server/artwork.mjs";
 import {
   pauseInterruptedScan,
@@ -22,6 +26,7 @@ if (!leader.rows[0].ok)
   throw Error("A collector is already active for this database");
 await pauseInterruptedScan();
 await pauseInterruptedArtwork();
+await pauseInterruptedTracklists();
 let core = null,
   subscribed = false,
   generation = 0;
@@ -38,11 +43,15 @@ const setStatus = (msg) => {
 };
 const reads = scheduleReads(settings, {
   initial: await getMeta("syncState"),
+  backgroundPaused: (await getMeta("backgroundPaused")) === true,
   save: (snapshot) => putMeta("syncState", snapshot),
   history: updateHistory,
   metadata: enrich,
   recover: process.env.LOOM_BIN
     ? (options) => recoverGenres({ ...options, core: core?.core_id })
+    : undefined,
+  recoverTracklists: process.env.LOOM_BIN
+    ? (options) => recoverTracklists({ ...options, core: core?.core_id })
     : undefined,
   artwork: (options) => cacheArt(core?.services.RoonApiImage, options),
   recoverArtwork: (options) =>
@@ -69,13 +78,14 @@ async function refreshDemand() {
     do {
       queued = false;
       const { rows } = await pool.query(
-        "SELECT key,body FROM metadata WHERE key IN ('syncViews','genreJob','artJob')",
+        "SELECT key,body FROM metadata WHERE key IN ('syncViews','genreJob','artJob','trackJob','backgroundPaused')",
       );
-      const { syncViews, genreJob, artJob } = Object.fromEntries(
-        rows.map(({ key, body }) => [key, body]),
-      );
+      const { syncViews, genreJob, artJob, trackJob, backgroundPaused } =
+        Object.fromEntries(rows.map(({ key, body }) => [key, body]));
+      reads.setBackgroundPaused(backgroundPaused === true);
       reads.setViews(syncViews);
       reads.setManualScan(pendingManual(genreJob));
+      reads.setTrackScan(pendingManual(trackJob));
       reads.setArtworkScan(
         artJob?.source === "manual" && activeArtwork(artJob) ? artJob.id : null,
       );
@@ -83,8 +93,10 @@ async function refreshDemand() {
       void alarm.run();
     } while (queued);
   } catch (e) {
+    reads.setBackgroundPaused(true);
     reads.setViews({});
     reads.setManualScan(null);
+    reads.setTrackScan(null);
     reads.setArtworkScan(null);
     alarm.arm();
     console.error("Dashboard status:", e.message);
@@ -237,13 +249,7 @@ async function updateHistory(options) {
       ) {
         const status = await managedHistory(
           core?.core_id || process.env.ROON_CORE_ID,
-          {
-            ...options,
-            ...(settings.metadataMs && {
-              refreshMains: (reader, shouldYield) =>
-                refreshMains(reader, settings.limit, shouldYield),
-            }),
-          },
+          options,
         );
         await putMeta("loom", status);
         return !!status && !status.includes("history pending:");

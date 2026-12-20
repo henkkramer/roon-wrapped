@@ -70,11 +70,25 @@ Group the editions under **Admin → Album editions**. Wrapped combines clear so
 
 </details>
 
+### Catch up on new plays
+
+Open the sync status next to **Refresh** to see listening history, album details, genres, tracklists and artwork. **Refresh** puts new plays first, even during a long scan. Use **Pause** to hold background work for everyone and **Continue** to resume it. Listening history stays available.
+
+![Sync activity showing listening history first and progress on two background scans](docs/sync-activity-demo.png)
+
 ### What if the live label is missing?
 
 In **Match songs**, select **Choose track** even if you see **No suggested track**. Pick a track from the linked album and check its disc and number. If you recognise the recording, choose **Override match**, then **Preview decisions** and **Save decisions**. The override applies only to that song and album link. You can undo it in **Change log**.
 
 ![A listener reviews a live recording with a missing live label on its linked album](docs/manual-track-demo.png)
+
+### What if a bonus song is missing?
+
+In **Match songs**, select **Choose track → Add to Album**. Preview your decision and save it. The song becomes a choice for future matches, even when the album has no tracklist. Wrapped keeps the original plays and leaves the disc and track number open.
+
+![A listener adds the fictional song Paper Planets to Glass Houses in Wrapped](docs/add-to-album-demo.png)
+
+**Admin → Tracklists** shows [nightly progress and manual retries](INSTALL.md#recover-album-tracklists). Wrapped checks missing lists and revisits every edition when you create or change a group. Your additions survive rescans.
 
 ### Did a moved album leave a dozen songs to fix?
 

@@ -198,6 +198,40 @@ export async function checkLive(pool, stateDir, container) {
       });
       assert.equal(res.status, 200);
     };
+    // Pause belongs to the installation. It wakes the collector and updates
+    // both the dashboard and Admin stream without opening a listening view.
+    const control = async (action) => {
+      const response = await fetch(base + "/api/sync", {
+        signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Wrapped": "1" },
+        body: JSON.stringify({ action }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).backgroundPaused;
+    };
+    for (const paused of [true, false]) {
+      const action = paused ? "pauseBackground" : "continueBackground";
+      assert.equal(await control(action), paused);
+      const frames = await Promise.all(
+        [a, b].map((next) =>
+          next((event) => event.sync.backgroundPaused === paused),
+        ),
+      );
+      for (const frame of frames) {
+        assert.equal(frame.revision, initial.revision);
+        for (const scan of ["genres", "artwork", "tracklists"])
+          assert.equal(frame[scan].backgroundPaused, paused);
+      }
+      assert.equal(await control(action), paused);
+      const status = await (await fetch(base + "/api/sync", { signal })).json();
+      assert.equal(status.backgroundPaused, paused);
+      assert.equal(
+        (await db.query("SELECT key FROM metadata WHERE key='syncViews'"))
+          .rowCount,
+        0,
+      );
+    }
     await view("open", 1);
     const report = async () => {
       const res = await fetch(base + "/api/report?year=all", { signal });
@@ -237,8 +271,11 @@ export async function checkLive(pool, stateDir, container) {
     for (const frame of paused) {
       assert.equal(frame.revision, initial.revision);
       assert.equal(frame.sync.playing, false);
+      assert.deepEqual(frame.sync.pendingTasks, ["history"]);
+      assert.equal(frame.sync.activeTask, null);
       assert.equal(frame.artwork.playing, false);
       assert.equal(frame.genres.playing, false);
+      assert.equal(frame.tracklists.playing, false);
     }
     await db.query("LISTEN wrapped_sync");
     const wake = once(db, "notification", { signal });
@@ -254,6 +291,19 @@ export async function checkLive(pool, stateDir, container) {
     const queued = await b((x) => x.genres.job?.state === "queued");
     assert.ok(!JSON.stringify(queued).includes("private"));
     assert.equal(queued.revision, initial.revision);
+    const trackWake = once(db, "notification", { signal });
+    await write("trackJob", {
+      id: "track-test",
+      mode: "missing",
+      source: "manual",
+      state: "queued",
+      done: 0,
+    });
+    assert.equal((await trackWake)[0].channel, "wrapped_sync");
+    const tracks = await b((x) => x.tracklists.job?.state === "queued");
+    assert.equal(tracks.tracklists.job.mode, "missing");
+    assert.equal(tracks.revision, initial.revision);
+    await db.query("DELETE FROM metadata WHERE key='trackJob'");
     await db.query("INSERT INTO plays VALUES ('sample',$1)", [
       {
         id: "sample",

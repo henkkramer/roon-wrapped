@@ -78,7 +78,26 @@ export function liveEvidence(edition) {
 
 // Both the credits picker and Match songs must see the same main edition.
 // Never splice positions from a different pressing into its tracklist.
-export function reviewTracks(edition, heard, group, editions) {
+export const addedTrack = Symbol("track added in Wrapped");
+const identity = (t) => JSON.stringify([t.base, t.concert, t.credit]);
+
+export function reviewTracks(edition, heard, group, editions, additions) {
+  const result = knownTracks(edition, heard, group, editions);
+  if (!additions?.size) return result;
+  // A later scan can fill in the official position. Prefer it in the picker,
+  // while retaining the listener's choice if that list goes missing again.
+  const ids = new Set(result.items.map((t) => t.trackId));
+  const names = new Set(result.items.map(identity));
+  for (const track of additions.values()) {
+    if (ids.has(track.trackId) || names.has(identity(track))) continue;
+    result.items.push(track);
+    ids.add(track.trackId);
+    names.add(identity(track));
+  }
+  return result;
+}
+
+function knownTracks(edition, heard, group, editions) {
   const list = verified(edition);
   function entries(source, tracks, primary) {
     const details = source?.details;
@@ -127,14 +146,13 @@ export function reviewTracks(edition, heard, group, editions) {
   }
   // Prefer every known main recording over a similarly named fallback.
   // Keep different performers and live takes distinguishable.
-  const key = (t) => JSON.stringify([t.base, t.concert, t.credit]);
-  const mainTitles = new Set(items.map(key));
+  const mainTitles = new Set(items.map(identity));
   for (const id of group?.sources ?? []) {
     const sibling = editions.get(id);
     const tracks = verified(sibling);
     if (!tracks) continue;
     for (const item of entries(sibling, tracks, false)) {
-      if (known.has(item.trackId) || mainTitles.has(key(item))) continue;
+      if (known.has(item.trackId) || mainTitles.has(identity(item))) continue;
       items.push(item);
       known.add(item.trackId);
     }
