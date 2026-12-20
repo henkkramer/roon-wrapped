@@ -31,6 +31,7 @@ type Candidate = {
   track: string;
   artist: string;
   reason: string;
+  sameTrack?: boolean;
   disc?: number;
   number?: number;
 };
@@ -435,17 +436,17 @@ export function MatchSongs({
     s.candidates.length === 1
       ? s.candidates[0]
       : s.candidates.find((c) => c.trackId === choices.get(s.source));
+  const onlyConfirmations =
+    shown.length > 0 && shown.every((s) => choice(s)?.sameTrack);
   const selected = overview.suggestions.filter((s) => decisions.has(s.source));
   const ties = shown.filter((s) => s.candidates.length > 1 && !choice(s));
   const addPage = (approve: boolean) => {
     const next = new Map(decisions);
     for (const s of shown) {
       if (next.has(s.source)) continue;
-      if (!approve) next.set(s.source, null);
-      else {
-        const c = choice(s);
-        if (c) next.set(s.source, c.trackId);
-      }
+      const c = choice(s);
+      if (approve && c) next.set(s.source, c.trackId);
+      if (!approve && !c?.sameTrack) next.set(s.source, null);
     }
     setDecisions(next);
   };
@@ -478,9 +479,15 @@ export function MatchSongs({
                 {s.sourceAlbum} · {playCount(s.count)}
               </span>
               <span>
-                {link
-                  ? "Match with “" + candidateLabel(link) + "” on " + s.album
-                  : "Keep separate"}
+                {link?.sameTrack
+                  ? "Confirm “" +
+                    candidateLabel(link) +
+                    "” on " +
+                    s.album +
+                    ". Play counts stay the same."
+                  : link
+                    ? "Match with “" + candidateLabel(link) + "” on " + s.album
+                    : "Keep separate"}
               </span>
             </li>
           );
@@ -492,13 +499,14 @@ export function MatchSongs({
   const approved = selected.filter(
     (s) => decisions.get(s.source) !== null,
   ).length;
+  const confirmations = selected.filter((s) => choice(s)?.sameTrack).length;
   return (
     <section className="wa-sheet">
       <h2>Match songs</h2>
       <p>
-        Songs you linked to an album wait here for your approval. Match a track
-        or keep the song separate on that album. Wrapped also shows uncertain
-        matches from grouped editions. Live and studio recordings stay separate.
+        {onlyConfirmations
+          ? "These songs already match their album tracklists. Confirm them to finish the review. Your play counts and song titles stay the same."
+          : "Review the tracks on your linked albums and grouped editions. Confirm a verified track, match another recording or keep it separate. Live and studio recordings stay separate."}
       </p>
       <div className="wa-match-filters">
         <label className="wa-label">
@@ -549,15 +557,21 @@ export function MatchSongs({
                 }
                 onClick={() => addPage(true)}
               >
-                Match remaining on page
+                {onlyConfirmations
+                  ? "Confirm remaining on page"
+                  : "Match remaining on page"}
               </button>
-              <button
-                className="wa-btn"
-                disabled={shown.every((s) => decisions.has(s.source))}
-                onClick={() => addPage(false)}
-              >
-                Keep remaining separate
-              </button>
+              {!onlyConfirmations && (
+                <button
+                  className="wa-btn"
+                  disabled={shown.every(
+                    (s) => decisions.has(s.source) || choice(s)?.sameTrack,
+                  )}
+                  onClick={() => addPage(false)}
+                >
+                  Keep remaining separate
+                </button>
+              )}
             </div>
           </div>
           {shown.some((s) => !s.candidates.length) && (
@@ -638,15 +652,17 @@ export function MatchSongs({
                       candidate && decide(s.source, candidate.trackId)
                     }
                   >
-                    Match
+                    {candidate?.sameTrack ? "Confirm" : "Match"}
                   </button>
-                  <button
-                    className="wa-btn"
-                    aria-pressed={keep}
-                    onClick={() => decide(s.source, null)}
-                  >
-                    Keep separate
-                  </button>
+                  {!candidate?.sameTrack && (
+                    <button
+                      className="wa-btn"
+                      aria-pressed={keep}
+                      onClick={() => decide(s.source, null)}
+                    >
+                      Keep separate
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -661,8 +677,14 @@ export function MatchSongs({
       {picked > 0 && (
         <div className="wa-row wa-batch">
           <b role="status">
-            {count(approved, "match", "matches")} · {picked - approved} kept
-            separate
+            {[
+              confirmations && count(confirmations, "confirmation"),
+              approved > confirmations &&
+                count(approved - confirmations, "match", "matches"),
+              picked > approved && picked - approved + " kept separate",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </b>
           {picked > maxBatch && (
             <span role="alert">Choose up to {maxBatch} songs at a time.</span>

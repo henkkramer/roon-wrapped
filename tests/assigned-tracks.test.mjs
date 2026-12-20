@@ -120,21 +120,96 @@ test("the same recording needs independent evidence on another album, never the 
       report([approved, assign()], [source], [album]).rows[0].approvedMatch,
     );
   }
+});
+
+test("a verified recording on the original edition can be confirmed without moving its plays", () => {
+  const song = { ...source, trackId: "old2" };
+  const rows = [song, { ...song, id: "p2", profile: "Listener B" }];
+  const original = structuredClone(rows);
+  const rule = assign(song, { target: song.albumId, album: song.album });
+  // Both positions have the same title. Only the second is this recording.
+  const list = edition("old", [title, title + " (2020 Remaster)"]);
+  const queued = report([rule], rows, [list]);
+  const [item] = matchSuggestions(queued);
+  assert.equal(item.count, 2);
+  assert.equal(item.candidates.length, 1);
+  const [candidate] = item.candidates;
+  assert.equal(candidate.sameTrack, true);
+  assert.equal(candidate.trackId, song.trackId);
+  assert.equal(candidate.disc, 1);
+  assert.equal(candidate.number, 2);
+  assert.ok(!item.noMatchReason);
+  assert.throws(() => choose(queued, "old1"), { status: 400 });
+  assert.equal(verifiedEdition(queued, song.albumId, queued.rows), true);
+  const decision = choose(queued, song.trackId);
+  const confirmed = report([decision, rule], rows, [list]);
+  assert.deepEqual(matchSuggestions(confirmed), []);
+  assert.equal(confirmed.rows.length, rows.length);
+  for (const [i, row] of confirmed.rows.entries()) {
+    assert.equal(row.id, rows[i].id);
+    assert.equal(row.profile, rows[i].profile);
+    assert.equal(row.seconds, rows[i].seconds);
+    assert.equal(row.at, rows[i].at);
+    assert.equal(row.track, song.track);
+    assert.equal(row.trackId, song.trackId);
+    assert.equal(row.recordingId, undefined);
+    assert.equal(row.approvedMatch, true);
+    assert.equal(row.albumId, song.albumId);
+    assert.equal(songKey(row), songKey(song));
+    assert.equal(pendingAssigned(row), false);
+  }
+  assert.equal(verifiedEdition(confirmed, song.albumId, confirmed.rows), true);
+  const kept = report([choose(queued, null), rule], rows, [list]);
+  assert.equal(verifiedEdition(kept, song.albumId, kept.rows), true);
+  assert.deepEqual(rows, original);
+});
+
+test("a conflicting refresh suspends a confirmation until the verified track returns", () => {
+  const song = { ...source, trackId: "old1" };
+  const rule = assign(song, { target: song.albumId, album: song.album });
+  const valid = edition("old");
+  const decision = choose(report([rule], [song], [valid]), song.trackId);
+  const review = (lists) => report([decision, rule], [song], lists);
+  assert.equal(matchSuggestions(review([])).length, 0);
+  assert.ok(review([]).rows[0].unmatchedEdition);
+  const other = edition("old");
+  other.tracks[0].artist = "Another artist";
+  for (const list of [
+    edition("old", [title + " (Live)"]),
+    edition("old", ["Another title"]),
+    other,
+  ]) {
+    const changed = review([list]);
+    assert.ok(!changed.rows[0].approvedMatch);
+    assert.ok(changed.rows[0].unmatchedEdition);
+    assert.deepEqual(matchSuggestions(changed)[0].candidates, []);
+  }
+  assert.ok(review([valid]).rows[0].approvedMatch);
+});
+
+test("the original play cannot confirm itself without a compatible, verified tracklist", () => {
+  const song = { ...source, trackId: "old1" };
   const same = edition("old");
-  same.tracks[0].trackId = source.trackId;
-  const retained = report(
-    [assign(source, { target: "old" })],
-    [source],
-    [same],
-  );
-  assert.deepEqual(matchSuggestions(retained)[0].candidates, []);
-  assert.equal(verifiedEdition(retained, "old", retained.rows), true);
-  const kept = report(
-    [choose(retained, null), assign(source, { target: "old" })],
-    [source],
-    [same],
-  );
-  assert.equal(verifiedEdition(kept, "old", kept.rows), true);
+  const conflict = edition("old");
+  conflict.tracks[0].artist = "Another artist";
+  const duplicate = edition("old", [title, "Coda"]);
+  duplicate.tracks[1].trackId = song.trackId;
+  for (const [row, lists] of [
+    [song, []],
+    [song, [{ ...same, verified: false }]],
+    [song, [{ ...same, expected: 2 }]],
+    [song, [duplicate]],
+    [song, [edition("old", ["Different title"])]],
+    [song, [conflict]],
+    [{ ...song, track: title + " (Live)" }, [same]],
+  ]) {
+    const rule = assign(row, { target: row.albumId, album: row.album });
+    const data = report([rule], [row], lists);
+    const [item] = matchSuggestions(data);
+    assert.deepEqual(item.candidates, []);
+    assert.ok(item.noMatchReason);
+    assert.throws(() => choose(data, row.trackId), { status: 400 });
+  }
 });
 
 test("assigned tracks prefer the same performer before truncating a compilation and can suggest a similar title", () => {

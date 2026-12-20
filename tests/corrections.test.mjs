@@ -317,12 +317,13 @@ test("hidden edition refresh invalidates previews, main plays count in impact an
     await send(toggle(c.id));
 });
 
-test("album batches preview the queue and preserve independent song decisions and covers", async (t) => {
+test("Match albums creates an editable group with automatic and reviewed matches and independent artwork", async (t) => {
   const { base, report, overview, send, admin } = fixture();
   t.after(async () => {
     for (const c of (await overview()).changes.filter((c) => c.active))
       await send(toggle(c.id));
   });
+  base.rows[2].track = "A3 This Morning (Sunrise)";
   const raw = structuredClone(base.rows);
   await send({
     kind: "artwork",
@@ -345,35 +346,55 @@ test("album batches preview the queue and preserve independent song decisions an
   assert.equal(album.songs.length, 3);
   assert.equal(album.candidates[0].id, "CD");
   const change = {
-    kind: "assignments",
-    decisions: album.songs.map((s) => ({ source: s.id, target: "CD" })),
+    kind: "groupMatches",
+    decisions: [{ source: album.source, target: "CD" }],
   };
   const preview = await send(change, "preview");
   assert.equal(preview.count, 3);
   assert.equal(preview.impact.albums, 3);
-  assert.equal(preview.impact.unmatched, 3);
-  assert.equal(preview.impact.tracks, 0);
+  assert.equal(preview.impact.autoMatched, 2);
+  assert.equal(preview.impact.unmatched, 1);
+  assert.equal(preview.impact.tracks, 2);
   assert.deepEqual(await overview(), before);
   await send(change);
   await submit(admin, list, 409);
   await send(change, "apply", 400);
   const linked = await overview();
   const batch = linked.changes[0];
-  assert.match(batch.keywords, /Open Water/);
+  assert.equal(batch.kind, "albums");
+  assert.equal(batch.count, 3);
+  assert.equal(linked.groups.length, 1);
+  assert.equal(linked.groups[0].target, "CD");
+  assert.deepEqual(
+    linked.groups[0].members.map((m) => [m.id, m.count]),
+    [
+      ["CD", 3],
+      ["LP", 3],
+    ],
+  );
   assert.equal(linked.albumMatches, 0);
-  assert.equal(linked.suggestions.length, 3);
+  assert.equal(linked.suggestions.length, 1);
+  assert.equal(linked.suggestions[0].track, base.rows[2].track);
+  assert.ok(!linked.suggestions[0].assigned);
   assert.equal((await report()).rows[0].image, "art-Other");
   await send(toggle(cover));
   assert.equal((await report()).rows[0].image, "art-CD");
-  const decisions = linked.suggestions.map((s, i) => ({
+  const decisions = linked.suggestions.map((s) => ({
     source: s.source,
-    trackId: i ? s.candidates[0].trackId : null,
+    trackId: s.candidates[0].trackId,
   }));
   await send({ kind: "matches", decisions });
   assert.equal((await overview()).suggestions.length, 0);
   const approved = (await report()).rows;
-  assert.equal(approved.filter((r) => r.approvedMatch).length, 2);
+  assert.equal(approved.filter((r) => r.approvedMatch).length, 1);
+  assert.equal(approved.filter((r) => r.autoMatched).length, 2);
   assert.equal(approved.length, raw.length);
+  const dissolve = { kind: "regroup", target: "CD", members: [] };
+  await send(dissolve);
+  assert.equal((await overview()).groups.length, 0);
+  assert.deepEqual((await report()).rows, prepare(base).rows);
+  await send(undefined, "undo");
+  assert.deepEqual((await report()).rows, approved);
   assert.equal((await send(toggle(batch.id), "preview")).count, 3);
   await send(toggle(batch.id));
   assert.equal((await overview()).albumMatches, 1);
@@ -381,4 +402,138 @@ test("album batches preview the queue and preserve independent song decisions an
   await send(toggle(batch.id, true));
   assert.deepEqual((await report()).rows, approved);
   assert.deepEqual(base.rows, raw);
+});
+
+test("Match albums saves multiple groups together with independent undo and preserves existing members", async (t) => {
+  const { base, report, overview, send } = fixture();
+  t.after(async () => {
+    for (const c of (await overview()).changes.filter((c) => c.active))
+      await send(toggle(c.id));
+  });
+  for (const row of base.rows) if (row.albumId === "Mix") row.archived = true;
+  base.rows.push({
+    ...base.rows.at(-1),
+    id: "another",
+    albumId: "Tape",
+    album: "Night Lines · Tape",
+    trackId: "Tape0",
+    archived: true,
+    at: "2026-02-02T18:00:00Z",
+  });
+  await send({ kind: "albums", sources: ["Bonus"], target: "CD" });
+  const before = await overview();
+  const raw = structuredClone(base.rows);
+  const change = {
+    kind: "groupMatches",
+    decisions: [
+      { source: "LP", target: "CD" },
+      { source: "Tape", target: "Other" },
+      { source: "Mix", target: "CD" },
+    ],
+  };
+  await send(
+    {
+      ...change,
+      decisions: [...change.decisions, { source: "missing", target: "CD" }],
+    },
+    "apply",
+    400,
+  );
+  const preview = await send(change, "preview");
+  assert.equal(preview.count, 7);
+  assert.equal(preview.impact.albums, 7);
+  assert.deepEqual(await overview(), before);
+  await send(change);
+  const after = await overview();
+  assert.equal(after.version, before.version + 1);
+  assert.equal(after.albumMatches, 0);
+  assert.equal(after.groups.length, 2);
+  assert.deepEqual(
+    after.groups.map((g) => [
+      g.target,
+      g.count,
+      g.members.map((m) => m.id).sort(),
+    ]),
+    [
+      ["CD", 11, ["Bonus", "CD", "LP", "Mix"]],
+      ["Other", 2, ["Other", "Tape"]],
+    ],
+  );
+  const edits = after.changes.slice(0, 2);
+  assert.ok(edits.every((c) => c.kind === "albums"));
+  assert.deepEqual(edits.map((c) => c.count).sort(), [1, 6]);
+  const grouped = (await report()).rows;
+  const identities = (rows) =>
+    rows.map(({ id, profile, seconds }) => [id, profile, seconds]);
+  assert.deepEqual(identities(grouped), identities(raw));
+  const cd = edits.find((c) => c.count === 6);
+  await send(toggle(cd.id));
+  const undone = await overview();
+  assert.deepEqual(
+    undone.groups.map((g) => [g.target, g.count]),
+    [
+      ["CD", 5],
+      ["Other", 2],
+    ],
+  );
+  assert.equal(undone.albumMatches, 2);
+  assert.equal((await report()).rows.at(-1).albumId, "Other");
+  await send(toggle(cd.id, true));
+  assert.deepEqual((await report()).rows, grouped);
+  assert.deepEqual(base.rows, raw);
+  // A new song from a grouped edition follows its group for any listener.
+  base.rows.push({
+    ...raw.at(-1),
+    id: "later",
+    track: "New song",
+    trackId: "Tape1",
+    profile: "Alex",
+    profileId: "user-Alex",
+    archived: false,
+    at: "2026-02-03T18:00:00Z",
+  });
+  const future = (await report()).rows.at(-1);
+  assert.equal(future.albumId, "Other");
+  assert.equal(future.trackId, "Tape1");
+  assert.equal(future.profile, "Alex");
+});
+
+test("Match albums accepts an unplayed main edition without moving an individually corrected song", async (t) => {
+  const { base, report, overview, send } = fixture();
+  t.after(async () => {
+    for (const c of (await overview()).changes.filter((c) => c.active))
+      await send(toggle(c.id));
+  });
+  base.rows = base.rows.filter((r) => r.albumId !== "CD");
+  await send({
+    kind: "track",
+    source: songKey(base.rows[0]),
+    artist: "Mira Vale",
+    target: "Other",
+    trackId: "Other0",
+  });
+  const before = (await report()).rows;
+  assert.ok(!before.some((r) => r.albumId === "CD"));
+  const change = {
+    kind: "groupMatches",
+    decisions: [{ source: "LP", target: "CD" }],
+  };
+  const preview = await send(change, "preview");
+  assert.equal(preview.count, 2);
+  assert.equal(preview.impact.autoMatched, 2);
+  await send(change);
+  const { groups, changes } = await overview();
+  assert.equal(groups[0].target, "CD");
+  assert.equal(groups[0].count, 2);
+  assert.equal(groups[0].members[0].count, 0);
+  assert.equal(groups[0].members[0].inLibrary, true);
+  assert.equal(groups[0].members[0].verified, true);
+  const grouped = (await report()).rows;
+  assert.deepEqual(grouped[0], before[0]);
+  assert.deepEqual(
+    grouped.slice(1, 3).map((r) => r.trackId),
+    ["CD1", "CD2"],
+  );
+  await send(toggle(changes[0].id));
+  assert.deepEqual((await report()).rows, before);
 });

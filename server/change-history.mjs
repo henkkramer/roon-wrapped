@@ -140,7 +140,17 @@ function relatedEdits(item, changes, affected) {
   });
 }
 
-export function impactPreview(data, history, item, operation) {
+export function impactPreview(data, history, item, operation, batch) {
+  // Preview the entire batch in one projection. The journal keeps a separate
+  // entry for each main edition so one group can be undone independently.
+  if (batch?.length > 1)
+    item = {
+      kind: "albums",
+      target: batch[0].target,
+      sources: batch.flatMap(editionsOf).slice(1),
+      count: batch.reduce((n, g) => n + g.count, 0),
+      label: "Group editions under " + batch.length + " main albums",
+    };
   const label = operation
     ? (operation.active ? "Redo · " : "Undo · ") + item.label
     : item.label;
@@ -150,6 +160,8 @@ export function impactPreview(data, history, item, operation) {
   const projected = projectLibrary(base, active);
   const byId = new Map(projected.rows.map((r) => [r.id, r]));
   const affected = new Set();
+  const byTarget = new Map(batch?.map((g) => [g.target, g]));
+  for (const group of byTarget.values()) group.count = 0;
   const members = new Set(groupEdit(item) ? editionsOf(item) : []);
   const impact = {
     albums: 0,
@@ -188,8 +200,11 @@ export function impactPreview(data, history, item, operation) {
       needsMatch(old) !== needsMatch(row) ||
       !!old.approvedMatch !== !!row.approvedMatch ||
       !!old.autoMatched !== !!row.autoMatched
-    )
+    ) {
       affected.add(row.id);
+      const group = byTarget.get(albumKey(row));
+      if (group) group.count++;
+    }
     if (
       affected.has(row.id) ||
       members.has(albumKey(row)) ||
@@ -199,11 +214,16 @@ export function impactPreview(data, history, item, operation) {
       if (needsMatch(row)) impact.unmatched++;
     }
   }
-  const related = relatedEdits(item, active, affected);
+  const related = relatedEdits(
+    item,
+    batch ? active.slice(batch.length) : active,
+    affected,
+  );
   impact.related = related.map((c) => c.label);
   if (groupEdit(item)) {
     const edits = related.filter(
-      (c) => (c.kind === "track" && !c.keep) || c.kind === "assignments",
+      (c) =>
+        (c.kind === "track" && !c.keep) || (!batch && c.kind === "assignments"),
     ).length;
     if (edits)
       impact.warnings.push(

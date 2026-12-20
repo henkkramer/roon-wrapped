@@ -20,7 +20,7 @@ import {
   impactPreview,
 } from "./change-history.mjs";
 import {
-  albumAssignments,
+  albumGroups,
   albumMatchCount,
   listAlbumMatches,
   suggestedAlbum,
@@ -317,7 +317,7 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         ? { kind: "toggle", id: state.changes[0]?.id, active: false }
         : input.change;
     requireValid(inputChange && typeof inputChange.kind === "string");
-    let history, item;
+    let history, item, batch;
     const toggling = inputChange.kind === "toggle";
     if (toggling) {
       history = toggle(state.history, inputChange);
@@ -333,9 +333,15 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         case "track":
           item = songChange(data, inputChange);
           break;
-        case "assignments":
-          item = albumAssignments(data, inputChange);
+        case "groupMatches":
+          batch = albumGroups(data, inputChange);
+          item = batch[0];
           break;
+        case "assignments":
+          throw new SubmissionError(
+            409,
+            "Reload Match albums to preview editable groups.",
+          );
         case "matches":
           item = matchChange(data, inputChange);
           break;
@@ -348,8 +354,8 @@ export function createAdmin({ pool, report, invalidate, demo }) {
       // Artwork rules are independent. Never copy a manually chosen or
       // borrowed cover into an unrelated album or song correction.
       const ctx = data[basis];
-      if (ctx && ["albums", "track", "assignments"].includes(item.kind)) {
-        const edits = item.decisions ?? [item];
+      if (ctx && ["albums", "track"].includes(item.kind)) {
+        const edits = batch ?? [item];
         const images = new Map();
         for (const { target } of edits)
           if (target)
@@ -368,10 +374,12 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         for (const edit of edits)
           if (edit.target) edit.image = images.get(edit.target);
       }
-      item = { ...item, id: randomUUID(), at: new Date().toISOString() };
-      history = [item, ...state.history];
+      const edits = batch ?? [item];
+      const at = new Date().toISOString();
+      for (const edit of edits) Object.assign(edit, { id: randomUUID(), at });
+      history = [...edits, ...state.history];
       if (item.kind === "albums" || item.kind === "regroup")
-        groupPlan([item, ...state.changes]);
+        groupPlan([...edits, ...state.changes]);
     }
     if (
       action === "preview" ||
@@ -382,9 +390,10 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         history,
         item,
         toggling ? inputChange : null,
+        batch,
       );
       if (action === "preview") return preview;
-      item.count = preview.count;
+      if (!batch) item.count = preview.count;
     }
     await save(db, version, history);
     invalidate();

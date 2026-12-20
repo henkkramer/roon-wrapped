@@ -7,6 +7,8 @@ import { SubmissionError } from "./submission.mjs";
 const sourceSong = Symbol("source song");
 export const originalSong = (row) => row[sourceSong] ?? row;
 export const albumAssigned = Symbol("album assignment");
+export const batchAssignment = Symbol("legacy album batch");
+export const formerAssignment = Symbol("converted album link");
 export function rememberSong(before, after) {
   if (before === after) return after;
   return { ...after, [sourceSong]: before[sourceSong] ?? before };
@@ -294,20 +296,32 @@ export function songChange(
 }
 
 export function songMapper(changes) {
-  const rules = new Map();
+  const rules = new Map(),
+    replaced = new Set();
   // Single corrections and batches share one newest-first priority order.
   for (const change of changes) {
     if (change.kind === "track" && !rules.has(change.source))
       rules.set(change.source, change);
+    if (change.kind === "albums" && change.replaces)
+      for (const key of change.replaces) replaced.add(key);
     if (change.kind === "assignments")
       for (const decision of change.decisions)
         if (!rules.has(decision.source))
-          rules.set(decision.source, { ...decision, id: change.id });
+          rules.set(
+            decision.source,
+            replaced.has(decision.source)
+              ? { [formerAssignment]: change.id }
+              : { ...decision, id: change.id, [batchAssignment]: true },
+          );
   }
   return (row) => {
     if (!rules.size) return row;
     const rule = rules.get(songKey(row));
     if (!rule) return row;
+    // A group supersedes only the batch links included in its preview.
+    // Undo restores them. Dissolving the group releases the original plays.
+    if (rule[formerAssignment])
+      return { ...row, [formerAssignment]: rule[formerAssignment] };
     if (rule.keep) return { ...row, reviewed: true };
     const assigned =
       !rule.trackId && (rule.albumOnly || !rule.target.startsWith("wrapped:"));
@@ -325,6 +339,7 @@ export function songMapper(changes) {
         !rule.trackId &&
         (assigned || albumKey(row) !== rule.target || !!row.unmatchedEdition),
       ...(assigned && { [albumAssigned]: rule.id || "legacy" }),
+      ...(rule[batchAssignment] && { [batchAssignment]: rule.target }),
     };
     if (assigned && row.relinked) {
       // A late automated relink must not silently approve a different

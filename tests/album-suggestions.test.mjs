@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  albumAssignments,
+  albumGroups,
   albumMatchCount,
   listAlbumMatches,
 } from "../server/album-suggestions.mjs";
+import { projectLibrary } from "../server/corrections.mjs";
+import { matchChange, matchSuggestions } from "../server/track-links.mjs";
 import { songKey } from "../server/track-review.mjs";
 
 const artist = "Night Choir";
@@ -126,57 +128,48 @@ test("page groups by original edition, limit suggestions and retain records with
     assert.throws(() => listAlbumMatches(data, params), { status: 400 });
 });
 
-test("album assignment creates only album rules and preserves credits on manual destinations", () => {
+test("matching whole editions derives the main credits and allows manual alternatives", () => {
   const data = fixture();
   const before = structuredClone(data);
-  const { songs } = listAlbumMatches(data).groups[0];
-  const result = albumAssignments(data, {
-    kind: "assignments",
-    decisions: songs.map((s) => ({ source: s.id, target: "other" })),
-  });
-  assert.equal(result.count, 3);
-  assert.equal(result.kind, "assignments");
-  assert.deepEqual(
-    result.decisions.map((d) => [d.kind, d.artist, d.target, d.count]),
-    [
-      ["track", artist, "other", 2],
-      ["track", "Guest vocalist", "other", 1],
+  const [group] = albumGroups(data, {
+    decisions: [
+      { source: "old", target: "other" },
+      { source: "sibling", target: "other" },
     ],
-  );
-  assert.ok(result.decisions.every((d) => !("trackId" in d || "track" in d)));
+  });
+  assert.equal(group.kind, "albums");
+  assert.deepEqual(group.sources, ["old", "sibling"]);
+  assert.equal(group.count, 4);
+  assert.equal(group.artist, "Other singer");
+  assert.equal(group.album, album);
   assert.deepEqual(data, before);
-  const unknown = { ...data, rows: [{ ...old, artist: "Unknown artist" }] };
-  assert.equal(
-    albumAssignments(unknown, {
-      kind: "assignments",
-      decisions: [{ source: songKey(old), target: "original" }],
-    }).decisions[0].artist,
-    artist,
-  );
 });
 
-test("reject empty, excessive, stale, forged, duplicate and self assignments", () => {
+test("reject empty, excessive, stale, forged, duplicate, self and chained group choices", () => {
   const data = fixture();
-  const choice = { source: songKey(old), target: "remaster" };
+  const choice = { source: "old", target: "remaster" };
   for (const decisions of [
     [],
-    Array(501).fill(choice),
+    Array(101).fill(choice),
     [null],
     [choice, choice],
     [{ ...choice, target: "old" }],
     [{ ...choice, target: "missing" }],
     [{ ...choice, source: "missing" }],
-    [{ ...choice, source: songKey(data.rows[3]) }],
+    [{ ...choice, source: "skipped" }],
+    [{ ...choice, source: songKey(old) }],
     [{ ...choice, trackId: "song0" }],
     [{ ...choice, artist: "Forged" }],
+    [choice, { source: "sibling", target: "old" }],
+    [
+      { source: "old", target: "sibling" },
+      { source: "sibling", target: "old" },
+    ],
   ])
-    assert.throws(
-      () => albumAssignments(data, { kind: "assignments", decisions }),
-      { status: 400 },
-    );
+    assert.throws(() => albumGroups(data, { decisions }), { status: 400 });
 });
 
-test("the full 500-song batch leaves no implicit track choices, even with a current copy of the source", () => {
+test("matching covers the whole edition, including current tracks and future plays", () => {
   const data = fixture();
   data.rows = Array.from({ length: 500 }, (_, i) => ({
     ...old,
@@ -186,15 +179,131 @@ test("the full 500-song batch leaves no implicit track choices, even with a curr
   data.rows.push({ ...old, archived: false });
   const group = listAlbumMatches(data).groups[0];
   assert.ok(group.candidates.every((c) => c.id !== group.source));
-  const result = albumAssignments(data, {
+  assert.equal(group.count, 501);
+  const rules = albumGroups(data, {
+    decisions: [{ source: "old", target: "original" }],
+  });
+  assert.equal(rules[0].count, 501);
+  data.rows.push({ ...old, trackId: "latest" });
+  const grouped = projectLibrary(data, rules);
+  assert.equal(grouped.rows.length, 502);
+  assert.ok(grouped.rows.every((r) => r.grouped && r.albumId === "original"));
+});
+
+test("previous album links become groups only after review, with saved approvals and declines intact", () => {
+  const data = fixture();
+  data.rows = data.rows.slice(0, 3);
+  const batch = {
     kind: "assignments",
-    decisions: group.songs.map((song) => ({
-      source: song.id,
-      target: "original",
+    id: "earlier",
+    decisions: [old, data.rows[2]].map((r) => ({
+      source: songKey(r),
+      target: "remaster",
+      artist: r.artist,
+      album: "Cafe Days (2015 Remaster)",
+      albumOnly: true,
+    })),
+  };
+  const linked = projectLibrary(data, [batch]);
+  const review = matchChange(linked, {
+    decisions: matchSuggestions(linked).map((s, i) => ({
+      source: s.source,
+      trackId: i ? null : s.candidates[0].trackId,
     })),
   });
-  assert.equal(result.count, 500);
-  assert.ok(
-    result.decisions.every((d) => d.target === "original" && !("trackId" in d)),
+  const history = [review, batch];
+  const before = projectLibrary(data, history);
+  assert.equal(matchSuggestions(before).length, 0);
+  assert.equal(before.rows.filter((r) => r.approvedMatch).length, 2);
+  const [previous] = listAlbumMatches(before).groups;
+  assert.equal(previous.previous, true);
+  assert.equal(previous.album, album);
+  assert.equal(previous.candidates[0].reason, "Previously linked");
+  assert.equal(previous.candidates[0].id, "remaster");
+  assert.ok(!("replaces" in previous));
+  assert.equal(
+    before.rows.some((r) => r.grouped),
+    false,
   );
+  const [group] = albumGroups(before, {
+    decisions: [{ source: "old", target: "remaster" }],
+  });
+  const after = projectLibrary(data, [group, ...history]);
+  assert.ok(after.rows.every((r) => r.grouped));
+  assert.equal(after.rows.filter((r) => r.approvedMatch).length, 2);
+  assert.equal(after.rows[2].reviewed, true);
+  assert.equal(after.rows[2].trackId, "b");
+  assert.equal(matchSuggestions(after).length, 0);
+  assert.equal(albumMatchCount(after), 0);
+  const split = {
+    kind: "regroup",
+    target: "remaster",
+    before: ["remaster", "old"],
+    members: [],
+  };
+  const restored = projectLibrary(data, [split, group, ...history]);
+  assert.ok(restored.rows.every((r) => r.albumId === "old" && !r.reviewed));
+  assert.equal(albumMatchCount(restored), 1);
+  assert.deepEqual(projectLibrary(data, history).rows, before.rows);
+});
+
+test("a converted album link respects newer reviews over decisions from a dissolved group", () => {
+  const data = fixture();
+  data.rows = [old];
+  const source = songKey(old),
+    target = "original";
+  data.tracklists.set(target, edition("Morning (Act I)"));
+  const selection = { decisions: [{ source: old.albumId, target }] };
+  const [firstGroup] = albumGroups(data, selection);
+  const split = {
+    kind: "regroup",
+    target,
+    before: [target, old.albumId],
+    members: [],
+  };
+  const batch = {
+    kind: "assignments",
+    id: "batch",
+    decisions: [{ source, target, artist, album, albumOnly: true }],
+  };
+  for (const [earlier, latest] of [
+    ["song0", null],
+    [null, "song0"],
+  ]) {
+    const history = [firstGroup];
+    const report = () => projectLibrary(data, history);
+    const review = (trackId) =>
+      matchChange(report(), { decisions: [{ source, trackId }] });
+    history.unshift(batch, split, review(earlier));
+    history.unshift(review(latest));
+    assert.equal(report().rows[0].trackId, latest ?? old.trackId);
+    history.unshift(...albumGroups(report(), selection));
+    assert.equal(report().rows[0].trackId, latest ?? old.trackId);
+    assert.equal(report().rows[0].reviewed, true);
+    history.splice(1, 1);
+    assert.equal(report().rows[0].trackId, earlier ?? old.trackId);
+  }
+});
+
+test("single corrections and older links split across main editions never suggest an implicit conversion", () => {
+  const data = fixture();
+  data.rows = data.rows.slice(0, 3);
+  const decisions = [old, data.rows[2]].map((r, i) => ({
+    kind: "track",
+    source: songKey(r),
+    target: i ? "remaster" : "original",
+    artist: r.artist,
+    album,
+    albumOnly: true,
+  }));
+  assert.equal(albumMatchCount(projectLibrary(data, decisions)), 0);
+  const batch = { kind: "assignments", id: "split", decisions };
+  assert.equal(albumMatchCount(projectLibrary(data, [batch])), 0);
+  const grouped = {
+    kind: "albums",
+    sources: ["remaster"],
+    target: "original",
+    album,
+  };
+  assert.equal(albumMatchCount(projectLibrary(data, [grouped, batch])), 0);
 });
