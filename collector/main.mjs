@@ -43,6 +43,7 @@ const setStatus = (msg) => {
 };
 const reads = scheduleReads(settings, {
   initial: await getMeta("syncState"),
+  backgroundPaused: (await getMeta("backgroundPaused")) === true,
   save: (snapshot) => putMeta("syncState", snapshot),
   history: updateHistory,
   metadata: enrich,
@@ -77,11 +78,11 @@ async function refreshDemand() {
     do {
       queued = false;
       const { rows } = await pool.query(
-        "SELECT key,body FROM metadata WHERE key IN ('syncViews','genreJob','artJob','trackJob')",
+        "SELECT key,body FROM metadata WHERE key IN ('syncViews','genreJob','artJob','trackJob','backgroundPaused')",
       );
-      const { syncViews, genreJob, artJob, trackJob } = Object.fromEntries(
-        rows.map(({ key, body }) => [key, body]),
-      );
+      const { syncViews, genreJob, artJob, trackJob, backgroundPaused } =
+        Object.fromEntries(rows.map(({ key, body }) => [key, body]));
+      reads.setBackgroundPaused(backgroundPaused === true);
       reads.setViews(syncViews);
       reads.setManualScan(pendingManual(genreJob));
       reads.setTrackScan(pendingManual(trackJob));
@@ -92,6 +93,7 @@ async function refreshDemand() {
       void alarm.run();
     } while (queued);
   } catch (e) {
+    reads.setBackgroundPaused(true);
     reads.setViews({});
     reads.setManualScan(null);
     reads.setTrackScan(null);

@@ -1,6 +1,12 @@
 import type { Playback } from "./playback";
 
+export type SyncTask =
+  "history" | "albums" | "artwork" | "genres" | "tracklists";
 export type Sync = Playback & {
+  activeTask?: SyncTask | null;
+  pendingTasks?: SyncTask[];
+  historyReadyAt?: number | null;
+  historyFailed?: boolean;
   state:
     | "idle"
     | "waiting"

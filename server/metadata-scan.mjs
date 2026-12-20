@@ -38,7 +38,7 @@ export async function queueMetadataScan(db, key, mode, date, initial) {
 export async function scanMetadata(db, key) {
   if (!db) return {};
   const result = await db.query(
-    "SELECT key,body FROM metadata WHERE key IN ('syncState',$1,'historyProvider')",
+    "SELECT key,body FROM metadata WHERE key IN ('syncState','backgroundPaused',$1,'historyProvider')",
     [key],
   );
   return Object.fromEntries(result.rows.map(({ key, body }) => [key, body]));
@@ -62,6 +62,7 @@ export function scanStatus(meta, live, schedule, job, name) {
     connected,
     playing,
     quietSeconds,
+    backgroundPaused: meta.backgroundPaused === true,
     nightlyStart: schedule?.start ?? null,
     timeZone,
     job: job ? progress : null,

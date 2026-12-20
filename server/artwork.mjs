@@ -275,7 +275,7 @@ export async function artworkRequest(db, data, input) {
     ? Object.fromEntries(
         (
           await db.query(
-            "SELECT key,body FROM metadata WHERE key IN ('syncState','artJob')",
+            "SELECT key,body FROM metadata WHERE key IN ('syncState','backgroundPaused','artJob')",
           )
         ).rows.map((r) => [r.key, r.body]),
       )
@@ -316,6 +316,7 @@ export function artworkStatus(meta, live) {
     connected,
     playing,
     quietSeconds,
+    backgroundPaused: meta.backgroundPaused === true,
     nightlyStart: schedule?.start ?? null,
     timeZone,
     job: job ?? null,

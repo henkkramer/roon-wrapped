@@ -58,6 +58,12 @@ export default function GenreRecovery({
 
   return (
     <section className="wa-recovery" aria-label="Genre recovery">
+      {status?.backgroundPaused && (
+        <p role="status">
+          Background syncs are paused for everyone. Choose <b>Continue</b> in
+          the dashboard’s sync pane to resume queued scans.
+        </p>
+      )}
       <div className="wa-recovery-head">
         <div>
           <h2>Genre recovery</h2>

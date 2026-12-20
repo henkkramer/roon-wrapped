@@ -163,7 +163,7 @@ nav button[aria-current]:after {
   .sync button {
     padding: 10px;
   }
-  .sync button span {
+  .sync > button span {
     display: none;
   }
 }
@@ -823,13 +823,21 @@ td button {
 .headerin {
   position: relative;
 }
-.sync-help p {
+.sync-help summary:focus-visible {
+  outline: 3px solid #795e9c;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.sync-panel {
   position: absolute;
   top: calc(100% - 8px);
   right: 4%;
   z-index: 5;
   white-space: normal;
-  width: min(350px, 92%);
+  width: min(385px, 92%);
+  max-height: calc(100dvh - 135px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--ink);
   font-size: 14px;
   line-height: 1.55;
@@ -838,6 +846,125 @@ td button {
   border-radius: 16px;
   padding: 18px;
   box-shadow: 0 12px 30px #35223624;
+}
+.sync-panel .sync-title,
+.sync-activity li > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.sync-title b {
+  font:
+    700 20px/1.2 "Bricolage Grotesque",
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.5px;
+}
+.sync-title span,
+.sync-panel p,
+.sync-activity small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sync-panel p {
+  margin: 0;
+  font-size: 13px;
+}
+.sync-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.sync-controls button {
+  flex-shrink: 0;
+  background: var(--ink);
+  color: var(--paper);
+  min-height: 40px;
+  padding: 8px 13px;
+  border-color: var(--ink);
+  font-size: 13px;
+}
+.sync-controls button:enabled:hover {
+  background: #773953;
+  border-color: #773953;
+}
+.sync-panel [role="alert"] {
+  color: #963d42;
+}
+.sync-activity {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.sync-activity li {
+  border-top: 1px solid #ede5df;
+  padding: 9px 0;
+}
+.sync-activity li:last-child {
+  border-bottom: 1px solid #ede5df;
+}
+.sync-activity b {
+  font-weight: 600;
+}
+.sync-activity span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.sync-activity [data-state="active"] span {
+  background: #e1f1e9;
+  color: #215d49;
+  padding: 2px 9px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+.sync-activity [data-state="pending"] span {
+  color: #854517;
+}
+.sync-activity [data-state="error"] span {
+  color: #963d42;
+}
+.sync-progress {
+  margin-top: 4px;
+}
+.sync-activity progress {
+  appearance: none;
+  flex: 1;
+  min-width: 48px;
+  width: 0;
+  height: 5px;
+  border: none;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #eae4df;
+  color: #ab93a0;
+}
+.sync-activity [data-state="active"] progress {
+  color: #347762;
+}
+.sync-activity progress::-webkit-progress-bar {
+  background: #eae4df;
+}
+.sync-activity progress::-webkit-progress-value {
+  background: currentColor;
+}
+.sync-activity progress::-moz-progress-bar {
+  background: currentColor;
+}
+@media (max-width: 410px) {
+  .sync-panel {
+    padding: 14px;
+  }
+  .sync-title b {
+    font-size: 18px;
+  }
+  .sync-activity li {
+    padding: 7px 0;
+  }
 }
 .hero .heroin p {
   max-width: 50%;

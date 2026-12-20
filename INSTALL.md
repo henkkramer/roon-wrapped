@@ -107,7 +107,13 @@ The collector checks whether Roon’s Browse API exposes complete, timestamped p
 
 The dashboard displays cached reports straight away. Keep it visible during the first import. The status shows when a sync is running, waiting for quiet or finished. **Last synced** marks the most recent successful history pass across all profiles. Select **Refresh** to request a new check. The collector combines simultaneous requests and spaces history passes at least a minute apart. Profiles can appear one at a time.
 
-On later visits, the collector checks history when the cache is stale or there has been playback since the last sync. With Loom, it compares the latest page and count. When new plays appear, it verifies the boundary against the old page before appending them. If this fails it stages a fresh copy. A full reconciliation in the nightly window also picks up changes to older entries. Play IDs and saved Roon data stay intact when Wrapped recalculates estimated start times from Loom completion timestamps and measured durations.
+Open the status beside **Refresh** for **Sync activity**. The first row shows listening history. Other rows show album details, genres, tracklists and artwork. Progress bars count albums checked in a manual or nightly scan. A completed scan can still leave gaps if Roon could not supply everything.
+
+- **Refresh** requests listening history, even while a scan is running. The collector saves progress and gives history the next available turn after the current lookup. It still waits for two quiet minutes after playback and allows at least a minute between history checks. Keep the tab visible until the refresh finishes.
+- **Pause** holds background work for everyone, including queued scans and new album and cover lookups. The setting survives page reloads and restarts. Listening history, including the nightly history pass, stays on.
+- **Continue** releases the hold. Manual scans resume when playback is quiet. Scheduled scans use the nightly window. You can queue scans from Admin during a pause.
+
+A visible dashboard also requests a history check when a new listening session ends. It does this once after playback stops and the quiet period has passed. On later visits, the collector checks history when the cache is stale or there has been playback since the last sync. With Loom, it compares the latest page and count. When new plays appear, it verifies the boundary against the old page before appending them. If this fails it stages a fresh copy. A full reconciliation in the nightly window also picks up changes to older entries. Play IDs and saved Roon data stay intact when Wrapped recalculates estimated start times from Loom completion timestamps and measured durations.
 
 Open **Record Room → Rediscover → Still in the shrink wrap** to check how many dated library records are available. The managed Loom reader checks the library album index at most once a day while an album view is open. It fills in dates, credits, durations and tracklists in small batches. The number of dated albums can be lower than the library total. The [feature guide](docs/ROUND-TWO.md) explains what qualifies.
 
@@ -203,7 +209,7 @@ You can close the page while the collector works. Open **Artwork** again to chec
 
 ## 4. Open the dashboard from another device
 
-**The dashboard and Admin have no login or password.** Anyone who can reach the web port can view all profiles, change or undo corrections, submit votes and edit memories. The database password does not control browser access. Keep the default loopback binding and grant access only to trusted household members over a private connection. Keep the port off the public internet.
+**The dashboard and Admin have no login or password.** Anyone who can reach the web port can view all profiles, pause or resume background syncs, change or undo corrections, submit votes and edit memories. The database password does not control browser access. Keep the default loopback binding and grant access only to trusted household members over a private connection. Keep the port off the public internet.
 
 ### Another computer
 

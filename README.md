@@ -70,6 +70,12 @@ Group the editions under **Admin → Album editions**. Wrapped combines clear so
 
 </details>
 
+### Catch up on new plays
+
+Open the sync status next to **Refresh** to see listening history, album details, genres, tracklists and artwork. **Refresh** puts new plays first, even during a long scan. Use **Pause** to hold background work for everyone and **Continue** to resume it. Listening history stays available.
+
+![Sync activity showing listening history first and progress on two background scans](docs/sync-activity-demo.png)
+
 ### What if the live label is missing?
 
 In **Match songs**, select **Choose track** even if you see **No suggested track**. Pick a track from the linked album and check its disc and number. If you recognise the recording, choose **Override match**, then **Preview decisions** and **Save decisions**. The override applies only to that song and album link. You can undo it in **Change log**.

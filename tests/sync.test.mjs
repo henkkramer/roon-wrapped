@@ -104,6 +104,50 @@ test("status exposes no tab info and retains the last sync when the collector he
     updatedAt: 800,
   });
 });
+test("sync activity is limited to known task names and expires with the heartbeat", () => {
+  const saved = {
+    connected: true,
+    seenAt: 1000,
+    state: "syncing",
+    activeTask: "genres",
+    pendingTasks: [
+      "history",
+      "albums",
+      "tracklists",
+      "artwork",
+      "history",
+      "genres",
+      "room/2",
+      { secret: true },
+    ],
+    failed: true,
+    historyReadyAt: 5000,
+    artJob: "private",
+  };
+  const status = syncStatus(saved, 2000);
+  assert.equal(status.activeTask, "genres");
+  assert.deepEqual(status.pendingTasks, [
+    "history",
+    "albums",
+    "tracklists",
+    "artwork",
+  ]);
+  assert.equal(status.historyFailed, true);
+  assert.equal(status.historyReadyAt, 5000);
+  assert.equal(syncStatus(saved, 5001).historyReadyAt, null);
+  assert.equal(
+    syncStatus({ ...saved, activeTask: "private" }, 2000).activeTask,
+    null,
+  );
+  assert.equal(
+    syncStatus({ ...saved, connected: false }, 2000).activeTask,
+    null,
+  );
+  assert.equal(syncStatus(saved, 36000).pendingTasks, undefined);
+  assert.equal(syncStatus(saved, 36000).activeTask, undefined);
+  assert.doesNotMatch(JSON.stringify(status), /room|secret|private/);
+});
+
 test("the history and both recovery panels distinguish playback from the two quiet minutes", async (t) => {
   const now = Date.now();
   t.mock.timers.enable({ apis: ["Date"], now });
@@ -158,6 +202,7 @@ test("reading sync status never schedules work, demo is inert and invalid reques
       return {
         rows: [
           {
+            key: "syncState",
             body: {
               seenAt: Date.now(),
               state: "idle",
@@ -208,5 +253,24 @@ test("reading sync status never schedules work, demo is inert and invalid reques
   assert.equal((await send("POST", {}, "a".repeat(13000))).statusCode, 413);
   assert.equal((await send("DELETE")).statusCode, 405);
   assert.equal((await send("POST", {}, tab, handleSync(null))).statusCode, 404);
+  for (const action of ["pauseBackground", "continueBackground"]) {
+    assert.equal(
+      (await send("POST", { origin: "https://other.test" }, { action }))
+        .statusCode,
+      403,
+    );
+    assert.equal(
+      (await send("POST", { "x-wrapped": "" }, { action })).statusCode,
+      403,
+    );
+    assert.equal(
+      (await send("POST", {}, { action }, handleSync(null))).statusCode,
+      404,
+    );
+    assert.equal(
+      (await send("POST", {}, { action, extra: true })).statusCode,
+      400,
+    );
+  }
   assert.equal(queries, 2);
 });

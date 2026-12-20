@@ -44,6 +44,12 @@ export default function Tracklists({ request }: { request: AdminRequest }) {
 
   return (
     <section className="wa-recovery" aria-labelledby="wa-tracklists">
+      {status?.backgroundPaused && (
+        <p role="status">
+          Background syncs are paused for everyone. Choose <b>Continue</b> in
+          the dashboard’s sync pane to resume queued scans.
+        </p>
+      )}
       <div className="wa-recovery-head">
         <div>
           <h2 id="wa-tracklists">Tracklist recovery</h2>

@@ -49,6 +49,9 @@ export const notificationSchema = `
       ELSE
         topic := 'status';
       END IF;
+    ELSIF k = 'backgroundPaused' THEN
+      PERFORM pg_notify('wrapped_sync', '');
+      topic := 'status';
     ELSIF k IN ('genreJob','artJob','trackJob') THEN
       IF TG_OP = 'DELETE' OR NEW.body->>'state' IN ('queued','complete','error') THEN
         PERFORM pg_notify('wrapped_sync', '');

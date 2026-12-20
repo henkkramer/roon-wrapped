@@ -394,6 +394,7 @@ test("unfinished nightly genre work waits for the next local window", async () =
 
 test("manual genre recovery survives closing the page and resumes only when connected and quiet", async () => {
   const f = fixture({
+    initial: { lastSyncedAt: day },
     settings: collectorSettings({ NIGHTLY_DURATION_MINUTES: "0" }),
     recover: async ({ date, manualId, artwork, shouldYield }) => {
       assert.equal(date, null);
@@ -688,4 +689,271 @@ test("manual tracklists resume after playback and back off on failure without po
   assert.equal(f.status.lastManualTrack, "request");
   assert.equal(f.wakeAt(), Infinity);
   assert.deepEqual(f.calls, ["request", "request", "request"]);
+});
+
+test("visible history leads a single queue, reporting each task once without private request keys", async () => {
+  const record = async () => f.calls.push(f.status.activeTask);
+  const f = fixture({
+    history: record,
+    metadata: record,
+    artwork: record,
+    recover: record,
+    recoverArtwork: record,
+    recoverTracklists: record,
+  });
+  f.setManualScan("private-genre-id");
+  f.setArtworkScan("private-art-id");
+  f.setTrackScan("private-track-id");
+  f.open({ need: "albums", artwork: ["private-cover"] });
+  await f.observe(false);
+  assert.equal(f.status.activeTask, null);
+  assert.deepEqual(f.status.pendingTasks, [
+    "history",
+    "genres",
+    "artwork",
+    "tracklists",
+    "albums",
+  ]);
+  const waiting = f.status;
+  await f.heartbeat();
+  assert.equal(f.status, waiting);
+  for (let i = 0; i < 6; i++) await f.tick();
+  assert.deepEqual(f.calls, [
+    "history",
+    "genres",
+    "artwork",
+    "tracklists",
+    "albums",
+    "artwork",
+  ]);
+  assert.equal(f.status.activeTask, null);
+  assert.deepEqual(f.status.pendingTasks, []);
+  assert.equal(f.status.state, "idle");
+});
+
+test("refresh yields each scan or visible batch at a safe boundary, then resumes without concurrent reads", async () => {
+  for (const [run, kind, start, view] of [
+    ["recover", "genres", "setManualScan"],
+    ["recoverArtwork", "artwork", "setArtworkScan"],
+    ["recoverTracklists", "tracklists", "setTrackScan"],
+    ["metadata", "albums", null, { need: "albums" }],
+    ["artwork", "artwork", null, { artwork: ["cover"] }],
+  ]) {
+    const began = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    const f = fixture({
+      initial: { lastSyncedAt: day },
+      [run]: async ({ shouldYield, manualId }) => {
+        assert.equal(f.status.activeTask, kind);
+        if (start) assert.equal(manualId, "same request");
+        f.calls.push(kind);
+        if (f.calls.length === 1) {
+          began.resolve();
+          await release.promise;
+          assert.equal(shouldYield(), true);
+          throw Object.assign(Error(), { code: "SYNC_PAUSED" });
+        }
+        assert.equal(shouldYield(), false);
+      },
+    });
+    if (start) f[start]("same request");
+    else f.open(view);
+    await f.observe(false);
+    const running = f.tick();
+    await began.promise;
+    f.advance(1000);
+    f.open({ ...view, manual: day + 1000 });
+    await f.tick();
+    assert.deepEqual(f.status.pendingTasks, ["history", kind]);
+    assert.deepEqual(f.calls, [kind]);
+    release.resolve();
+    await running;
+    await f.tick();
+    assert.deepEqual(f.calls, [kind, "history"]);
+    if (!start) f.advance(minute); // Preserve the short batch retry delay.
+    await f.tick();
+    assert.deepEqual(f.calls, [kind, "history", kind]);
+  }
+});
+
+test("history cooldown permits scan work until the precise refresh deadline", async () => {
+  const f = fixture({
+    time: night,
+    recoverTracklists: async ({ shouldYield, date }) => {
+      assert.equal(date, "2026-01-04");
+      f.calls.push("scan");
+      if (f.calls.length !== 2) return;
+      assert.equal(f.status.activeTask, "tracklists");
+      assert.deepEqual(f.status.pendingTasks, []);
+      f.advance(1000);
+      f.open({ manual: night + 1000 });
+      await f.tick();
+      assert.equal(f.status.state, "maintenance");
+      assert.equal(f.status.activeTask, "tracklists");
+      assert.deepEqual(f.status.pendingTasks, ["history"]);
+      assert.equal(f.status.historyReadyAt, night + minute);
+      assert.equal(f.wakeAt(), night + minute);
+      f.advance(minute - 1001);
+      assert.equal(shouldYield(), false);
+      f.advance(1);
+      assert.equal(shouldYield(), true);
+      return 1;
+    },
+  });
+  await f.observe(false);
+  await f.tick();
+  await f.tick();
+  assert.equal(f.status.lastTrackNight, undefined);
+  assert.equal(f.status.historyReadyAt, null);
+  assert.equal(f.wakeAt(), night + minute);
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.calls, ["full", "scan", "history", "scan"]);
+  assert.equal(f.status.lastTrackNight, "2026-01-04");
+});
+
+test("a fresh play with an open tab queues one history attempt after quiet, including on failure", async () => {
+  for (const success of [true, false]) {
+    const f = fixture({
+      history: async () => {
+        f.calls.push("history");
+        return success;
+      },
+      recover: async () => f.calls.push("genres"),
+      initial: { consumed: day, lastSyncedAt: day },
+    });
+    f.open();
+    await f.observe(false);
+    f.advance(1000);
+    await f.observe(true);
+    f.setManualScan("scan");
+    f.advance(2 * minute);
+    await f.observe(false);
+    assert.deepEqual(f.status.pendingTasks, ["history", "genres"]);
+    f.advance(2 * minute - 1);
+    await f.tick();
+    assert.deepEqual(f.calls, []);
+    f.advance(1);
+    await f.tick();
+    await f.tick();
+    f.advance(31 * minute);
+    await f.tick();
+    assert.deepEqual(f.calls, ["history", "genres"]);
+    assert.equal(f.status.failed, !success);
+  }
+});
+
+test("paused background scans and visible batches stay queued without waking the collector", async () => {
+  const record = async () => f.calls.push(f.status.activeTask);
+  const f = fixture({
+    backgroundPaused: true,
+    settings: collectorSettings({ NIGHTLY_DURATION_MINUTES: "0" }),
+    initial: {
+      historyAfter: day + minute,
+      albumsAfter: day + 1000,
+      artAfter: day + 2000,
+    },
+    recover: record,
+    recoverArtwork: record,
+    recoverTracklists: record,
+  });
+  f.setManualScan("genres");
+  f.setArtworkScan("covers");
+  f.setTrackScan("tracks");
+  await f.observe(false);
+  assert.equal(f.wakeAt(), Infinity);
+  assert.deepEqual(f.status.pendingTasks, ["genres", "artwork", "tracklists"]);
+  f.open({ need: "albums", artwork: ["cover"], manual: day });
+  await f.tick();
+  assert.equal(f.status.historyReadyAt, day + minute);
+  assert.equal(f.wakeAt(), day + minute);
+  assert.deepEqual(f.calls, []);
+  f.advance(minute);
+  await f.tick();
+  assert.deepEqual(f.calls, ["history"]);
+  assert.deepEqual(f.status.pendingTasks, [
+    "genres",
+    "artwork",
+    "tracklists",
+    "albums",
+  ]);
+  assert.equal(f.status.backgroundPaused, undefined);
+  assert.equal(f.status.activeTask, null);
+  assert.equal(f.wakeAt(), day + 60 * minute);
+  f.setBackgroundPaused(false);
+  assert.equal(f.wakeAt(), day + minute);
+  for (let i = 0; i < 5; i++) await f.tick();
+  assert.deepEqual(f.calls, [
+    "history",
+    "genres",
+    "artwork",
+    "tracklists",
+    { albums: true, artwork: ["cover"], limit: 4 },
+    ["cover"],
+  ]);
+  assert.deepEqual(f.status.pendingTasks, []);
+});
+
+test("pause interrupts long scans at a safe boundary and Continue resumes the same request", async () => {
+  for (const [run, kind, start] of [
+    ["recover", "genres", "setManualScan"],
+    ["recoverArtwork", "artwork", "setArtworkScan"],
+    ["recoverTracklists", "tracklists", "setTrackScan"],
+  ]) {
+    const f = fixture({
+      [run]: async ({ manualId, shouldYield }) => {
+        assert.equal(shouldYield(), false);
+        f.calls.push(manualId);
+        if (f.calls.length === 1) {
+          f.setBackgroundPaused(true);
+          assert.equal(shouldYield(), true);
+          return 2;
+        }
+        return 1;
+      },
+    });
+    f[start]("same id");
+    await f.observe(false);
+    await f.tick();
+    assert.equal(f.status.activeTask, null);
+    assert.deepEqual(f.status.pendingTasks, [kind]);
+    assert.equal(f.status.updatedAt, day);
+    assert.equal(f.wakeAt(), night);
+    f.open({ manual: day });
+    await f.tick();
+    assert.deepEqual(f.calls, ["same id", "history"]);
+    f.setViews({});
+    await f.observe(true);
+    f.setBackgroundPaused(false);
+    await f.tick();
+    await f.observe(false);
+    assert.equal(f.wakeAt(), day + 2 * minute);
+    f.advance(2 * minute);
+    await f.tick();
+    assert.deepEqual(f.calls, ["same id", "history", "same id"]);
+    assert.deepEqual(f.status.pendingTasks, []);
+  }
+});
+
+test("pausing during the nightly history pass leaves history running and preserves other work", async () => {
+  const f = fixture({
+    time: night,
+    history: async ({ full, shouldYield }) => {
+      assert.equal(full, true);
+      f.setBackgroundPaused(true);
+      assert.equal(shouldYield(), false);
+      f.calls.push("history");
+      return true;
+    },
+    recoverTracklists: async ({ date }) => f.calls.push(date),
+  });
+  await f.observe(false);
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.calls, ["history"]);
+  assert.deepEqual(f.status.pendingTasks, ["tracklists"]);
+  assert.equal(f.wakeAt(), night + 60 * minute);
+  f.setBackgroundPaused(false);
+  await f.tick();
+  assert.deepEqual(f.calls, ["history", "2026-01-04"]);
 });
