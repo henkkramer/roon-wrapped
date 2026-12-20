@@ -42,6 +42,14 @@ export function openReader(consume, { shouldYield }) {
   return withReader(null, (p) => readLoom(p, consume), { shouldYield });
 }
 
+// Only borrow the reader already open for nightly history. Never start a
+// separate connection or rescan an edition with a verified tracklist here.
+export async function refreshMains(reader, limit, shouldYield) {
+  const work = await albumWork(pool, { albums: true, mainsOnly: true });
+  if (!work.length || shouldYield()) return 0;
+  return enrichAlbums(pool, reader, work, { limit, shouldYield });
+}
+
 export async function enrich(options, open = openReader) {
   const { albums, shouldYield, limit } = options;
   if (!process.env.LOOM_BIN || !albums || limit <= 0 || shouldYield()) return 0;

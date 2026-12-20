@@ -57,6 +57,7 @@ try {
   const { checkLive } = await import("./live-storage.mjs");
   await checkLive(db.pool, dir, container);
   await verify(db);
+  await checkMissingMains(db.pool);
   await checkHistory(db.pool);
   await verifyGenreChecks(db);
   const { checkScans } = await import("./genre-scan-storage.mjs");
@@ -70,6 +71,121 @@ try {
   await db?.pool.end();
   if (container) await docker("docker", ["stop", container]);
   await rm(dir, { recursive: true, force: true });
+}
+
+async function checkMissingMains(pool) {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const main = "core/800",
+      other = "core/801",
+      inactive = "core/802";
+    await db.query(`
+      INSERT INTO play_archive(id,body) VALUES
+        ('old-main','{"id":"old-main","albumId":"core/800","source":"Loom"}'),
+        ('old-other','{"id":"old-other","albumId":"core/802","source":"Loom"}');
+      INSERT INTO plays(id,body) VALUES
+        ('visible','{"id":"visible","albumId":"core/801","image":"visible","source":"Loom"}');
+      INSERT INTO album_tracklists(key,source,status,checked)
+      VALUES ('core/800','Loom','unavailable',now()-interval '25 hours')
+    `);
+    const nightly = () => albumWork(db, { albums: true, mainsOnly: true });
+    const byDemand = () =>
+      albumWork(db, { albums: true, artwork: ["visible"] });
+    assert.deepEqual(await nightly(), []);
+    await db.query(
+      "INSERT INTO wrapped_corrections(version,changes) VALUES (3,$1)",
+      [
+        JSON.stringify([
+          {
+            kind: "regroup",
+            target: other,
+            before: [main, other],
+            members: [main, other],
+            main,
+          },
+          { kind: "albums", target: other, sources: [main] },
+          {
+            kind: "inactive",
+            rule: { kind: "albums", target: inactive, sources: ["core/803"] },
+          },
+        ]),
+      ],
+    );
+    const work = [{ key: main, tracks: true }];
+    assert.deepEqual(await nightly(), work);
+    assert.deepEqual(
+      (await byDemand()).map((w) => w.key),
+      [main, other],
+    );
+    const get = async () =>
+      (await db.query("SELECT * FROM album_tracklists WHERE key=$1", [main]))
+        .rows[0];
+    const refresh = (result) =>
+      enrichAlbums(
+        db,
+        { core: "core", albumDetails: async () => result },
+        work,
+      );
+    const partial = {
+      key: "800",
+      status: "Loaded",
+      title: "Double album",
+      discs: 2,
+      missingTracks: true,
+      tracks: [
+        { key: "8021", albumKey: "800", disc: 2, number: 1, title: "Bonus" },
+      ],
+    };
+    await refresh(partial);
+    const bonus = [
+      { trackId: "core/8021", disc: 2, number: 1, title: "Bonus" },
+    ];
+    const saved = await get();
+    assert.equal(saved.verified, null);
+    assert.equal(saved.tracks, null);
+    assert.deepEqual(saved.details.partialTracks, bonus);
+    assert.deepEqual(await nightly(), []);
+    assert.deepEqual(
+      (await byDemand()).map((w) => w.key),
+      [other],
+    );
+    await refresh(null);
+    await refresh({ ...partial, tracks: [] });
+    assert.deepEqual((await get()).details.partialTracks, bonus);
+    const overdue = async () =>
+      db.query(
+        "UPDATE album_tracklists SET checked=now()-interval '25 hours' WHERE key=$1",
+        [main],
+      );
+    await overdue();
+    assert.deepEqual(await nightly(), work);
+    await refresh({
+      ...partial,
+      missingTracks: false,
+      trackCount: 2,
+      tracks: [
+        ...partial.tracks,
+        { key: "8011", albumKey: "800", disc: 1, number: 1, title: "Opening" },
+      ],
+    });
+    const good = await get();
+    assert.ok(good.verified);
+    assert.deepEqual(
+      good.tracks.map((t) => t.disc),
+      [1, 2],
+    );
+    assert.equal(good.details.partialTracks, undefined);
+    await refresh(partial);
+    await overdue();
+    const after = await get();
+    assert.deepEqual(after.tracks, good.tracks);
+    assert.deepEqual(after.details, good.details);
+    assert.deepEqual(await nightly(), []);
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
 }
 
 async function verifyGenreChecks({

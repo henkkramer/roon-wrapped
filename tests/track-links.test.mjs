@@ -318,3 +318,20 @@ test("a different or unverified artist needs a listener’s approval", () => {
     /unconfirmed/,
   );
 });
+
+test("plain titles on a known live album automatically match the labelled live take", () => {
+  const song = play("concert", "concert1", title + " (Live)");
+  const live = edition(main, title);
+  live.details.live = true;
+  const data = project([song], pressings(["concert"]), [live]);
+  assert.equal(data.rows[0].trackId, "main1");
+  assert.equal(data.rows[0].autoMatched, true);
+  assert.equal(data.rows[0].unmatchedEdition, true);
+  assert.deepEqual(matchSuggestions(data), []);
+  // A named venue is useful evidence and needs a listener's decision.
+  const labelled = { ...song, track: title + " (Live at the Theatre)" };
+  assert.equal(
+    project([labelled], pressings(["concert"]), [live]).rows[0].trackId,
+    "concert1",
+  );
+});

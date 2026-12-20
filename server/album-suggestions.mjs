@@ -1,5 +1,5 @@
 import { albumKey, basis } from "./core.mjs";
-import { title } from "./track-links.mjs";
+import { title } from "./edition-tracks.mjs";
 import {
   batchAssignment,
   destinations,
@@ -100,7 +100,7 @@ function signature(data, id, album, artist, tracks) {
   let allLive = tracks.length > 0;
   for (const t of tracks) {
     const song = title(fold(t.title));
-    const isLive = concert || song.concert || liveIds.has(t.id);
+    const isLive = concert || song.concert || t.isLive || liveIds.has(t.id);
     if (!isLive) allLive = false;
     if (song.base && !/^unknown( track| song)?$/.test(song.base))
       titles.add(JSON.stringify([song.base, isLive]));
@@ -128,7 +128,13 @@ function index(data) {
   for (const { tracks, ...album } of destinations(data).values()) {
     if (!album.library && !current.has(album.id)) continue;
     entries.push({
-      ...signature(data, album.id, album.album, album.artist, tracks),
+      ...signature(
+        data,
+        album.id,
+        album.album,
+        album.artist,
+        tracks.filter((t) => !t.otherAlbum),
+      ),
       destination: album,
     });
   }

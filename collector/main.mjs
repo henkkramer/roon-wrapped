@@ -6,7 +6,7 @@ import { managedHistory } from "./managed.mjs";
 import { observations } from "./observe.mjs";
 import { digest } from "./loom.mjs";
 import { collectorSettings, readAlarm, scheduleReads } from "./schedule.mjs";
-import { enrich, cacheArt } from "./enrich.mjs";
+import { enrich, cacheArt, refreshMains } from "./enrich.mjs";
 import { pauseInterruptedArtwork, recoverArtwork } from "./artwork.mjs";
 import { activeArtwork } from "../server/artwork.mjs";
 import {
@@ -237,7 +237,13 @@ async function updateHistory(options) {
       ) {
         const status = await managedHistory(
           core?.core_id || process.env.ROON_CORE_ID,
-          options,
+          {
+            ...options,
+            ...(settings.metadataMs && {
+              refreshMains: (reader, shouldYield) =>
+                refreshMains(reader, settings.limit, shouldYield),
+            }),
+          },
         );
         await putMeta("loom", status);
         return !!status && !status.includes("history pending:");

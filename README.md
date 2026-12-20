@@ -55,7 +55,7 @@ Open **Admin → Move plays** (`/?admin=1&panel=plays`) to select those plays an
 
 ### Have three copies of the same record?
 
-Group the editions under **Admin → Album editions**. Wrapped combines clear song matches across copies, including vinyl track prefixes, remasters and Dolby mixes. Live performances stay separate from studio recordings. Picked the wrong main edition? Open **Manage groups** to switch it, separate a copy or dissolve the group.
+Group the editions under **Admin → Album editions**. Wrapped combines clear song matches across copies, including vinyl track prefixes, remasters and Dolby mixes. Wrapped keeps live and studio recordings separate when matching automatically. Picked the wrong main edition? Open **Manage groups** to switch it, separate a copy or dissolve the group.
 
 ![Switching the main edition of Glass Houses to a verified eight-track edition](docs/manage-groups-demo.png)
 
@@ -69,6 +69,12 @@ Group the editions under **Admin → Album editions**. Wrapped combines clear so
 ![The change log explains which later group edit depends on an earlier one](docs/change-log-demo.png)
 
 </details>
+
+### What if the live label is missing?
+
+In **Match songs**, select **Choose track** even if you see **No suggested track**. Pick a track from the linked album and check its disc and number. If you recognise the recording, choose **Override match**, then **Preview decisions** and **Save decisions**. The override applies only to that song and album link. You can undo it in **Change log**.
+
+![A listener reviews a live recording with a missing live label on its linked album](docs/manual-track-demo.png)
 
 ### Did a moved album leave a dozen songs to fix?
 
@@ -88,6 +94,12 @@ A song can still appear in the review queue after you link it to an album. If th
 </details>
 
 ### Which songs need a second look?
+
+Open **Admin → Review songs → Album finder**. Wrapped compares each flagged song’s saved credits with the albums and tracklists it already has. Check the reason beside each suggestion. Pick an album, search for another one or choose **Use strong matches on page**. Preview the links before confirming them. You can then review the recordings in **Match songs**.
+
+![Three songs in Album finder with one link selected and another waiting for an edition choice](docs/album-finder-demo.png)
+
+For a grouped album, **Check credits** lists every disc of the verified main edition, including bonus tracks you haven’t played. If Wrapped can’t get the full list, it labels the available tracks by source. Tracks from other editions can help you identify a recording but can’t prove you heard the main edition in order.
 
 **Admin → Review songs → Check credits** shows missing credits, unmatched album editions and tracklist mismatches. Selecting a song searches by title and shows a suggested album when available. Choose **Search by album title** to look up other editions. You can select a track immediately or save **Album only** and review the track later. If the credits are already right, choose **Keep as is**.
 

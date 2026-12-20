@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import type { AdminRequest } from "./useScanStatus";
 import { Cover, Pages, fold, title } from "./AdminControls";
 import { count, playCount } from "./format";
 import { formatDate as date } from "./timezone";
@@ -30,8 +31,11 @@ type Candidate = {
   trackId: string;
   track: string;
   artist: string;
-  reason: string;
+  reason?: string;
+  performanceMismatch?: boolean;
   sameTrack?: boolean;
+  otherAlbum?: string;
+  partial?: boolean;
   disc?: number;
   number?: number;
 };
@@ -51,6 +55,7 @@ const kinds = {
   albums: "Group editions",
   regroup: "Edit group",
   track: "Song credits",
+  songAlbums: "Song album links",
   assignments: "Album links",
   matches: "Song matches",
   genre: "Genre",
@@ -81,6 +86,8 @@ export type Edition = {
   release?: number | null;
 };
 export type AdminTools = {
+  version: number;
+  revision: string;
   albums: Edition[];
   groups: Group[];
   suggestions: Suggestion[];
@@ -92,7 +99,12 @@ export type ToolChange =
   | { kind: "regroup"; target: string; main: string; members: string[] }
   | {
       kind: "matches";
-      decisions: { source: string; trackId: string | null }[];
+      decisions: {
+        source: string;
+        trackId: string | null;
+        manual?: true;
+        allowPerformanceChange?: true;
+      }[];
     };
 type Preview = (change: ToolChange, detail: ReactNode) => void;
 type Tools = { overview: AdminTools; preview: Preview };
@@ -403,19 +415,108 @@ const position = (c: Candidate) =>
     ? " · " + (c.disc ? "Disc " + c.disc + ", " : "") + "track " + c.number
     : "";
 const candidateLabel = (c: Candidate) =>
-  c.track + " · " + c.artist + position(c);
+  c.track +
+  " · " +
+  c.artist +
+  position(c) +
+  (c.otherAlbum
+    ? " · From " + c.otherAlbum
+    : c.partial
+      ? " · Partial list"
+      : "");
 const matchPageSize = 10;
 const maxBatch = 500;
+
+type TrackReader = {
+  request: AdminRequest;
+  stale: () => void;
+  overview: AdminTools;
+};
+function ManualTrack({
+  request,
+  stale,
+  overview: { version, revision },
+  source,
+  selected,
+  choose,
+}: TrackReader & {
+  source: string;
+  selected?: Candidate;
+  choose: (track: Candidate | null) => void;
+}) {
+  const [tracks, setTracks] = useState<Candidate[] | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    request<{ tracks: Candidate[] }>(
+      { action: "matchTracks", source, version, revision },
+      AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+    )
+      .then((result) => {
+        if (!controller.signal.aborted) setTracks(result.tracks);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error?.status === 409) stale();
+        else setTracks(null);
+      });
+    return () => controller.abort();
+  }, [source, version, revision, request, stale]);
+  if (tracks === undefined)
+    return <span role="status">Loading album tracks…</span>;
+  if (!tracks)
+    return (
+      <span role="alert">
+        Couldn’t load the tracks. Close the picker and try again.
+      </span>
+    );
+  if (!tracks.length)
+    return (
+      <span role="status">
+        No tracks are available on this album yet. You can change the album in
+        Check credits.
+      </span>
+    );
+  return (
+    <>
+      <label className="wa-label">
+        Album track
+        <select
+          aria-label="Album track"
+          value={selected?.trackId ?? ""}
+          onChange={(event) =>
+            choose(tracks.find((t) => t.trackId === event.target.value) ?? null)
+          }
+        >
+          <option value="">Select a track…</option>
+          {tracks.map((t) => (
+            <option key={t.trackId} value={t.trackId}>
+              {candidateLabel(t)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected && <b>{candidateLabel(selected)}</b>}
+      <small role="status">
+        {selected?.performanceMismatch
+          ? "Live and studio labels differ. Choose Override match only if you know this is the same recording."
+          : "Choose Override match to use this recording for this song only."}
+      </small>
+    </>
+  );
+}
 
 export function MatchSongs({
   overview,
   preview,
+  request,
+  stale,
   group,
   setGroup,
-}: Tools & { group: string; setGroup: (id: string) => void }) {
+}: Tools & TrackReader & { group: string; setGroup: (id: string) => void }) {
   const [query, search] = useState("");
   const [page, go] = useState(1);
   const [choices, setChoices] = useState(new Map<string, string>());
+  const [manual, setManual] = useState(new Map<string, Candidate | null>());
   const [decisions, setDecisions] = useState(new Map<string, string | null>());
   const albumIds = new Set(overview.suggestions.map((s) => s.target));
   if (group) albumIds.add(group);
@@ -432,18 +533,31 @@ export function MatchSongs({
       ]),
   );
   const shown = matches.slice((page - 1) * matchPageSize, page * matchPageSize);
+  function override(source: string, track?: Candidate | null) {
+    const next = new Map(manual);
+    if (track === undefined) next.delete(source);
+    else next.set(source, track);
+    setManual(next);
+    const saved = new Map(decisions);
+    saved.delete(source);
+    setDecisions(saved);
+  }
   const choice = (s: Suggestion) =>
-    s.candidates.length === 1
-      ? s.candidates[0]
-      : s.candidates.find((c) => c.trackId === choices.get(s.source));
+    manual.has(s.source)
+      ? (manual.get(s.source) ?? undefined)
+      : s.candidates.length === 1
+        ? s.candidates[0]
+        : s.candidates.find((c) => c.trackId === choices.get(s.source));
   const onlyConfirmations =
     shown.length > 0 && shown.every((s) => choice(s)?.sameTrack);
   const selected = overview.suggestions.filter((s) => decisions.has(s.source));
-  const ties = shown.filter((s) => s.candidates.length > 1 && !choice(s));
+  const ties = shown.filter(
+    (s) => !manual.has(s.source) && s.candidates.length > 1 && !choice(s),
+  );
   const addPage = (approve: boolean) => {
     const next = new Map(decisions);
     for (const s of shown) {
-      if (next.has(s.source)) continue;
+      if (next.has(s.source) || manual.has(s.source)) continue;
       const c = choice(s);
       if (approve && c) next.set(s.source, c.trackId);
       if (!approve && !c?.sameTrack) next.set(s.source, null);
@@ -463,13 +577,18 @@ export function MatchSongs({
         decisions: Array.from(decisions, ([source, trackId]) => ({
           source,
           trackId,
+          ...(trackId &&
+            manual.has(source) && {
+              manual: true as const,
+              ...(manual.get(source)?.performanceMismatch && {
+                allowPerformanceChange: true as const,
+              }),
+            }),
         })),
       },
       <ul className="wa-list">
         {selected.map((s) => {
-          const link = s.candidates.find(
-            (c) => c.trackId === decisions.get(s.source),
-          );
+          const link = decisions.get(s.source) === null ? undefined : choice(s);
           return (
             <li key={s.source}>
               <b>
@@ -486,9 +605,19 @@ export function MatchSongs({
                     s.album +
                     ". Play counts stay the same."
                   : link
-                    ? "Match with “" + candidateLabel(link) + "” on " + s.album
+                    ? (manual.has(s.source)
+                        ? "Manually match with “"
+                        : "Match with “") +
+                      candidateLabel(link) +
+                      "” on " +
+                      s.album
                     : "Keep separate"}
               </span>
+              {link?.performanceMismatch && (
+                <strong>
+                  Override the live and studio labels for this recording.
+                </strong>
+              )}
             </li>
           );
         })}
@@ -506,7 +635,7 @@ export function MatchSongs({
       <p>
         {onlyConfirmations
           ? "These songs already match their album tracklists. Confirm them to finish the review. Your play counts and song titles stay the same."
-          : "Review the tracks on your linked albums and grouped editions. Confirm a verified track, match another recording or keep it separate. Live and studio recordings stay separate."}
+          : "Review the tracks on your linked albums and grouped editions. Wrapped matches live and studio recordings separately. Use Choose track to override a suggestion or pick a track when none was found."}
       </p>
       <div className="wa-match-filters">
         <label className="wa-label">
@@ -553,7 +682,12 @@ export function MatchSongs({
               <button
                 className="wa-btn"
                 disabled={
-                  !shown.some((s) => !decisions.has(s.source) && choice(s))
+                  !shown.some(
+                    (s) =>
+                      !manual.has(s.source) &&
+                      !decisions.has(s.source) &&
+                      choice(s),
+                  )
                 }
                 onClick={() => addPage(true)}
               >
@@ -565,7 +699,10 @@ export function MatchSongs({
                 <button
                   className="wa-btn"
                   disabled={shown.every(
-                    (s) => decisions.has(s.source) || choice(s)?.sameTrack,
+                    (s) =>
+                      manual.has(s.source) ||
+                      decisions.has(s.source) ||
+                      choice(s)?.sameTrack,
                   )}
                   onClick={() => addPage(false)}
                 >
@@ -576,9 +713,8 @@ export function MatchSongs({
           </div>
           {shown.some((s) => !s.candidates.length) && (
             <p>
-              Match remaining on page skips songs without a suggestion. To
-              choose another track, open Check credits and select Already
-              reviewed.
+              Match remaining on page skips songs without a suggestion and any
+              track you’re choosing manually.
             </p>
           )}
           {ties.length > 0 && (
@@ -607,7 +743,16 @@ export function MatchSongs({
                   <small>{playCount(s.count)}</small>
                 </span>
                 <div className="wa-item">
-                  {!s.candidates.length ? (
+                  {manual.has(s.source) ? (
+                    <ManualTrack
+                      request={request}
+                      stale={stale}
+                      overview={overview}
+                      source={s.source}
+                      selected={candidate}
+                      choose={(track) => override(s.source, track)}
+                    />
+                  ) : !s.candidates.length ? (
                     <b>No suggested track</b>
                   ) : s.candidates.length === 1 ? (
                     <b>{candidateLabel(s.candidates[0])}</b>
@@ -637,11 +782,25 @@ export function MatchSongs({
                   <span>
                     {s.assigned ? "Linked album" : "Main edition"} · {s.album}
                   </span>
-                  <small>
-                    {s.noMatchReason ??
-                      candidate?.reason ??
-                      "Several tracks have similar titles."}
-                  </small>
+                  {!manual.has(s.source) && (
+                    <small>
+                      {s.noMatchReason ??
+                        candidate?.reason ??
+                        "Several tracks have similar titles."}
+                    </small>
+                  )}
+                  <button
+                    className="wa-link"
+                    aria-expanded={manual.has(s.source)}
+                    onClick={() =>
+                      override(
+                        s.source,
+                        manual.has(s.source) ? undefined : null,
+                      )
+                    }
+                  >
+                    {manual.has(s.source) ? "Cancel override" : "Choose track"}
+                  </button>
                 </div>
                 <div className="wa-inline">
                   <button
@@ -652,7 +811,11 @@ export function MatchSongs({
                       candidate && decide(s.source, candidate.trackId)
                     }
                   >
-                    {candidate?.sameTrack ? "Confirm" : "Match"}
+                    {manual.has(s.source)
+                      ? "Override match"
+                      : candidate?.sameTrack
+                        ? "Confirm"
+                        : "Match"}
                   </button>
                   {!candidate?.sameTrack && (
                     <button

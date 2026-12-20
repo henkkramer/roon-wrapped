@@ -552,3 +552,44 @@ test("overnight windows and the repeated autumn hour belong to the same calendar
       "2026-10-25",
     );
 });
+
+test("only the full nightly import borrows its first reader for grouped main tracklists", async () => {
+  const profiles = ["a", "b"].map((id) => ({ id, name: "Family " + id }));
+  const calls = [];
+  let stop = false;
+  const options = {
+    pause: async () => {},
+    open: async (id, consume) =>
+      consume({ core: "room", profileId: id ?? "a", profiles }),
+    sync: async (s) => {
+      calls.push(s.profileId);
+      return "ok";
+    },
+    refreshMains: async (reader) => {
+      calls.push("main " + reader.profileId);
+      throw Error("offline");
+    },
+    shouldYield: () => stop,
+  };
+  await managedHistory("room", options);
+  assert.deepEqual(calls, ["a", "b"]);
+  calls.length = 0;
+  assert.equal(
+    await managedHistory("room", { ...options, full: true }),
+    "ok · ok",
+  );
+  assert.deepEqual(calls, ["a", "main a", "b"]);
+  calls.length = 0;
+  await assert.rejects(
+    managedHistory("room", {
+      ...options,
+      full: true,
+      sync: async () => {
+        stop = true;
+        return "ok";
+      },
+    }),
+    { code: "SYNC_PAUSED" },
+  );
+  assert.deepEqual(calls, []);
+});

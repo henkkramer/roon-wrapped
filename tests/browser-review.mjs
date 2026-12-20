@@ -56,7 +56,7 @@ function fixture(year) {
       {
         source: "Loom",
         verified: year + "-01-01",
-        expected: 3,
+        expected: 4,
         tracks: [
           {
             disc: 1,
@@ -65,7 +65,13 @@ function fixture(year) {
             title: "North Window [Edit]",
           },
           { disc: 1, number: 2, trackId: "core/202", title: "Slow Drift" },
-          { disc: 1, number: 3, trackId: "core/203", title: "Under Tow" },
+          { disc: 2, number: 1, trackId: "core/203", title: "Under Tow" },
+          {
+            disc: 2,
+            number: 2,
+            trackId: "core/204",
+            title: "Under Tow (Live)",
+          },
         ],
       },
     ],
@@ -368,6 +374,65 @@ export async function testReview(browser, local, year) {
     await cards.getByText(/Already on this album/).waitFor();
     await undo();
 
+    // Override one proposed link, then bulk-select across a filtered view.
+    // Neither picking an album nor previewing should touch the plays.
+    await page.goto(songs);
+    await button("Album finder").tap();
+    const north = page.getByRole("group", {
+      name: "North Window by Moon Trio",
+    });
+    const tow = page.getByRole("group", { name: "Undertow by Moon Trio" });
+    await north.getByText(/Strong match/).waitFor();
+    assert.match(await north.innerText(), /Disc 1, track 1/);
+    assert.match(await tow.innerText(), /Strong match/);
+    await page.getByText(/No close match\. Try searching/).waitFor();
+    await north.getByRole("button", { name: "Search albums" }).tap();
+    const override = north.getByRole("searchbox");
+    assert.equal(await override.inputValue(), "Early Takes");
+    await override.fill("Late Sessions");
+    await north.getByRole("button", { name: "Search", exact: true }).tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    await north.getByRole("button", { name: "Use album" }).tap();
+    await page
+      .getByRole("searchbox", { name: "Search flagged songs" })
+      .fill("undertow");
+    await button("Find songs").tap();
+    await button("Clear search").waitFor();
+    assert.equal(await cards.count(), 1);
+    await button("Use strong matches on page").tap();
+    await button("Clear search").tap();
+    await north.getByRole("button", { name: "Remove choice" }).waitFor();
+    assert.match(await north.innerText(), /Late Sessions/);
+    await page.getByText("2 songs selected · 3 plays").waitFor();
+    assert.ok(await button("Use strong matches on page").isDisabled());
+    await fits();
+    await button("Preview links").tap();
+    assert.match(await dialog.innerText(), /3 plays affected/);
+    assert.match(await dialog.innerText(), /Link to Late Sessions/);
+    assert.match(await dialog.innerText(), /Link to Early Takes/);
+    await fits();
+    assert.deepEqual((await report()).rows, original);
+    await button("Confirm links").tap();
+    await button("View change log").waitFor();
+    for (const id of ["1", "2", "3"]) {
+      const row = await play(id);
+      assert.equal(row.albumId, id === "3" ? "core/10" : "core/20");
+      assert.equal(row.trackId, id === "3" ? "core/102" : "core/101");
+      assert.ok(!row.grouped);
+    }
+    assert.deepEqual(
+      await play("4"),
+      original.find((r) => r.id === "4"),
+    );
+    await button("Match songs").tap();
+    await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.match(
+      await cards.filter({ hasText: "Undertow" }).innerText(),
+      /Already on this album/,
+    );
+    await undo();
+
     // Match albums creates an editable group for the entire edition.
     await page.goto(songs);
     await button("Match albums").tap();
@@ -407,6 +472,20 @@ export async function testReview(browser, local, year) {
     assert.equal((await play("3")).grouped, true);
     await fits();
     await button("Review songs").tap();
+    // Main has a second disc with a track nobody has played yet. The
+    // two-track source edition must not replace the Main tracklist.
+    await show.selectOption("all");
+    await song("Undertow").tap();
+    await albumSearch.fill("Late Sessions");
+    await button("Search albums").tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    const discTwo = track.locator(
+      'optgroup[label="Disc 2"] option[value="core/203"]',
+    );
+    assert.match(await discTwo.textContent(), /Under Tow/);
+    await track.selectOption("core/203");
+    assert.equal(await track.inputValue(), "core/203");
+    await fits();
     await button("Match songs").tap();
     await page.reload();
     await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
@@ -433,6 +512,47 @@ export async function testReview(browser, local, year) {
     await button("Match songs").click();
     await cards.filter({ hasText: "Undertow" }).waitFor();
     assert.equal(await cards.count(), 2);
+
+    // The source has no live marker. Even with a studio suggestion, selecting
+    // the live take must require explicit approval outside the page action.
+    assert.doesNotMatch(await skipped.innerText(), /Under Tow \(Live\)/);
+    await skipped.getByRole("button", { name: "Choose track" }).tap();
+    const picker = skipped.getByRole("combobox", { name: "Album track" });
+    await picker.selectOption("core/204");
+    await skipped.getByText(/Live and studio/).waitFor();
+    const approve = skipped.getByRole("button", { name: "Override match" });
+    await fits();
+    await button("Match remaining on page").tap();
+    assert.equal(await approve.getAttribute("aria-pressed"), "false");
+    await button("Preview decisions").tap();
+    assert.match(await dialog.innerText(), /2 plays affected/);
+    assert.doesNotMatch(await dialog.innerText(), /Undertow/);
+    await button("Cancel").tap();
+    assert.equal(await picker.inputValue(), "core/204");
+    await approve.tap();
+    assert.equal(await approve.getAttribute("aria-pressed"), "true");
+    await button("Preview decisions").tap();
+    assert.match(await dialog.innerText(), /3 plays affected/);
+    assert.match(await dialog.innerText(), /Under Tow \(Live\)/);
+    await fits();
+    assert.equal((await play("3")).trackId, "core/102");
+    await button("Save decisions").tap();
+    await page.getByText("Song decisions saved.").waitFor();
+    await page.reload();
+    await page.getByRole("heading", { name: "Match songs" }).waitFor();
+    assert.equal(await cards.count(), 0);
+    const liveTake = await play("3");
+    assert.equal(liveTake.trackId, "core/204");
+    assert.equal(liveTake.approvedMatch, true);
+    assert.equal((await play("1")).trackId, "core/201");
+    await button("Change log").tap();
+    await button("Undo latest").tap();
+    await button("Confirm undo").tap();
+    await button("Review songs").tap();
+    await button("Match songs").tap();
+    await skipped.waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.equal((await play("3")).trackId, "core/102");
     await undo();
 
     const genres = local + "/?admin=1&panel=genres";

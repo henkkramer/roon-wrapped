@@ -71,6 +71,22 @@ export function prepare(data) {
   // A corrected track can point to an album with no plays yet. Expire
   // previews if its cached track positions or credits change.
   if (data.mode === "live") {
+    // A partial disc or a new performance flag can change review choices
+    // even for an archived main without a catalog entry.
+    if (context) {
+      for (const id of [...context.editions.keys()].sort()) {
+        const details = context.editions.get(id).details;
+        if (details?.partialTracks || details?.live || details?.liveTrackIds)
+          revision.update(
+            JSON.stringify([
+              id,
+              details.partialTracks,
+              details.live,
+              details.liveTrackIds,
+            ]),
+          );
+      }
+    }
     for (const [id, list] of [...(data.tracklists || [])].sort(([a], [b]) =>
       a.localeCompare(b),
     ))

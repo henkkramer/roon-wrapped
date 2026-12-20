@@ -1,48 +1,58 @@
 import { catalogDetail } from "./catalog.mjs";
+import { readCorrections } from "../server/admin.mjs";
+import { groupPlan } from "../server/grouping.mjs";
 // Loom exposes the album edition's track keys, not the history row's play IDs
 // or the internal track OIDs. Never infer the missing end of a record from plays.
 const validKey = (key) => typeof key === "string" && /^[1-9]\d*$/.test(key);
 const position = (n) => Number.isSafeInteger(n) && n > 0;
 
-export function orderedTracks(core, key, album) {
+function hasRows(key, album) {
+  return (
+    validKey(key) &&
+    album?.key === key &&
+    album.status === "Loaded" &&
+    !album._incomplete &&
+    position(album.discs) &&
+    Array.isArray(album.tracks) &&
+    album.tracks.length > 0 &&
+    album.tracks.length <= 5000
+  );
+}
+
+function listedTrack(core, album, t) {
+  // A single-disc album normally has disc:null. Never guess on a box set.
+  const disc = t?.disc == null && album.discs === 1 ? 1 : t?.disc;
   if (
-    !validKey(key) ||
-    album?.key !== key ||
-    album.status !== "Loaded" ||
-    album._incomplete ||
-    album.missingTracks !== false ||
-    !position(album.discs) ||
-    !Array.isArray(album.tracks) ||
-    !album.tracks.length ||
-    album.tracks.length > 5000
+    !position(disc) ||
+    disc > album.discs ||
+    !position(t?.number) ||
+    t._incomplete ||
+    !validKey(t.key) ||
+    t.albumKey !== album.key ||
+    typeof t.title !== "string" ||
+    !t.title.trim()
   )
     return null;
+  return {
+    trackId: core + "/" + t.key,
+    disc,
+    number: t.number,
+    title: t.title.trim(),
+  };
+}
+const byPosition = (a, b) => a.disc - b.disc || a.number - b.number;
+
+export function orderedTracks(core, key, album) {
+  if (!hasRows(key, album) || album.missingTracks !== false) return null;
 
   const tracks = [],
     seen = new Set();
   let seconds = 0;
   for (const t of album.tracks) {
-    // A single-disc album normally has disc:null. Never guess on a box set.
-    const disc = t?.disc == null && album.discs === 1 ? 1 : t?.disc;
-    if (
-      !position(disc) ||
-      disc > album.discs ||
-      !position(t?.number) ||
-      t._incomplete ||
-      !validKey(t.key) ||
-      t.albumKey !== key ||
-      seen.has(t.key) ||
-      typeof t.title !== "string" ||
-      !t.title.trim()
-    )
-      return null;
+    const track = listedTrack(core, album, t);
+    if (!track || seen.has(t.key)) return null;
     seen.add(t.key);
-    tracks.push({
-      trackId: core + "/" + t.key,
-      disc,
-      number: t.number,
-      title: t.title.trim(),
-    });
+    tracks.push(track);
     seconds += Number.isFinite(t.length) && t.length > 0 ? t.length : NaN;
   }
   // The installed reader returns missingTracks, discs and lengthSeconds. Its
@@ -58,7 +68,7 @@ export function orderedTracks(core, key, album) {
   )
     return null;
 
-  tracks.sort((a, b) => a.disc - b.disc || a.number - b.number);
+  tracks.sort(byPosition);
   let disc = 1,
     number = 0;
   for (const track of tracks) {
@@ -72,16 +82,55 @@ export function orderedTracks(core, key, album) {
   return disc === album.discs ? tracks : null;
 }
 
-// A visible album view can request tracklists and catalog details. Genre
-// checks run separately, even when the tracklist response contains tags.
-export async function albumWork(db, { albums = false, artwork = [] } = {}) {
+// An incomplete edition can still offer choices for manual matching. Never
+// promote these to a verified tracklist, or pick a side in a duplicate pair.
+function partialTracks(core, key, album) {
+  if (!hasRows(key, album)) return [];
+  const choices = [],
+    ids = new Map(),
+    slots = new Map();
+  const slot = (t) => t.disc + "/" + t.number;
+  const text = (value) => (typeof value === "string" ? value.trim() : "");
+  for (const t of album.tracks) {
+    const track = listedTrack(core, album, t);
+    if (!track) continue;
+    ids.set(track.trackId, (ids.get(track.trackId) ?? 0) + 1);
+    slots.set(slot(track), (slots.get(slot(track)) ?? 0) + 1);
+    const artist =
+      text(t.artist) ||
+      (t.mainPerformers?.length === 1 ? text(t.mainPerformers[0]?.name) : "");
+    if (artist) track.artist = artist;
+    if (typeof t.isLive === "boolean") track.isLive = t.isLive;
+    choices.push(track);
+  }
+  return choices
+    .filter((t) => ids.get(t.trackId) === 1 && slots.get(slot(t)) === 1)
+    .sort(byPosition);
+}
+
+// The nightly reader can limit work to missing Main editions. Both it and
+// visible album views share the same last-attempt timestamp and retry delay.
+export async function albumWork(
+  db,
+  { albums = false, artwork = [], mainsOnly = false } = {},
+) {
   if (!albums) return [];
+  const { changes } = await readCorrections(db);
+  const mains = [...groupPlan(changes).groups.keys()].filter((id) =>
+    /^[^/]+\/[1-9]\d*$/.test(id),
+  );
+  if (mainsOnly && !mains.length) return [];
   const { rows } = await db.query(
     `
-    WITH editions AS (
+    WITH history AS (
+      SELECT body FROM plays WHERE NOT $3::boolean OR body->>'albumId'=ANY($2::text[])
+      UNION ALL
+      SELECT body FROM play_archive
+      WHERE cardinality($2::text[])>0 AND body->>'albumId'=ANY($2::text[])
+    ), editions AS (
       SELECT body->>'albumId' AS key, count(*) AS plays, count(DISTINCT body->>'trackId') AS heard,
         bool_or(body->>'image'=ANY($1::text[])) AS visible
-      FROM plays
+      FROM history
       WHERE body->>'source'='Loom' AND body->>'albumId' ~ '^[^/]+/[1-9][0-9]*$'
       GROUP BY 1
     ), library AS (
@@ -89,6 +138,7 @@ export async function albumWork(db, { albums = false, artwork = [] } = {}) {
       FROM metadata WHERE key='libraryIndex'
     ), candidates AS (
       SELECT key, e.heard, e.plays, l.key IS NOT NULL AS owned,
+        key=ANY($2::text[]) AND t.verified IS NULL AS priority,
         coalesce(e.visible,false) OR coalesce(t.details->>'image'=ANY($1::text[]),false) AS visible,
         t.key IS NULL AS fresh, t.checked AS last_check,
         t.key IS NULL OR t.checked < now() - CASE
@@ -98,12 +148,12 @@ export async function albumWork(db, { albums = false, artwork = [] } = {}) {
       LEFT JOIN album_tracklists t USING (key)
       WHERE coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
     )
-    SELECT key, tracks FROM candidates WHERE tracks
-    ORDER BY visible DESC, fresh DESC, row_number() OVER (
-      PARTITION BY visible, fresh, owned
+    SELECT key, tracks FROM candidates WHERE tracks AND (NOT $3::boolean OR priority)
+    ORDER BY priority DESC, visible DESC, fresh DESC, row_number() OVER (
+      PARTITION BY priority, visible, fresh, owned
       ORDER BY last_check NULLS FIRST, plays DESC, heard DESC, key
     ), owned DESC LIMIT 40`,
-    [artwork],
+    [artwork, mains, mainsOnly],
   );
   return rows;
 }
@@ -111,7 +161,11 @@ export async function albumWork(db, { albums = false, artwork = [] } = {}) {
 async function saveTracks(db, key, album, tracks) {
   const status = tracks ? "verified" : album ? "incomplete" : "unavailable";
   const [core, edition] = key.split("/");
-  const details = catalogDetail(core, edition, album, tracks);
+  let details = catalogDetail(core, edition, album, tracks);
+  if (!tracks) {
+    const choices = partialTracks(core, edition, album);
+    if (choices.length) details = { ...details, partialTracks: choices };
+  }
   // Status and checked describe the last attempt. A failed refresh leaves
   // the last verified edition intact, including its original verified time.
   await db.query(
@@ -121,8 +175,12 @@ async function saveTracks(db, key, album, tracks) {
     ON CONFLICT(key) DO UPDATE SET
       checked=excluded.checked, status=excluded.status,
       tracks=coalesce(excluded.tracks,old.tracks),
-      details=CASE WHEN old.verified IS NOT NULL AND excluded.tracks IS NULL AND old.details IS NOT NULL
-                   THEN old.details ELSE coalesce(excluded.details,old.details) END,
+      details=CASE
+        WHEN excluded.tracks IS NOT NULL THEN coalesce(excluded.details, nullif(old.details - 'partialTracks','{}'::jsonb))
+        WHEN old.verified IS NOT NULL THEN coalesce(old.details, nullif(excluded.details - 'partialTracks','{}'::jsonb))
+        WHEN old.details ? 'partialTracks' AND NOT (excluded.details ? 'partialTracks')
+          THEN old.details || excluded.details
+        ELSE coalesce(excluded.details,old.details) END,
       expected=coalesce(excluded.expected,old.expected),
       verified=coalesce(excluded.verified,old.verified)`,
     [
