@@ -189,7 +189,11 @@ export async function readLoom(socketPath, consume) {
       if (!listed.size) throw Error("Waiting for a populated album library");
       return [...listed];
     };
-    const albumDetails = async (key, needTracks = false) => {
+    const albumDetails = async (
+      key,
+      needTracks = false,
+      { artworkOnly = false } = {},
+    ) => {
       if (typeof key !== "string" || !/^[1-9]\d*$/.test(key))
         throw Error("Invalid album identifier");
       deadline();
@@ -205,7 +209,11 @@ export async function readLoom(socketPath, consume) {
           // InProgress frames can carry a placeholder empty genre array.
           // Caching it would keep a tagged album unknown until tomorrow.
           if (album.status !== "Loaded" || album._incomplete) continue;
-          if (Array.isArray(needTracks ? album.tracks : album.genres))
+          // A loaded album can supply a cover even when genres are unavailable.
+          if (
+            artworkOnly ||
+            Array.isArray(needTracks ? album.tracks : album.genres)
+          )
             return album;
         }
         return null;

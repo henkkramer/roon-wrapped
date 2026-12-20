@@ -79,7 +79,7 @@ test("one reader checks only queued albums, in priority order, with time between
   ]);
 });
 
-test("timeouts, wrong editions and partial replies count as failures, with a stop after three in a row", async () => {
+test("three consecutive misses slow the reader until the next complete response", async () => {
   const f = fixture({
     1: null,
     2: loaded("9", ["Folk"]),
@@ -88,14 +88,28 @@ test("timeouts, wrong editions and partial replies count as failures, with a sto
     5: { ...loaded("5", []), status: "InProgress" },
     6: loaded("6", null),
     7: loaded("7", ["Pop"]),
+    8: loaded("8", []),
   });
-  await assert.rejects(f.run(), /three consecutive/);
+  await f.run();
   assert.deepEqual(
     f.results.map((r) => r[2]),
-    ["failed", "failed", "empty", "failed", "failed", "failed"],
+    [
+      "failed",
+      "failed",
+      "empty",
+      "failed",
+      "failed",
+      "failed",
+      "tagged",
+      "empty",
+    ],
   );
-  assert.ok(f.results.every((r) => !r[1].length));
-  assert.ok(!f.events.includes("7"));
+  assert.ok(f.results.slice(0, 6).every((r) => !r[1].length));
+  assert.deepEqual(f.results[6], ["room/7", ["Pop"], "tagged"]);
+  assert.deepEqual(
+    f.events.filter(Number.isInteger),
+    [1200, 1200, 1200, 1200, 1200, 6000, 1200],
+  );
   assert.equal(f.events.at(-1), "close");
 });
 

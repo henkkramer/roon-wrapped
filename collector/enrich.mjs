@@ -1,3 +1,4 @@
+import { validCover } from "../server/artwork.mjs";
 import { pool, getMeta, putMeta } from "../server/db.mjs";
 import { withReader } from "./managed.mjs";
 import { readLoom } from "./loom.mjs";
@@ -100,9 +101,46 @@ async function httpCover(key, port) {
   });
   if (!res.ok) {
     await res.body?.cancel();
-    return null;
+    if (res.status === 404) return null;
+    throw Error("Image unavailable");
   }
   return Buffer.from(await res.arrayBuffer());
+}
+
+export async function fetchCover(service, key, sdk, port) {
+  if (!validCover(key)) return { status: "missing" };
+  const useSdk = sdk && service;
+  let bytes;
+  try {
+    bytes = await (useSdk ? sdkCover(service, key) : httpCover(key, port));
+  } catch {
+    return { status: "failed" };
+  }
+  if (!bytes) return { status: useSdk ? "failed" : "notFound" };
+  const mime = bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+    ? "image/jpeg"
+    : bytes
+          .subarray(0, 8)
+          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      ? "image/png"
+      : null;
+  return mime ? { status: "saved", mime, bytes } : { status: "invalid" };
+}
+
+export async function saveCover(key, result) {
+  if (result.status !== "saved") {
+    await pool.query(
+      "INSERT INTO art_misses(key,reason) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET checked=now(),reason=excluded.reason",
+      [key, result.status],
+    );
+    return 0;
+  }
+  // Existing content is shared by other albums and manual cover choices.
+  const stored = await pool.query(
+    "INSERT INTO art VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+    [key, result.bytes, result.mime],
+  );
+  return stored.rowCount;
 }
 
 // Only fetch visible keys that also belong to a locally known play or edition.
@@ -112,6 +150,7 @@ export async function cacheArt(service, { limit, shouldYield, artwork = [] }) {
   const { rows } = await pool.query(
     `WITH covers AS (
        SELECT body->>'image' AS key, body->>'source'='Roon History' AS sdk FROM plays
+       UNION ALL SELECT body->>'image',body->>'source'='Roon History' FROM play_archive
        UNION ALL SELECT body->>'image', true FROM segments
        UNION ALL SELECT details->>'image', false FROM album_tracklists
      ) SELECT key, bool_or(sdk) AS sdk FROM covers c WHERE key=ANY($1::text[])
@@ -127,28 +166,7 @@ export async function cacheArt(service, { limit, shouldYield, artwork = [] }) {
   let saved = 0;
   for (const { key, sdk } of rows) {
     if (shouldYield() || Date.now() + 6000 > stop) break;
-    const bytes = await (
-      sdk && service ? sdkCover(service, key) : httpCover(key, port)
-    ).catch(() => null);
-    const mime = bytes?.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
-      ? "image/jpeg"
-      : bytes
-            ?.subarray(0, 8)
-            .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-        ? "image/png"
-        : null;
-    if (!mime) {
-      await pool.query(
-        "INSERT INTO art_misses(key) VALUES($1) ON CONFLICT(key) DO UPDATE SET checked=now()",
-        [key],
-      );
-      continue;
-    }
-    const result = await pool.query(
-      "INSERT INTO art VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-      [key, bytes, mime],
-    );
-    saved += result.rowCount;
+    saved += await saveCover(key, await fetchCover(service, key, sdk, port));
   }
   return saved;
 }

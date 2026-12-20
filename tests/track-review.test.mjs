@@ -81,7 +81,8 @@ function demo(t) {
     send("tracks", { filter, search, page: 1 });
   const destinations = (search) => send("destinations", { search, page: 1 });
   t.after(async () => {
-    for (const _ of (await overview()).changes) await send("undo");
+    for (const _ of (await overview()).changes.filter((c) => c.active))
+      await send("undo");
   });
   return { rows, report, overview, send, tracks, destinations };
 }

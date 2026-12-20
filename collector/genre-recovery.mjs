@@ -58,8 +58,7 @@ export function genreCandidates(
               ? 1
               : 0,
       last,
-      // Rotate repeated failures even if the same three albums remain
-      // visible and consistently exhaust the reader's failure limit.
+      // Prioritise unchecked albums before retrying previously failed lookups.
       retryAt:
         job.source === "nightly" && previous?.genre_scan_id
           ? Number(previous.checked)

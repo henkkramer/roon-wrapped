@@ -3,12 +3,23 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { count, playCount } from "./format";
 import { formatDate as date } from "./timezone";
 import GenreReview, { type GenreChange } from "./GenreReview";
+import { Pages, Cover, fold, title } from "./AdminControls";
+import Artwork, { type ArtworkChange } from "./Artwork";
+import {
+  ManageGroups,
+  MatchSongs,
+  ChangeLog,
+  ImpactSummary,
+  initialHistory,
+  type AdminTools,
+  type ToolChange,
+  type Impact,
+} from "./CorrectionTools";
 import "./admin.css";
 
 type Edition = {
@@ -22,14 +33,12 @@ type Edition = {
   tracks: number;
   release?: number | null;
 };
-type ChangeEntry = { id: string; label: string; at: string; count: number };
-type Overview = {
+type Overview = AdminTools & {
   version: number;
   revision: string;
   timeZone: string;
   profiles: string[];
   albums: Edition[];
-  changes: ChangeEntry[];
   review: { songs: number; plays: number };
 };
 type Play = {
@@ -50,6 +59,8 @@ type Results = {
   revision?: string;
 };
 type Change =
+  | ToolChange
+  | ArtworkChange
   | GenreChange
   | { kind: "albums"; sources: string[]; target: string }
   | { kind: "profile"; ids: string[]; target: string }
@@ -58,8 +69,8 @@ type Change =
       | { artist: string; album: string }
       | { artist: string; target: string; trackId?: string }
     ));
-type Preview = { label: string; count: number };
-type Review = Preview & { change: Change | null; detail: ReactNode };
+type Preview = { label: string; count: number; impact?: Impact };
+type Review = Preview & { change: Change; detail: ReactNode };
 type Editor = {
   overview: Overview;
   preview: (change: Change, detail: ReactNode) => void;
@@ -92,66 +103,6 @@ async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
   return result;
 }
 
-function Pages({
-  page,
-  pages,
-  go,
-}: {
-  page: number;
-  pages: number;
-  go: (page: number) => void;
-}) {
-  if (pages < 2) return null;
-  return (
-    <div className="wa-pages">
-      <button
-        className="wa-btn"
-        disabled={page <= 1}
-        onClick={() => go(page - 1)}
-      >
-        ← Previous
-      </button>
-      <span>
-        {page} / {pages}
-      </span>
-      <button
-        className="wa-btn"
-        disabled={page >= pages}
-        onClick={() => go(page + 1)}
-      >
-        Next →
-      </button>
-    </div>
-  );
-}
-
-function Cover({ item }: { item: Pick<Edition, "album" | "image"> }) {
-  const hue = Array.from(item.album || "Unknown album").reduce(
-    (n, c) => (n * 31 + c.charCodeAt(0)) >>> 0,
-    0,
-  );
-  return (
-    <span
-      aria-hidden="true"
-      className={"sleeve sleeve" + (hue % 6)}
-      style={{ "--h": hue % 360 } as CSSProperties}
-    >
-      {item.image && (
-        <img
-          alt=""
-          loading="lazy"
-          src={"/api/art/" + encodeURIComponent(item.image)}
-          onError={(e) => (e.currentTarget.hidden = true)}
-        />
-      )}
-    </span>
-  );
-}
-
-const fold = (s: string) =>
-  s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").trim();
-const title = (a: Pick<Edition, "album" | "release">) =>
-  a.album + (a.release ? " · " + a.release : "");
 const dates = (a: Pick<Edition, "first" | "last">) =>
   date(a.first) + (a.last === a.first ? "" : " – " + date(a.last));
 const trackPlays = (n: number) => count(n, "track play");
@@ -298,7 +249,7 @@ function Editions({ overview, preview }: Editor) {
         <p>
           {picked.length < 2
             ? "Select at least two editions. You can search again without losing your selection."
-            : "Choose the main edition for the group. Wrapped will use its title and cover. Song credits stay unchanged."}
+            : "Choose the edition whose title and cover to show. Wrapped combines clear song matches, including remasters and Dolby mixes. Live performances stay separate from studio recordings."}
         </p>
         {!!picked.length && (
           <fieldset className="wa-picked">
@@ -737,7 +688,8 @@ const reasons = {
   archive:
     "This saved play no longer has a confirmed match to a current album.",
   metadata: "The artist or album name is missing.",
-  mismatch: "The song doesn’t match a track on the linked edition.",
+  mismatch:
+    "Wrapped couldn’t verify the track on this edition. The list may be incomplete or the titles may differ.",
 };
 type Credits = { track: string; artist: string; album: string };
 type Song = Credits & {
@@ -1312,8 +1264,8 @@ function AlbumResults({
   );
 }
 
-function copyFor(change: Change | null) {
-  switch (change?.kind) {
+function copyFor(change: Change) {
+  switch (change.kind) {
     case "albums":
       return {
         question: "Group these editions?",
@@ -1344,12 +1296,42 @@ function copyFor(change: Change | null) {
         confirm: "Confirm genre",
         success: "Genre updated in Wrapped.",
       };
-    default:
+    case "artwork":
       return {
-        question: "Undo the latest change?",
-        confirm: "Confirm undo",
-        success: "Latest change undone.",
+        question: "Use this cover?",
+        confirm: "Confirm cover",
+        success: "Cover updated in Wrapped.",
       };
+    case "regroup":
+      return change.members.length
+        ? {
+            question: "Update this album group?",
+            confirm: "Confirm update",
+            success: "Album group updated.",
+          }
+        : {
+            question: "Dissolve this album group?",
+            confirm: "Dissolve group",
+            success: "Album editions separated.",
+          };
+    case "matches":
+      return {
+        question: "Save these song decisions?",
+        confirm: "Save decisions",
+        success: "Song decisions saved.",
+      };
+    case "toggle":
+      return change.active
+        ? {
+            question: "Redo this change?",
+            confirm: "Confirm redo",
+            success: "Change restored.",
+          }
+        : {
+            question: "Undo this change?",
+            confirm: "Confirm undo",
+            success: "Change undone.",
+          };
   }
 }
 function Confirm({
@@ -1369,7 +1351,6 @@ function Confirm({
     el.showModal();
     return () => el.close();
   }, []);
-  const kind = review.change?.kind;
   const copy = copyFor(review.change);
   return (
     <dialog
@@ -1387,10 +1368,10 @@ function Confirm({
       </div>
       <h2 id="wa-title">{copy.question}</h2>
       <p>
-        {review.label} · {playCount(review.count)}{" "}
-        {kind === "albums" ? "will join the main edition" : "affected"}
+        {review.label} · {playCount(review.count)} affected
       </p>
       {review.detail}
+      {review.impact && <ImpactSummary impact={review.impact} />}
       <p>
         Changes apply to everyone who uses this dashboard. Roon stays unchanged.
       </p>
@@ -1410,20 +1391,39 @@ const panels = [
   "Album editions",
   "Review songs",
   "Missing genres",
+  "Artwork",
   "Move plays",
   "Change log",
 ] as const;
-type Panel = (typeof panels)[number];
+type Panel = (typeof panels)[number] | "Manage groups" | "Match songs";
+const routes: Record<Panel, string> = {
+  "Album editions": "",
+  "Manage groups": "groups",
+  "Review songs": "songs",
+  "Match songs": "matches",
+  "Missing genres": "genres",
+  Artwork: "artwork",
+  "Move plays": "plays",
+  "Change log": "history",
+};
 
 export default function Admin() {
   const [panel, setPanel] = useState<Panel>(() => {
     const value = new URLSearchParams(location.search).get("panel");
-    return value === "songs"
-      ? "Review songs"
-      : value === "genres"
-        ? "Missing genres"
-        : "Album editions";
+    return (
+      (Object.keys(routes) as Panel[]).find((key) => routes[key] === value) ??
+      "Album editions"
+    );
   });
+  const tab =
+    panel === "Manage groups"
+      ? "Album editions"
+      : panel === "Match songs"
+        ? "Review songs"
+        : panel;
+  const [historyQuery, setHistoryQuery] = useState(initialHistory);
+  const [matchGroup, setMatchGroup] = useState("");
+  const [lastGroup, setLastGroup] = useState("");
   const [songQuery, setSongQuery] = useState<SongQuery>({
     action: "tracks",
     filter: "review",
@@ -1480,13 +1480,13 @@ export default function Admin() {
     setRefresh((n) => n + 1);
   }
   async function submit(
-    action: "preview" | "apply" | "undo",
-    change: Change | null,
+    action: "preview" | "apply",
+    change: Change,
     detail?: ReactNode,
   ) {
     if (!overview || blocked || busy) return;
     const { version, revision } = overview;
-    const body = { action, version, revision, ...(change && { change }) };
+    const body = { action, version, revision, change };
     setBusy(action === "preview" ? "Checking your selection…" : "Saving…");
     setSaved("");
     setError("");
@@ -1497,6 +1497,9 @@ export default function Admin() {
         setBusy("");
       } else {
         await request<{ ok: true }>(body);
+        if (change.kind === "albums") setLastGroup(change.target);
+        if (change.kind === "regroup")
+          setLastGroup(change.members.length ? change.main : "");
         setSaved(copyFor(change).success);
         reload();
       }
@@ -1523,16 +1526,21 @@ export default function Admin() {
   function preview(change: Change, detail: ReactNode) {
     void submit("preview", change, detail);
   }
-  function show(next: Panel) {
+  function show(next: Panel, target = "") {
     const url = new URL(location.href);
-    if (next === "Review songs") url.searchParams.set("panel", "songs");
-    else if (next === "Missing genres") url.searchParams.set("panel", "genres");
+    if (routes[next]) url.searchParams.set("panel", routes[next]);
     else url.searchParams.delete("panel");
     history.replaceState(null, "", url);
     setPanel(next);
+    setMatchGroup(target);
+    if (next === "Change log") setHistoryQuery(initialHistory);
     setSaved("");
     setError("");
   }
+  const newMatches =
+    saved && lastGroup && tab === "Album editions"
+      ? overview?.suggestions.filter((s) => s.target === lastGroup).length
+      : 0;
   return (
     <div className="wa">
       <header>
@@ -1559,8 +1567,8 @@ export default function Admin() {
             </div>
             <h1>Listening history</h1>
             <p>
-              Correct song credits and genres, group album editions or move
-              plays to the right listener.
+              Manage album groups, songs, genres and covers. Move plays between
+              listeners or revisit earlier changes.
             </p>
           </div>
           <p className="wa-guide">
@@ -1576,6 +1584,14 @@ export default function Admin() {
             role={error ? "alert" : "status"}
           >
             <span>{error || saved}</span>
+            {!!newMatches && (
+              <button
+                className="wa-btn"
+                onClick={() => show("Match songs", lastGroup)}
+              >
+                Review {count(newMatches, "song suggestion")}
+              </button>
+            )}
             {blocked ? (
               <button
                 className="wa-btn"
@@ -1604,7 +1620,7 @@ export default function Admin() {
                 <button
                   key={name}
                   aria-label={name}
-                  aria-pressed={name === panel}
+                  aria-pressed={name === tab}
                   onClick={() => show(name)}
                 >
                   {name}
@@ -1616,6 +1632,68 @@ export default function Admin() {
                 </button>
               ))}
             </div>
+            {tab === "Album editions" && (
+              <div
+                className="wa-switch wa-subtools"
+                role="group"
+                aria-label="Album tools"
+              >
+                <button
+                  aria-pressed={panel === "Album editions"}
+                  onClick={() => show("Album editions")}
+                >
+                  Group editions
+                </button>
+                <button
+                  aria-pressed={panel === "Manage groups"}
+                  onClick={() => show("Manage groups")}
+                >
+                  Manage groups{" "}
+                  <span className="wa-badge" aria-hidden="true">
+                    {overview.groups.length}
+                  </span>
+                </button>
+              </div>
+            )}
+            {tab === "Review songs" && (
+              <div
+                className="wa-switch wa-subtools"
+                role="group"
+                aria-label="Song tools"
+              >
+                <button
+                  aria-pressed={panel === "Review songs"}
+                  onClick={() => show("Review songs")}
+                >
+                  Check credits
+                </button>
+                <button
+                  aria-pressed={panel === "Match songs"}
+                  onClick={() => show("Match songs")}
+                >
+                  Match songs{" "}
+                  <span className="wa-badge" aria-hidden="true">
+                    {overview.suggestions.length}
+                  </span>
+                </button>
+              </div>
+            )}
+            {panel === "Manage groups" && (
+              <ManageGroups
+                overview={overview}
+                initialGroup={lastGroup}
+                preview={preview}
+                openMatches={(target) => show("Match songs", target)}
+              />
+            )}
+            {panel === "Match songs" && (
+              <MatchSongs
+                overview={overview}
+                preview={preview}
+                group={matchGroup}
+                setGroup={setMatchGroup}
+              />
+            )}
             <div hidden={panel !== "Album editions"}>
               <Editions overview={overview} preview={preview} />
             </div>
@@ -1636,55 +1714,24 @@ export default function Admin() {
                 stale={stale}
               />
             )}
+            {panel === "Artwork" && (
+              <Artwork
+                overview={overview}
+                request={request}
+                preview={preview}
+                stale={stale}
+              />
+            )}
             <div hidden={panel !== "Move plays"}>
               <Listeners overview={overview} preview={preview} stale={stale} />
             </div>
             {panel === "Change log" && (
-              <section className="wa-sheet">
-                <h2>Change log</h2>
-                <p>
-                  Newest first · {overview.timeZone}. Undo the latest change
-                  first to keep earlier changes intact.
-                </p>
-                {!overview.changes.length ? (
-                  <p>No active changes.</p>
-                ) : (
-                  <ol className="wa-log">
-                    {overview.changes.map((item, i) => (
-                      <li key={item.id}>
-                        <span className="wa-item">
-                          <b>{item.label}</b>
-                          <span>
-                            {playCount(item.count)} affected ·{" "}
-                            <time dateTime={item.at}>
-                              {date(item.at, true)}
-                            </time>
-                          </span>
-                        </span>
-                        {!i && (
-                          <button
-                            className="wa-btn"
-                            onClick={() =>
-                              setReview({
-                                ...item,
-                                change: null,
-                                detail: (
-                                  <p>
-                                    This restores the entries as they were
-                                    before the change on {date(item.at, true)}.
-                                  </p>
-                                ),
-                              })
-                            }
-                          >
-                            Undo latest
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
+              <ChangeLog
+                overview={overview}
+                preview={preview}
+                query={historyQuery}
+                setQuery={setHistoryQuery}
+              />
             )}
           </fieldset>
         )}
@@ -1693,9 +1740,7 @@ export default function Admin() {
             review={review}
             busy={!!busy}
             cancel={() => setReview(undefined)}
-            confirm={() =>
-              void submit(review.change ? "apply" : "undo", review.change)
-            }
+            confirm={() => void submit("apply", review.change)}
           />
         )}
       </main>

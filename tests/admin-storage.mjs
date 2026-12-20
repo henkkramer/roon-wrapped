@@ -44,7 +44,7 @@ export async function submit(
 }
 
 // Run only from tests/storage.mjs inside its disposable schema.
-export async function checkAdminStorage({ pool, schema, dataset }) {
+export async function checkAdminStorage({ pool, schema, dataset }, fullSync) {
   const report = async () =>
     prepare({ ...(await dataset()), asOf: "2026-03-01" });
   const create = () => createAdmin({ pool, report, invalidate() {} });
@@ -98,6 +98,8 @@ export async function checkAdminStorage({ pool, schema, dataset }) {
     return submit(create(), { action, version, revision, ...params });
   };
   const tracks = await request("tracks", { filter: "all" });
+  const [disabled] = (await readCorrections(pool)).history;
+  assert.equal(disabled.active, false);
   const source = tracks.tracks[0].id;
   await request("apply", {
     change: {
@@ -113,6 +115,30 @@ export async function checkAdminStorage({ pool, schema, dataset }) {
     change: { kind: "genre", target: waiting.albums[0].id, genre: "Folk" },
   });
   await schema();
+  // A selective redo survives a fresh database read, without reordering or
+  // losing the newer genre and song corrections.
+  const flip = (active) =>
+    request("apply", { change: { kind: "toggle", id: disabled.id, active } });
+  await flip(true);
+  assert.equal(
+    (await report()).rows.find((r) => r.id === play.id).profileId,
+    target.profileId,
+  );
+  assert.deepEqual(
+    (await readCorrections(pool)).changes.map((c) => c.kind),
+    ["genre", "track", "profile"],
+  );
+  await request("apply", {
+    change: { kind: "albums", sources: ["test/8"], target: "test/7" },
+  });
+  const grouped = await report();
+  const priorRules = await readCorrections(pool);
+  assert.equal(grouped.rows.filter((r) => r.albumId === "test/7").length, 2);
+  await fullSync();
+  assert.deepEqual(await readCorrections(pool), priorRules);
+  assert.deepEqual((await report()).rows, grouped.rows);
+  await request("undo");
+  await flip(false);
   const updated = await report();
   assert.equal(updated.rows.length, initial.rows.length);
   assert.equal(

@@ -59,6 +59,8 @@ try {
   await verifyGenreChecks(db);
   const { checkScans } = await import("./genre-scan-storage.mjs");
   await checkScans(db);
+  const { checkArtwork } = await import("./artwork-storage.mjs");
+  await checkArtwork(db);
   console.log(
     "Album schema, isolated batches, refresh and retry checks passed",
   );

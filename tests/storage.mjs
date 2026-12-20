@@ -268,6 +268,11 @@ try {
   await importSocket(socket, undefined, { full: true });
   assert.equal((await history(111, 1)).find((r) => r.archived).seconds, 30);
   rows.splice(first + 2, 0, { ...twins[2], trackKey: "82" });
+  Object.assign(rows[0], { albumKey: "7", albumTitle: "Demo album" });
+  Object.assign(rows.at(-1), {
+    albumKey: "8",
+    albumTitle: "Demo album (Deluxe)",
+  });
   await importSocket(socket, undefined, { full: true });
   const complete = await history(112, 0);
   const together = complete.filter(
@@ -282,7 +287,9 @@ try {
   const { checkAdminStorage } = await import(
     pathToFileURL(path.resolve("tests/admin-storage.mjs"))
   );
-  await checkAdminStorage(app);
+  await checkAdminStorage(app, () =>
+    importSocket(socket, undefined, { full: true }),
+  );
   const { recover } = await import("../server/recover.mjs");
   const client = await pool.connect();
   try {
@@ -305,7 +312,7 @@ try {
     client.release();
   }
   console.log(
-    "Passed PostgreSQL interruption, resume, verified append, archive recovery, duplicate timestamps, full reconciliation, read failures, concurrent correction and undo checks.",
+    "Passed PostgreSQL interruption, resume, verified append, archive recovery, duplicate timestamps, full reconciliation with saved corrections, read failures, concurrent correction and undo/redo checks.",
   );
 } finally {
   server.close();

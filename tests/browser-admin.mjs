@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export async function testAdmin(browser, local, year) {
   // The checks below deliberately group unrelated fictional editions. Keep
-  // every mutation and both undos confined to the disposable browser demo.
+  // every mutation confined to the disposable browser demo.
   assert.equal(new URL(local).hostname, "127.0.0.1");
   const demo = await fetch(local + "/api/report?tab=Wrapped&format=dashboard", {
     redirect: "error",
@@ -35,9 +35,13 @@ export async function testAdmin(browser, local, year) {
     where.getByRole("button", { name, exact: true });
   const fits = async () =>
     assert.ok(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= innerWidth,
-      ),
+      await page.evaluate(() => {
+        const dialog = document.querySelector("dialog[open]");
+        return (
+          document.documentElement.scrollWidth <= innerWidth &&
+          (!dialog || dialog.scrollWidth <= dialog.clientWidth)
+        );
+      }),
       "Admin layout overflows",
     );
   const dialog = page.getByRole("dialog");
@@ -55,11 +59,14 @@ export async function testAdmin(browser, local, year) {
     await button("Preview group", where).click();
     await where.getByRole("dialog").waitFor();
   }
-  const undo = async () => {
-    await button("View change log").click();
-    await button("Undo latest").click();
-    await button("Confirm undo").click();
-    await page.getByText("No active changes.", { exact: true }).waitFor();
+  const toggle = async (label) => {
+    const redo = label === "Redo";
+    await button(label).click();
+    await button(redo ? "Confirm redo" : "Confirm undo").click();
+    await page
+      .getByText(redo ? "Change restored." : "Change undone.", { exact: true })
+      .waitFor();
+    await page.getByRole("heading", { name: "Change log" }).waitFor();
   };
   try {
     await prepareGroup(page);
@@ -93,7 +100,40 @@ export async function testAdmin(browser, local, year) {
     await stale.getByText("0 editions selected").waitFor();
     assert.equal((await admin("overview")).changes.length, 1);
     await stale.close();
-    await undo();
+
+    await button("Manage groups").tap();
+    const editor = page.locator(".wa-group-editor");
+    await editor.getByRole("radio", { name: /Low Tide/ }).check();
+    await editor.getByRole("button", { name: /Separate Pink Noise/ }).tap();
+    await button("Preview update").tap();
+    await dialog.getByText("What changes").waitFor();
+    await fits();
+    await button("Confirm update").tap();
+    await button("View change log").waitFor();
+    const updated = await admin("overview");
+    assert.equal(updated.groups[0].target, album(initial, "Low Tide").id);
+    assert.equal(updated.groups[0].members.length, 2);
+    assert.equal(
+      album(updated, "Pink Noise").count,
+      album(initial, "Pink Noise").count,
+    );
+    await button("Dissolve group").click();
+    await dialog.getByText("Show separately").first().waitFor();
+    await button("Cancel", dialog).tap();
+    await button("Change log").tap();
+    assert.equal(await button("Undo").isDisabled(), true);
+    await page.getByText(/This would conflict/).waitFor();
+    await fits();
+    await toggle("Undo latest");
+    assert.equal(
+      (await admin("overview")).groups[0].target,
+      album(initial, "Glass Houses").id,
+    );
+    await toggle("Redo");
+    assert.deepEqual((await admin("overview")).groups, updated.groups);
+    await toggle("Undo latest");
+    await toggle("Undo latest");
+    await page.getByText("No active changes.", { exact: true }).waitFor();
     assert.deepEqual((await admin("overview")).albums, initial.albums);
 
     await button("Move plays").tap();
@@ -134,6 +174,7 @@ export async function testAdmin(browser, local, year) {
     await button("Preview move").tap();
     await dialog.waitFor();
     assert.equal(await dialog.locator("li").count(), 3);
+    await dialog.getByText("Listener", { exact: true }).waitFor();
     await fits();
     await button("Cancel").tap();
     assert.equal((await admin("plays", query)).total, before.total);
@@ -142,16 +183,112 @@ export async function testAdmin(browser, local, year) {
     await button("View change log").waitFor();
     assert.equal((await admin("plays", query)).total, before.total - 3);
     await page.setViewportSize({ width: 1440, height: 960 });
-    await undo();
+    // Restore and remove the older group without losing the later profile move.
+    await button("View change log").click();
+    await page.getByLabel("Change type").selectOption("albums");
+    await page.getByLabel("Search changes").fill("Mira Vale");
+    await page
+      .getByRole("combobox", { name: "Status", exact: true })
+      .selectOption("undone");
+    await toggle("Redo");
+    await page.getByText("No changes match these filters.").waitFor();
+    await button("Clear filters").click();
+    await toggle("Undo");
+    assert.equal((await admin("plays", query)).total, before.total - 3);
+    await toggle("Undo latest");
+    await page.getByText("No active changes.", { exact: true }).waitFor();
     assert.equal((await admin("plays", query)).total, before.total);
     await fits();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await testSuggestions(page, url, grouped, button, dialog, fits);
     await page.getByRole("link", { name: /Back to dashboard/ }).click();
     assert.equal(new URL(page.url()).searchParams.has("admin"), false);
     assert.deepEqual(errors, []);
     console.log(
-      "Passed admin grouping, preview, stale conflict, cross-page play range, undo and responsive layouts.",
+      "Passed admin grouping, main edition changes, song decisions, stale conflict, cross-page play range, selective undo/redo and responsive layouts.",
     );
   } finally {
     await ctx.close();
   }
+}
+
+// Keep ambiguous matches deterministic even when the demo has no duplicated
+// titles. The real demo grouping, journal and listener operations run above.
+async function testSuggestions(page, url, grouped, button, dialog, fits) {
+  const candidate = (number) => ({
+    trackId: "track-" + number,
+    artist: "Mira Vale",
+    track: "Blue Hour",
+    number,
+    disc: 1,
+    reason: "Similar title",
+  });
+  const suggestions = ["Blue Hours", "Blue Hour (demo)", "Blue Hour!"].map(
+    (track, i) => ({
+      source: "song-" + i,
+      target: grouped.groups[0].target,
+      artist: "Mira Vale",
+      sourceAlbum: "Glass Houses (Deluxe)",
+      album: "Glass Houses",
+      track,
+      count: 2,
+      candidates: i ? [candidate(1)] : [candidate(1), candidate(2)],
+    }),
+  );
+  const sent = [];
+  const route = async (r) => {
+    const body = r.request().postDataJSON();
+    if (body.action === "overview")
+      return r.fulfill({
+        json: {
+          ...grouped,
+          suggestions: sent.at(-1)?.action === "apply" ? [] : suggestions,
+        },
+      });
+    sent.push(body);
+    await r.fulfill({
+      json:
+        body.action === "preview"
+          ? { label: "Review song matches", count: 6 }
+          : { ok: true },
+    });
+  };
+  await page.route("**/api/admin", route);
+  await page.goto(url + "&panel=groups");
+  await button("Review 3 suggestions →").tap();
+  assert.equal(
+    await page
+      .getByRole("combobox", { name: "Album group", exact: true })
+      .inputValue(),
+    grouped.groups[0].target,
+  );
+  const cards = page.locator(".wa-suggestion");
+  await button("Keep separate", cards.nth(1)).tap();
+  await button("Match remaining on page").tap();
+  assert.ok(await button("Match", cards.first()).isDisabled());
+  await page.getByLabel("Choose a match").selectOption("track-2");
+  await button("Match", cards.first()).tap();
+  await fits();
+  await button("Preview decisions").tap();
+  await dialog.getByText(/track 2/).waitFor();
+  await fits();
+  await button("Cancel", dialog).tap();
+  assert.deepEqual(
+    sent.map((b) => b.action),
+    ["preview"],
+  );
+  assert.equal(sent[0].change.kind, "matches");
+  assert.deepEqual(
+    Object.fromEntries(
+      sent[0].change.decisions.map((d) => [d.source, d.trackId]),
+    ),
+    { "song-0": "track-2", "song-1": null, "song-2": "track-1" },
+  );
+  await button("Preview decisions").tap();
+  await button("Save decisions").tap();
+  await page.getByText("Song decisions saved.", { exact: true }).waitFor();
+  await page.getByText("No suggestions match these filters.").waitFor();
+  assert.equal(sent.at(-1).action, "apply");
+  assert.deepEqual(sent.at(-1).change, sent[0].change);
+  await page.unroute("**/api/admin", route);
 }

@@ -1,19 +1,29 @@
 import {
   listSongs,
   listDestinations,
-  rememberSong,
   reviewSummary,
   songChange,
-  songMapper,
 } from "./track-review.mjs";
-import { listGenres, genreChange, withGenres } from "./genre-review.mjs";
+import { listGenres, genreChange } from "./genre-review.mjs";
 import { genreScanRequest } from "./genre-scan.mjs";
 import { randomUUID } from "node:crypto";
-import { albumKey } from "./core.mjs";
+import { albumKey, basis } from "./core.mjs";
 import { submission, SubmissionError } from "./submission.mjs";
 
-// A single versioned stack is independent of every imported history table.
-// Undo removes the newest change and advances the version, even back to empty.
+import { moment, uniqueIndex } from "./corrections.mjs";
+import { groupSummary, groupPlan, editGroup } from "./grouping.mjs";
+import {
+  encodeJournal,
+  readJournal,
+  changeLog,
+  toggle,
+  impactPreview,
+} from "./change-history.mjs";
+import { matchChange, matchSuggestions } from "./track-links.mjs";
+import { artworkRequest, artworkChange } from "./artwork.mjs";
+export { applyCorrections } from "./corrections.mjs";
+
+// The existing versioned corrections row also holds disabled entries for redo.
 export const adminSchema = `
   CREATE TABLE IF NOT EXISTS wrapped_corrections (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
@@ -25,11 +35,11 @@ const empty = () => ({ version: 0, changes: [] });
 let memory = empty();
 
 export async function readCorrections(client) {
-  if (!client) return memory;
+  if (!client) return readJournal(memory);
   const result = await client.query(
     "SELECT version,changes FROM wrapped_corrections",
   );
-  return result.rows[0] ?? empty();
+  return readJournal(result.rows[0] ?? empty());
 }
 
 function conflict() {
@@ -38,7 +48,8 @@ function conflict() {
     "History or corrections changed. Reload and review your selection.",
   );
 }
-async function save(db, version, changes) {
+async function save(db, version, history) {
+  const changes = encodeJournal(history);
   if (!db) {
     if (memory.version !== version) conflict();
     memory = { version: version + 1, changes };
@@ -56,132 +67,6 @@ async function save(db, version, changes) {
           [body, version],
         );
   if (updated.rowCount !== 1) conflict();
-}
-
-// Grouping editions is a listener's choice. Only substitute actual track
-// IDs when both complete, verified tracklists agree at every position.
-function sameTracks(before, after) {
-  for (const list of [before, after]) {
-    if (
-      !list?.verified ||
-      !list.tracks?.length ||
-      list.expected !== list.tracks.length ||
-      new Set(list.tracks.map((t) => t.trackId)).size !== list.expected
-    )
-      return;
-  }
-  if (before.expected !== after.expected) return;
-  const links = new Map();
-  for (const [i, track] of before.tracks.entries()) {
-    const target = after.tracks[i];
-    if (
-      !track.title?.trim() ||
-      !track.trackId ||
-      !target.trackId ||
-      !track.disc ||
-      !track.number ||
-      track.disc !== target.disc ||
-      track.number !== target.number ||
-      track.title.trim().normalize() !== target.title?.trim().normalize()
-    )
-      return;
-    links.set(track.trackId, target.trackId);
-  }
-  return links;
-}
-
-// Loom can replace a track key (and hence a play ID) on a re-index.
-// Use the original stored finish time even when working with prepared rows.
-function moment(row) {
-  const at = row.endedAt ?? row.at;
-  return row.sourceScope && at && Number.isFinite(row.seconds)
-    ? JSON.stringify([row.sourceScope, at, row.seconds])
-    : null;
-}
-
-function uniqueIndex(rows, keyOf, valueOf) {
-  const index = new Map();
-  for (const row of rows) {
-    const key = keyOf(row);
-    if (key == null) continue;
-    const value = valueOf(row);
-    if (!index.has(key)) index.set(key, value);
-    else if (index.get(key) !== value) index.set(key, undefined);
-  }
-  return index;
-}
-
-function assignments(rows, changes) {
-  const profiles = new Map();
-  if (!changes.some((c) => c.kind === "profile")) return profiles;
-  const ids = new Set(rows.map((r) => r.id));
-  const names = uniqueIndex(
-    rows,
-    (r) => r.profileId,
-    (r) => r.profile,
-  );
-  let alternatives;
-  for (const change of changes) {
-    if (change.kind !== "profile") continue;
-    const profileId = change.profileId;
-    const profile = names.get(profileId) ?? change.target;
-    for (const [i, id] of change.ids.entries()) {
-      // Older corrections have only IDs. Never guess when the original
-      // survives, or when either snapshot contains simultaneous repeats.
-      let current = id;
-      if (!ids.has(id)) {
-        const key = change.moments?.[i];
-        if (!key) continue;
-        alternatives ??= uniqueIndex(rows, moment, (r) => r.id);
-        current = alternatives.get(key);
-      }
-      if (current && !profiles.has(current))
-        profiles.set(current, { profile, profileId });
-    }
-  }
-  return profiles;
-}
-
-export function applyCorrections(rows, corrections, editions = [], info) {
-  if (!corrections?.changes.length) return withGenres(rows, [], info);
-  const mapSong = songMapper(corrections.changes);
-  const albums = new Map(),
-    profiles = assignments(rows, corrections.changes);
-  // Walk newest first to flatten A → B → C, and let the last reassignment
-  // win without changing a play's stable ID, original source or timestamp.
-  for (const change of corrections.changes) {
-    if (change.kind === "albums") {
-      const target = albums.get(change.target) ?? change;
-      for (const source of change.sources) albums.set(source, target);
-    }
-  }
-  const links = new Map();
-  if (albums.size) {
-    const byId =
-      editions instanceof Map
-        ? editions
-        : new Map(editions.map((e) => [e.key, e]));
-    for (const [source, change] of albums)
-      links.set(source, sameTracks(byId.get(source), byId.get(change.target)));
-  }
-  const projected = rows.map((original) => {
-    const profile = profiles.get(original.id);
-    const row = mapSong(profile ? { ...original, ...profile } : original);
-    const source = albumKey(row),
-      album = albums.get(source);
-    if (!album) return row;
-    const trackId = links.get(source)?.get(row.trackId);
-    return rememberSong(row, {
-      ...row,
-      grouped: true,
-      ...(!trackId && { unmatchedEdition: true }),
-      albumId: album.target,
-      album: album.album,
-      image: album.image,
-      trackId: trackId ?? row.trackId,
-    });
-  });
-  return withGenres(projected, corrections.changes, info);
 }
 
 function requireValid(value, message = "Check your selection and try again.") {
@@ -205,6 +90,17 @@ function listeners(rows, changes) {
   return people;
 }
 
+function managedGroups(data, state) {
+  return groupSummary(
+    data,
+    data[basis] ?? {
+      plan: groupPlan(state.changes),
+      rows: data.rows,
+      editions: data.tracklists ?? new Map(),
+      catalog: data.catalog,
+    },
+  );
+}
 function overview(data, state, people) {
   const albums = Array.from(Map.groupBy(data.rows, albumKey), ([id, rows]) => {
     const first = rows[0],
@@ -228,12 +124,9 @@ function overview(data, state, people) {
     review: reviewSummary(data),
     profiles: [...people.keys()].sort(),
     albums,
-    changes: state.changes.map(({ id, label, at, count }) => ({
-      id,
-      label,
-      at,
-      count,
-    })),
+    changes: changeLog(data, state.history),
+    groups: managedGroups(data, state),
+    suggestions: matchSuggestions(data),
   };
 }
 
@@ -364,8 +257,17 @@ function changeFor(rows, people, change) {
 
 export function createAdmin({ pool, report, invalidate, demo }) {
   const db = demo ? null : pool;
-  let lastProgress;
+  let lastProgress, artProgress;
   async function run(input) {
+    if (input?.action === "artStatus" || input?.action === "artScan") {
+      const status = await artworkRequest(db, null, input);
+      if (status.job) {
+        const progress = status.job.id + "/" + status.job.done;
+        if (progress !== artProgress && status.job.done) invalidate();
+        artProgress = progress;
+      }
+      return status;
+    }
     if (input?.action === "genreStatus" || input?.action === "genreScan") {
       // Status polling reads only a few metadata rows, never the full report.
       const status = await genreScanRequest(db, input);
@@ -383,6 +285,8 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         "tracks",
         "destinations",
         "genres",
+        "artAlbums",
+        "artSources",
         "preview",
         "apply",
         "undo",
@@ -399,28 +303,75 @@ export function createAdmin({ pool, report, invalidate, demo }) {
     if (action === "overview") return overview(data, state, people);
     if (action === "plays") return plays(data, people, input);
     if (version !== state.version || revision !== data.revision) conflict();
+    if (action === "artAlbums" || action === "artSources")
+      return artworkRequest(db, data, input);
     if (action === "genres") return listGenres(data, input);
     if (action === "tracks") return listSongs(data, input);
     if (action === "destinations") return listDestinations(data, input);
-    let changes;
-    if (action === "undo") {
-      requireValid(state.changes.length, "There are no corrections to undo.");
-      changes = state.changes.slice(1);
+    const inputChange =
+      action === "undo"
+        ? { kind: "toggle", id: state.changes[0]?.id, active: false }
+        : input.change;
+    requireValid(inputChange && typeof inputChange.kind === "string");
+    let history, item;
+    const toggling = inputChange.kind === "toggle";
+    if (toggling) {
+      history = toggle(state.history, inputChange);
+      item = state.history.find((c) => c.id === inputChange.id);
     } else {
-      const change =
-        input.change?.kind === "genre"
-          ? genreChange(data, input.change)
-          : input.change?.kind === "track"
-            ? songChange(data, input.change)
-            : changeFor(data.rows, people, input.change);
-      const { label, count } = change;
-      if (action === "preview") return { label, count };
-      changes = [
-        { ...change, id: randomUUID(), at: new Date().toISOString() },
-        ...state.changes,
-      ];
+      switch (inputChange.kind) {
+        case "genre":
+          item = genreChange(data, inputChange);
+          break;
+        case "artwork":
+          item = artworkChange(data, inputChange);
+          break;
+        case "track":
+          item = songChange(data, inputChange);
+          break;
+        case "matches":
+          item = matchChange(data, inputChange);
+          break;
+        case "regroup":
+          item = editGroup(managedGroups(data, state), inputChange);
+          break;
+        default:
+          item = changeFor(data.rows, people, inputChange);
+      }
+      // Artwork rules are independent. Never copy a manually chosen or
+      // borrowed cover into an unrelated album or song correction.
+      if (
+        (item.kind === "albums" || item.kind === "track") &&
+        item.target &&
+        data[basis]
+      ) {
+        const ctx = data[basis];
+        item.image =
+          ctx.editions.get(item.target)?.details?.image ??
+          ctx.catalog?.get(item.target)?.image ??
+          ctx.original.rows.find((r) => albumKey(r) === item.target && r.image)
+            ?.image ??
+          null;
+      }
+      item = { ...item, id: randomUUID(), at: new Date().toISOString() };
+      history = [item, ...state.history];
+      if (item.kind === "albums" || item.kind === "regroup")
+        groupPlan([item, ...state.changes]);
     }
-    await save(db, version, changes);
+    if (
+      action === "preview" ||
+      (!toggling && (item.kind === "albums" || item.kind === "regroup"))
+    ) {
+      const preview = impactPreview(
+        data,
+        history,
+        item,
+        toggling ? inputChange : null,
+      );
+      if (action === "preview") return preview;
+      item.count = preview.count;
+    }
+    await save(db, version, history);
     invalidate();
     return { ok: true };
   }
