@@ -1,6 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AdminRequest } from "./useScanStatus";
-import { Cover, Pages, fold, title } from "./AdminControls";
+import {
+  Cover,
+  Pages,
+  fold,
+  title,
+  MatchPageSize,
+  useMatchPageSize,
+} from "./AdminControls";
 import { count, playCount } from "./format";
 import { formatDate as date } from "./timezone";
 
@@ -424,7 +431,6 @@ const candidateLabel = (c: Candidate) =>
     : c.partial
       ? " · Partial list"
       : "");
-const matchPageSize = 10;
 const maxBatch = 500;
 
 type TrackReader = {
@@ -514,6 +520,8 @@ export function MatchSongs({
   setGroup,
 }: Tools & TrackReader & { group: string; setGroup: (id: string) => void }) {
   const [query, search] = useState("");
+  const [matchPageSize, setMatchPageSize] = useMatchPageSize();
+  const filters = useRef<HTMLDivElement>(null);
   const [page, go] = useState(1);
   const [choices, setChoices] = useState(new Map<string, string>());
   const [manual, setManual] = useState(new Map<string, Candidate | null>());
@@ -637,7 +645,7 @@ export function MatchSongs({
           ? "These songs already match their album tracklists. Confirm them to finish the review. Your play counts and song titles stay the same."
           : "Review the tracks on your linked albums and grouped editions. Wrapped matches live and studio recordings separately. Use Choose track to override a suggestion or pick a track when none was found."}
       </p>
-      <div className="wa-match-filters">
+      <div className="wa-match-filters" ref={filters} tabIndex={-1}>
         <label className="wa-label">
           Search suggestions
           <input
@@ -667,6 +675,13 @@ export function MatchSongs({
             ))}
           </select>
         </label>
+        <MatchPageSize
+          size={matchPageSize}
+          change={(size) => {
+            setMatchPageSize(size);
+            go(1);
+          }}
+        />
       </div>
       {matches.length === 0 ? (
         <p role="status">
@@ -833,7 +848,10 @@ export function MatchSongs({
           <Pages
             page={page}
             pages={Math.ceil(matches.length / matchPageSize)}
-            go={go}
+            go={(page) => {
+              go(page);
+              filters.current?.focus();
+            }}
           />
         </>
       )}

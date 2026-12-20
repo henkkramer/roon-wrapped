@@ -6,7 +6,12 @@ import {
   title,
   verified as verifiedTracks,
 } from "./edition-tracks.mjs";
-import { destinations, songChange, songs } from "./track-review.mjs";
+import {
+  destinations,
+  matchPageSize,
+  songChange,
+  songs,
+} from "./track-review.mjs";
 
 const pending = (song) => !song.mapped && song.reasons.length > 0;
 const fold = (s) =>
@@ -209,7 +214,8 @@ function suggestions(data, song) {
   }));
 }
 
-export function listSongAlbums(data, { search = "", page = 1 } = {}) {
+export function listSongAlbums(data, { search = "", page = 1, pageSize } = {}) {
+  const size = matchPageSize(pageSize, 10);
   if (
     typeof search !== "string" ||
     search.length > 256 ||
@@ -234,13 +240,13 @@ export function listSongAlbums(data, { search = "", page = 1 } = {}) {
     return terms.every((t) => labels.includes(t));
   });
   const total = rows.length,
-    pages = Math.max(1, Math.ceil(total / 10));
+    pages = Math.max(1, Math.ceil(total / size));
   page = Math.min(page, pages);
   return {
     total,
     page,
     pages,
-    songs: rows.slice((page - 1) * 10, page * 10).map((song) => ({
+    songs: rows.slice((page - 1) * size, page * size).map((song) => ({
       id: song.id,
       track: song.track || "Unknown track",
       artist: song.artist || "Unknown artist",

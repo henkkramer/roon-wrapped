@@ -3,6 +3,7 @@ import { title } from "./edition-tracks.mjs";
 import {
   batchAssignment,
   destinations,
+  matchPageSize,
   songs,
   songKey,
 } from "./track-review.mjs";
@@ -220,7 +221,11 @@ export function suggestedAlbum(data, source) {
   return candidates(data, group)[0];
 }
 
-export function listAlbumMatches(data, { search = "", page = 1 } = {}) {
+export function listAlbumMatches(
+  data,
+  { search = "", page = 1, pageSize } = {},
+) {
+  const size = matchPageSize(pageSize, 8);
   if (
     typeof search !== "string" ||
     search.length > 256 ||
@@ -241,13 +246,13 @@ export function listAlbumMatches(data, { search = "", page = 1 } = {}) {
     return terms.every((term) => labels.includes(term));
   });
   const total = matches.length,
-    pages = Math.max(1, Math.ceil(total / 8));
+    pages = Math.max(1, Math.ceil(total / size));
   page = Math.min(page, pages);
   return {
     page,
     pages,
     total,
-    groups: matches.slice((page - 1) * 8, page * 8).map((group) => {
+    groups: matches.slice((page - 1) * size, page * size).map((group) => {
       const { replaces, previousTarget, ...summary } = group;
       return { ...summary, candidates: candidates(data, group) };
     }),

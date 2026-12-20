@@ -128,6 +128,32 @@ test("page groups by original edition, limit suggestions and retain records with
     assert.throws(() => listAlbumMatches(data, params), { status: 400 });
 });
 
+test("Match albums applies each page size after filtering whole editions", () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    ...old,
+    albumId: "copy-" + String(i).padStart(3, "0"),
+    track: "Midnight",
+  }));
+  const data = { rows: [old, ...rows] };
+  for (const pageSize of [10, 25, 50, 100]) {
+    const read = (page) =>
+      listAlbumMatches(data, { search: "midnight", pageSize, page });
+    const first = read(1);
+    assert.equal(first.total, rows.length);
+    assert.equal(first.groups.length, pageSize);
+    assert.equal(first.pages, Math.ceil(rows.length / pageSize));
+    assert.equal(read(2).groups[0].source, rows[pageSize].albumId);
+    const last = read(999);
+    assert.equal(last.page, first.pages);
+    assert.deepEqual(
+      last.groups.map((g) => g.source),
+      [rows.at(-1).albumId],
+    );
+  }
+  for (const pageSize of [0, 12, 101, 10.5, "25", null])
+    assert.throws(() => listAlbumMatches(data, { pageSize }), { status: 400 });
+});
+
 test("matching whole editions derives the main credits and allows manual alternatives", () => {
   const data = fixture();
   const before = structuredClone(data);

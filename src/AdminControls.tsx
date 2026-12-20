@@ -1,4 +1,49 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+
+const matchSizes = [10, 25, 50, 100];
+const sizeKey = "wrapped.admin.matchPageSize";
+
+export function useMatchPageSize() {
+  const [size, setSize] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(sizeKey));
+      if (matchSizes.includes(saved)) return saved;
+    } catch {
+      // Storage can be disabled in private browsing.
+    }
+    return 10;
+  });
+  function change(size: number) {
+    setSize(size);
+    try {
+      localStorage.setItem(sizeKey, String(size));
+    } catch {
+      // The current list still works without browser storage.
+    }
+  }
+  return [size, change] as const;
+}
+
+export function MatchPageSize({
+  size,
+  change,
+}: {
+  size: number;
+  change: (size: number) => void;
+}) {
+  return (
+    <label className="wa-label wa-page-size">
+      Rows per page
+      <select value={size} onChange={(e) => change(Number(e.target.value))}>
+        {matchSizes.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 export function Pages({
   page,

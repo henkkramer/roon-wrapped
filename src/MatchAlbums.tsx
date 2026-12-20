@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Cover, Pages, title } from "./AdminControls";
+import {
+  Cover,
+  Pages,
+  title,
+  MatchPageSize,
+  useMatchPageSize,
+} from "./AdminControls";
 import { count, playCount } from "./format";
 import type { AdminRequest } from "./useScanStatus";
 import "./album-matches.css";
@@ -61,6 +67,7 @@ export function Search<T>({
 }) {
   const queue = action !== "destinations";
   const finder = action === "songAlbums";
+  const [pageSize, setPageSize] = useMatchPageSize();
   const [term, setTerm] = useState(initial);
   const [query, setQuery] = useState({ search: initial, page: 1 });
   const [data, setData] = useState<(Page & T) | null>();
@@ -69,7 +76,7 @@ export function Search<T>({
   useEffect(() => {
     const ctrl = new AbortController();
     request<Page & T>(
-      { action, version, revision, ...query },
+      { action, version, revision, ...query, ...(queue && { pageSize }) },
       AbortSignal.any([ctrl.signal, AbortSignal.timeout(30000)]),
     )
       .then((result) => {
@@ -81,7 +88,7 @@ export function Search<T>({
         else setData(null);
       });
     return () => ctrl.abort();
-  }, [action, version, revision, query, request, stale]);
+  }, [action, version, revision, query, request, stale, queue, pageSize]);
 
   function load(search: string, page: number) {
     setTerm(search);
@@ -118,6 +125,16 @@ export function Search<T>({
         <button className="wa-btn">
           {finder ? "Find songs" : queue ? "Find albums" : "Search"}
         </button>
+        {queue && (
+          <MatchPageSize
+            size={pageSize}
+            change={(size) => {
+              setPageSize(size);
+              setData(undefined);
+              setQuery({ ...query, page: 1 });
+            }}
+          />
+        )}
       </form>
       {data === undefined ? (
         <p role="status">Looking for albums…</p>
