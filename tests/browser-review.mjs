@@ -382,6 +382,14 @@ export async function testReview(browser, local, year) {
       name: "North Window by Moon Trio",
     });
     const tow = page.getByRole("group", { name: "Undertow by Moon Trio" });
+    const pageSize = page.getByRole("combobox", { name: "Rows per page" });
+    assert.equal(await pageSize.inputValue(), "10");
+    assert.deepEqual(await pageSize.locator("option").allTextContents(), [
+      "10",
+      "25",
+      "50",
+      "100",
+    ]);
     await north.getByText(/Strong match/).waitFor();
     assert.match(await north.innerText(), /Disc 1, track 1/);
     assert.match(await tow.innerText(), /Strong match/);
@@ -400,6 +408,9 @@ export async function testReview(browser, local, year) {
     await button("Clear search").waitFor();
     assert.equal(await cards.count(), 1);
     await button("Use strong matches on page").tap();
+    await pageSize.selectOption("25");
+    await tow.getByRole("button", { name: "Remove choice" }).waitFor();
+    assert.equal(await cards.count(), 1);
     await button("Clear search").tap();
     await north.getByRole("button", { name: "Remove choice" }).waitFor();
     assert.match(await north.innerText(), /Late Sessions/);
@@ -426,6 +437,9 @@ export async function testReview(browser, local, year) {
     );
     await button("Match songs").tap();
     await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
+    assert.equal(await pageSize.inputValue(), "25");
+    await pageSize.selectOption("50");
+    await fits();
     assert.equal(await cards.count(), 2);
     assert.match(
       await cards.filter({ hasText: "Undertow" }).innerText(),
@@ -441,7 +455,10 @@ export async function testReview(browser, local, year) {
     assert.match(await group.innerText(), /2024 Remaster/);
     await group.locator("summary").tap();
     assert.equal(await group.getByRole("checkbox").count(), 0);
+    assert.equal(await pageSize.inputValue(), "50");
     await button("Group editions").tap();
+    await pageSize.selectOption("100");
+    await group.getByRole("button", { name: "Remove choice" }).waitFor();
     await fits();
     await button("Preview groups").tap();
     assert.match(await dialog.innerText(), /North Window/);
@@ -530,6 +547,9 @@ export async function testReview(browser, local, year) {
     await button("Cancel").tap();
     assert.equal(await picker.inputValue(), "core/204");
     await approve.tap();
+    assert.equal(await approve.getAttribute("aria-pressed"), "true");
+    assert.equal(await pageSize.inputValue(), "100");
+    await pageSize.selectOption("10");
     assert.equal(await approve.getAttribute("aria-pressed"), "true");
     await button("Preview decisions").tap();
     assert.match(await dialog.innerText(), /3 plays affected/);

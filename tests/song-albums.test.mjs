@@ -193,6 +193,32 @@ test("pagination includes songs with missing metadata even when no album can be 
     assert.throws(() => listSongAlbums(data, params), { status: 400 });
 });
 
+test("Album finder applies each page size after filtering flagged songs", () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    ...old,
+    trackId: "track-" + String(i).padStart(3, "0"),
+    track: "Midnight " + i,
+  }));
+  const data = { rows: [old, ...rows] };
+  for (const pageSize of [10, 25, 50, 100]) {
+    const read = (page) =>
+      listSongAlbums(data, { search: "midnight", pageSize, page });
+    const first = read(1);
+    assert.equal(first.total, rows.length);
+    assert.equal(first.songs.length, pageSize);
+    assert.equal(first.pages, Math.ceil(rows.length / pageSize));
+    assert.equal(read(2).songs[0].id, songKey(rows[pageSize]));
+    const last = read(999);
+    assert.equal(last.page, first.pages);
+    assert.deepEqual(
+      last.songs.map((s) => s.id),
+      [songKey(rows.at(-1))],
+    );
+  }
+  for (const pageSize of [0, 12, 101, 10.5, "25", null])
+    assert.throws(() => listSongAlbums(data, { pageSize }), { status: 400 });
+});
+
 const source = songKey(old),
   decision = { source, target: "main" };
 const change = (...decisions) => ({ kind: "songAlbums", decisions });

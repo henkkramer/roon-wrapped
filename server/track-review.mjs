@@ -41,6 +41,14 @@ function params({ page = 1, search = "" }) {
     fail("Check your search and page.");
   return { page, q: fold(search) };
 }
+// Older clients omit pageSize and expect their original page boundaries.
+export function matchPageSize(value, fallback) {
+  if (value === undefined) return fallback;
+  if (![10, 25, 50, 100].includes(value))
+    fail("Choose 10, 25, 50 or 100 rows per page.");
+  return value;
+}
+
 function paginate(items, page, key) {
   const size = 12,
     total = items.length,
