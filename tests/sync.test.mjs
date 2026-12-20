@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { genreScanRequest } from "../server/genre-scan.mjs";
+import { artworkRequest } from "../server/artwork.mjs";
 import {
   updateViews,
   visibleDemand,
@@ -96,9 +98,57 @@ test("status exposes no tab info and retains the last sync when the collector he
   assert.deepEqual(syncStatus(recent, 36000), {
     state: "stale",
     connected: false,
+    playing: false,
+    quietSeconds: 0,
     lastSyncedAt: 750,
     updatedAt: 800,
   });
+});
+test("the history and both recovery panels distinguish playback from the two quiet minutes", async (t) => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const schedule = { enabled: true, start: "03:00", playing: true };
+  const syncState = {
+    connected: true,
+    state: "playing",
+    seenAt: now,
+    playing: true,
+    quietAfter: null,
+    genreSchedule: schedule,
+    artSchedule: schedule,
+  };
+  const db = {
+    query: async () => ({ rows: [{ key: "syncState", body: syncState }] }),
+  };
+  const check = async (playing, quietSeconds, state) => {
+    const sync = syncStatus(syncState);
+    assert.equal(sync.state, state);
+    for (const result of [
+      sync,
+      await artworkRequest(db, null, { action: "artStatus" }),
+      await genreScanRequest(db, { action: "genreStatus" }),
+    ]) {
+      assert.equal(result.playing, playing);
+      assert.equal(result.quietSeconds, quietSeconds);
+    }
+  };
+  await check(true, 0, "playing");
+  Object.assign(syncState, {
+    state: "cooldown",
+    playing: false,
+    quietAfter: now + 120000,
+  });
+  await check(false, 120, "cooldown");
+  t.mock.timers.tick(1001);
+  await check(false, 119, "cooldown");
+  Object.assign(syncState, { connected: false, state: "offline" });
+  await check(false, 0, "offline");
+  Object.assign(syncState, { connected: true, state: "cooldown" });
+  t.mock.timers.tick(35000);
+  await check(false, 0, "stale");
+  t.mock.timers.tick(84000);
+  syncState.seenAt = Date.now();
+  await check(false, 0, "waiting");
 });
 test("reading sync status never schedules work, demo is inert and invalid requests never register", async () => {
   let updates = 0,

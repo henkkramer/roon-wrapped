@@ -170,17 +170,20 @@ export function scheduleReads(
   function status() {
     if (!connected) return "offline";
     if (job && !job.paused) return job.date ? "maintenance" : "syncing";
-    if (next()) return quiet() ? "waiting" : "playing";
+    if (next()) return playing ? "playing" : quiet() ? "waiting" : "cooldown";
     return checkpoint.failed ? "error" : "idle";
   }
   function publish(force = false) {
     const state = status(),
-      genreSchedule = { start, enabled, playing: waitingForSilence() },
-      seenAt = now();
+      genreSchedule = { start, enabled, playing },
+      seenAt = now(),
+      resumeAt =
+        connected && !playing && quietAfter > seenAt ? quietAfter : null;
     if (
       !force &&
       lastSaved?.state === state &&
-      lastSaved.genreSchedule.playing === genreSchedule.playing &&
+      lastSaved.playing === playing &&
+      lastSaved.quietAfter === resumeAt &&
       seenAt - lastSaved.seenAt < 15000
     )
       return pending;
@@ -189,6 +192,8 @@ export function scheduleReads(
       ...checkpoint,
       state,
       connected,
+      playing,
+      quietAfter: resumeAt,
       seenAt,
       genreSchedule,
       artSchedule,
@@ -199,6 +204,7 @@ export function scheduleReads(
   }
   return {
     observe(active) {
+      const changed = !connected || active !== playing;
       connected = true;
       if (active || playing) {
         checkpoint.lastPlay = now();
@@ -206,10 +212,15 @@ export function scheduleReads(
       }
       playing = active;
       cancelIfNeeded();
+      // A transport change should reach the dashboard before the next
+      // demand poll, even when there is no queued work.
+      if (changed) return publish();
     },
     disconnect() {
       connected = false;
+      playing = false;
       cancelIfNeeded();
+      return publish();
     },
     setViews(value) {
       views = value ?? {};

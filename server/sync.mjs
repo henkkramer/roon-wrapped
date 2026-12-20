@@ -123,9 +123,27 @@ export async function registerView(db, input) {
 
 export function syncStatus(saved, now = Date.now()) {
   const live = saved?.seenAt > now - 35_000;
+  const connected = live && !!saved.connected;
+  const playing =
+    connected &&
+    !!(
+      saved.playing ??
+      saved.genreSchedule?.playing ??
+      saved.artSchedule?.playing ??
+      saved.state === "playing"
+    );
+  // Use the server clock. A phone may have a different clock, and a
+  // collector heartbeat may land a few seconds after the wait expires.
+  const quietSeconds =
+    connected && !playing && saved.quietAfter > now
+      ? Math.ceil((saved.quietAfter - now) / 1000)
+      : 0;
+  const state = live ? saved.state : "stale";
   return {
-    state: live ? saved.state : "stale",
-    connected: live && !!saved.connected,
+    state: state === "cooldown" && !quietSeconds ? "waiting" : state,
+    connected,
+    playing,
+    quietSeconds,
     lastSyncedAt: saved?.lastSyncedAt ?? null,
     updatedAt: saved?.updatedAt ?? null,
   };

@@ -191,6 +191,30 @@ test("observed playback defers even manual sync for two quiet minutes, and new p
   await f.tick();
   assert.deepEqual(f.calls, ["history", "history"]);
 });
+test("pause and disconnect publish immediately without starting a scan or extending the wait", async () => {
+  const f = fixture();
+  f.open({ manual: day });
+  await f.observe(true);
+  assert.equal(f.status.state, "playing");
+  assert.equal(f.status.playing, true);
+  f.advance(1500);
+  await f.observe(false);
+  assert.equal(f.status.state, "cooldown");
+  assert.equal(f.status.playing, false);
+  assert.equal(f.status.genreSchedule.playing, false);
+  assert.equal(f.status.artSchedule.playing, false);
+  const resume = day + 1500 + 2 * minute;
+  assert.equal(f.status.quietAfter, resume);
+  f.advance(10000);
+  await f.observe(false);
+  assert.equal(f.status.quietAfter, resume);
+  await f.disconnect();
+  assert.equal(f.status.state, "offline");
+  assert.equal(f.status.quietAfter, null);
+  await f.observe(false);
+  assert.equal(f.status.quietAfter, resume);
+  assert.deepEqual(f.calls, []);
+});
 test("a paused read cannot overlap, mark a successful sync, or start a retry while hidden", async () => {
   for (const reason of ["closed", "expired", "playing", "disconnect"]) {
     let start, finish;
@@ -332,7 +356,9 @@ test("playback pauses nightly recovery and the two quiet minutes survive a resta
   restart.observe(false);
   await restart.tick();
   assert.deepEqual(restart.calls, []);
-  assert.equal(restart.status.state, "playing");
+  assert.equal(restart.status.state, "cooldown");
+  assert.equal(restart.status.playing, false);
+  assert.equal(restart.status.quietAfter, night + 2 * minute);
   restart.open({ need: "genres", artwork: ["visible"] });
   restart.advance(minute);
   await restart.tick();

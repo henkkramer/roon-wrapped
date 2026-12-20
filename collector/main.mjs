@@ -89,7 +89,9 @@ lock.on("notification", () => void pollDemand());
 await lock.query("LISTEN wrapped_sync");
 
 function persist() {
-  reads.observe([...zones.values()].some((z) => z.state === "playing"));
+  reads
+    .observe([...zones.values()].some((z) => z.state === "playing"))
+    ?.catch((e) => console.error("Playback status:", e.message));
   const value = seen.update(zones);
   writes = writes
     .then(async () => {
@@ -235,7 +237,9 @@ async function updateHistory(options) {
 }
 function resetSubscription() {
   subscribed = false;
-  reads.disconnect();
+  reads
+    .disconnect()
+    .catch((e) => console.error("Connection status:", e.message));
   seen.reset();
   zones.clear();
   void pollDemand();

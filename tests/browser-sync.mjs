@@ -20,7 +20,8 @@ export async function testSync(browser, local, year) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const next = (action, need) =>
     page.waitForRequest((req) => {
-      if (!req.url().endsWith("/api/sync")) return false;
+      if (!req.url().endsWith("/api/sync") || req.method() !== "POST")
+        return false;
       const body = req.postDataJSON();
       return body.action === action && (!need || body.need === need);
     });
@@ -93,6 +94,16 @@ export async function testSync(browser, local, year) {
     sync.state = "playing";
     await Promise.all([next("refresh"), button("Refresh").click()]);
     await page.getByText("Paused for playback").waitFor();
+    const reads = actions.filter((r) => r.method() === "GET").length;
+    sync.state = "cooldown";
+    sync.quietSeconds = 116;
+    await page.clock.fastForward(2200);
+    await page.getByText("Playback stopped").waitFor();
+    assert.ok(actions.filter((r) => r.method() === "GET").length > reads);
+    assert.equal(await page.getByText("Paused for playback").count(), 0);
+    await page.locator(".sync-help summary").press("Enter");
+    await page.getByText(/1m 56s remaining/).waitFor();
+    await page.locator(".sync-help summary").press("Enter");
     for (const width of [320, 375, 920, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       assert.ok(
@@ -103,6 +114,7 @@ export async function testSync(browser, local, year) {
       );
     }
     missing = false;
+    sync.quietSeconds = 0;
     sync.state = "idle";
     sync.updatedAt = sync.lastSyncedAt += 60000;
     await Promise.all([
@@ -159,6 +171,10 @@ export async function testSync(browser, local, year) {
     ]);
     let seq = 0;
     for (const req of actions) {
+      if (req.method() === "GET") {
+        assert.equal(req.postData(), null);
+        continue;
+      }
       const body = req.postDataJSON();
       assert.equal(req.method(), "POST");
       assert.equal(req.headers()["x-wrapped"], "1");

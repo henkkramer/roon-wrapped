@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Filters, Rank } from "./model";
 import { timeZone } from "./timezone";
+import { elapsed } from "./format";
 
 const labels = {
   idle: "Roon Server",
   waiting: "Sync queued",
   syncing: "Syncing…",
   playing: "Paused for playback",
+  cooldown: "Playback stopped",
   stale: "Status overdue",
   offline: "Roon disconnected",
   error: "Sync unavailable",
@@ -17,8 +19,9 @@ type Status = {
   connected: boolean;
   lastSyncedAt: number | null;
   updatedAt: number | null;
+  quietSeconds?: number;
 };
-type Action = "open" | "heartbeat" | "refresh" | "close";
+type Action = "open" | "heartbeat" | "refresh" | "close" | "status";
 
 function demand(filters: Filters, rank: Rank) {
   const { tab, view, genre, primaryGenre } = filters;
@@ -99,31 +102,43 @@ export function SyncStatus({
       v.toString(16).padStart(2, "0"),
     ).join("");
     let seq = 0,
+      pending = false,
       active = false;
     let updatedAt: number | null | undefined;
     let heartbeat: number, fallback: number;
 
-    async function post(action: Action) {
+    async function request(action: Action) {
       const closing = action === "close";
+      const readOnly = action === "status";
+      if (readOnly && pending) return;
       if (!closing && (!active || document.visibilityState !== "visible"))
         return;
       const sent = ++seq;
+      pending = true;
       if (action === "refresh") setRefreshing(true);
       try {
-        const res = await fetch("/api/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Wrapped": "1" },
-          body: JSON.stringify({
-            id,
-            seq: sent,
-            action,
-            need: need.current,
-            artwork: closing ? [] : covers(),
-            visibleAlbums: closing ? [] : visibleAlbums(),
-          }),
-          keepalive: closing,
-          signal: closing ? undefined : AbortSignal.timeout(8000),
-        });
+        const res = await fetch(
+          "/api/sync",
+          readOnly
+            ? { signal: AbortSignal.timeout(8000) }
+            : {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-Wrapped": "1",
+                },
+                body: JSON.stringify({
+                  id,
+                  seq: sent,
+                  action,
+                  need: need.current,
+                  artwork: closing ? [] : covers(),
+                  visibleAlbums: closing ? [] : visibleAlbums(),
+                }),
+                keepalive: closing,
+                signal: closing ? undefined : AbortSignal.timeout(8000),
+              },
+        );
         if (closing) return;
         if (!res.ok) throw Error();
         const next: Status = await res.json();
@@ -150,7 +165,10 @@ export function SyncStatus({
             updatedAt: old?.updatedAt ?? null,
           }));
       } finally {
-        if (!closing && sent === seq) setRefreshing(false);
+        if (sent === seq) {
+          pending = false;
+          if (!closing) setRefreshing(false);
+        }
       }
     }
 
@@ -159,19 +177,19 @@ export function SyncStatus({
       active = false;
       clearInterval(heartbeat);
       clearInterval(fallback);
-      void post("close");
+      void request("close");
     }
     function visibility() {
       if (document.visibilityState !== "visible") return close();
       if (active) return;
       active = true;
       if (seq) reload.current();
-      void post("open");
-      heartbeat = window.setInterval(() => post("heartbeat"), 10000);
+      void request("open");
+      heartbeat = window.setInterval(() => request("heartbeat"), 10000);
       // Transport observations and household edits can arrive between syncs.
       fallback = window.setInterval(() => reload.current(), 60000);
     }
-    send.current = post;
+    send.current = request;
     visibility();
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pageshow", visibility);
@@ -186,20 +204,38 @@ export function SyncStatus({
   }, [reload]);
 
   const state = status?.state;
+  // Only check the saved status while waiting. A GET never renews demand,
+  // schedules collector work or asks Roon for a playback update.
+  useEffect(() => {
+    if (
+      state !== "playing" &&
+      state !== "cooldown" &&
+      state !== "waiting" &&
+      state !== "offline"
+    )
+      return;
+    const timer = window.setInterval(() => send.current?.("status"), 2000);
+    return () => clearInterval(timer);
+  }, [state]);
   const explanation = {
     idle: "History refreshes when this tab is visible and new data is available.",
     playing:
-      "History refresh waits for two quiet minutes after playback. Keep this tab visible for the next check.",
+      "Music is playing in a Roon zone. Sync waits for two quiet minutes after playback stops.",
+    cooldown:
+      "Sync waits for two quiet minutes after playback stops. " +
+      (status?.quietSeconds
+        ? elapsed(status.quietSeconds) + " remaining."
+        : ""),
     waiting:
-      "Your request is queued. Leave this tab visible to refresh after playback.",
+      "Your request is queued. Leave this tab visible for the next check.",
     stale:
       "Wrapped hasn’t heard from its collector recently. You can still browse saved plays. Check the collector before restarting Roon.",
     offline:
-      "The collector reports a lost connection to Roon. Check the server address and extension access.",
+      "The collector is trying to reconnect. If Roon stays offline, check the server address and extension access.",
     error:
       "Wrapped couldn’t complete the latest check. You can still browse saved plays.",
     maintenance:
-      "Wrapped is checking history or missing genres in the nightly window.",
+      "Wrapped is checking history, genres or covers in the nightly window.",
     syncing:
       "Wrapped is checking history or album details. You can browse while it updates.",
   };

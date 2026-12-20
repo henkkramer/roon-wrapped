@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { count, playCount } from "./format";
+import { scanDelay, scanInterval, type Playback } from "./playback";
 import type { AdminRequest } from "./GenreRecovery";
 import "./artwork.css";
 
@@ -48,13 +49,11 @@ type Scan = {
   saved: number;
   missing: number;
 };
-type Status = {
+type Status = Playback & {
   enabled: boolean;
   reason?: string;
   nightlyStart: string | null;
   timeZone: string;
-  playing: boolean;
-  connected: boolean;
   job: Scan | null;
 };
 
@@ -114,11 +113,12 @@ function Recovery({ request }: { request: AdminRequest }) {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [load]);
+  const interval = status?.enabled && scanInterval(status, active);
   useEffect(() => {
-    if (!status?.enabled) return;
-    const id = window.setInterval(() => void load(), active ? 5000 : 60000);
+    if (!interval) return;
+    const id = window.setInterval(() => void load(), interval);
     return () => window.clearInterval(id);
-  }, [load, status?.enabled, active]);
+  }, [load, interval]);
 
   return (
     <section className="wa-recovery" aria-label="Cover recovery">
@@ -178,15 +178,12 @@ function Recovery({ request }: { request: AdminRequest }) {
                 ? "Scan complete"
                 : job.state === "error"
                   ? "Scan stopped. You can try again."
-                  : !status.connected
-                    ? "Waiting for Roon to reconnect"
-                    : status.playing
-                      ? "Paused for playback"
-                      : job.state === "paused"
-                        ? "Waiting to resume"
-                        : job.state === "queued"
-                          ? "Scan queued"
-                          : "Scanning covers"}
+                  : (scanDelay(status) ??
+                    (job.state === "paused"
+                      ? "Waiting to resume"
+                      : job.state === "queued"
+                        ? "Scan queued"
+                        : "Scanning covers"))}
             </b>{" "}
             · {job.done.toLocaleString("en-GB")} of {count(job.total, "album")}{" "}
             checked

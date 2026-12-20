@@ -84,13 +84,14 @@ export async function genreScanRequest(db, input) {
     if (!job)
       throw new SubmissionError(409, "A genre scan is already in progress.");
   }
-  const { connected } = syncStatus(meta.syncState);
+  const { connected, playing, quietSeconds } = syncStatus(meta.syncState);
   const { visibleAlbums, date, ...progress } = job ?? {};
   return {
     enabled: !reason,
     reason: reason ?? undefined,
     connected,
-    playing: connected && !!schedule?.playing,
+    playing,
+    quietSeconds,
     nightlyStart: schedule?.start ?? null,
     timeZone,
     job: job ? progress : null,

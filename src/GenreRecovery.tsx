@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { count } from "./format";
+import { scanDelay, scanInterval, type Playback } from "./playback";
 
 export type AdminRequest = <T>(
   body: object,
@@ -17,13 +18,11 @@ type Scan = {
   failed: number;
   finishedAt: number | null;
 };
-type Status = {
+type Status = Playback & {
   enabled: boolean;
   reason?: string;
   nightlyStart: string | null;
   timeZone: string;
-  connected: boolean;
-  playing: boolean;
   job: Scan | null;
 };
 const number = (n: number) => n.toLocaleString("en-GB");
@@ -44,11 +43,11 @@ function description(job: Scan, status: Status) {
       })
     );
   }
-  if (!status.connected) return "Waiting for Roon to reconnect";
-  if (status.playing) return "Paused for playback";
+  const reason = scanDelay(status);
+  if (reason) return reason;
   if (job.state === "paused" && job.source === "nightly")
-    return "Paused until Roon is quiet during a nightly check";
-  if (job.state === "paused") return "Waiting for playback to settle";
+    return "Waiting for a turn during the nightly check";
+  if (job.state === "paused") return "Waiting to resume";
   return job.state === "queued" ? "Queued" : "Scanning";
 }
 
@@ -122,11 +121,12 @@ export default function GenreRecovery({
       pending.current = null;
     };
   }, [update]);
+  const interval = status?.enabled && scanInterval(status, !!active);
   useEffect(() => {
-    if (!status?.enabled) return;
-    const id = window.setInterval(() => void update(), active ? 5000 : 60000);
+    if (!interval) return;
+    const id = window.setInterval(() => void update(), interval);
     return () => window.clearInterval(id);
-  }, [active, status?.enabled, update]);
+  }, [interval, update]);
 
   if (status && !status.enabled)
     return (

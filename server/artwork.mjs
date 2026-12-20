@@ -303,12 +303,13 @@ export async function artworkRequest(db, data, input) {
     if (!job)
       throw new SubmissionError(409, "An artwork scan is already in progress.");
   }
-  const { connected } = syncStatus(meta.syncState);
+  const { connected, playing, quietSeconds } = syncStatus(meta.syncState);
   return {
     enabled: !reason,
     reason,
     connected,
-    playing: connected && !!schedule?.playing,
+    playing,
+    quietSeconds,
     nightlyStart: schedule?.start ?? null,
     timeZone,
     job: job ?? null,

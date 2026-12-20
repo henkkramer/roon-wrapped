@@ -207,6 +207,8 @@ Run **one collector per Roon Server**. Separate Wrapped installations each have 
 
 The collector subscribes to zone changes so it can observe playback without polling Roon. It runs one read job at a time, waits 15 seconds between profile readers and pauses heavy work during playback and for two minutes afterwards. A household import can take several minutes. A visible dashboard can request fresh history, tracklists, catalog details and cover images. Hiding or closing the last dashboard releases these requests. If the browser drops offline the request expires after 35 seconds. Work pauses between requests, so a call already in progress may finish.
 
+**Paused for playback** means at least one Roon zone is playing. When the last zone pauses or stops, **Playback stopped** shows the quiet period. Open the dashboard’s sync details to see the remaining time. The dashboard reads this status from Wrapped. After a Roon Server restart the collector retries a configured host every ten seconds and uses the existing pairing to subscribe to current zones again.
+
 By default, the collector runs one full history check followed by missing genre and cover scans during **03:00–04:00** in `LISTENING_TIMEZONE`, even when the dashboard is closed. When both scans have work, they take turns about every two minutes. Requests are spaced at least 1.2 seconds apart within each scan. Nightly work stops at the end of the window. A large backlog may take several nights. Set `NIGHTLY_DURATION_MINUTES=0` to disable scheduled checks. Manual scans and the live subscription remain available.
 
 | Optional setting in `.env` | Default | Effect |

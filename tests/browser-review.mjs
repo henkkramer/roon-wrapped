@@ -380,6 +380,11 @@ async function testGenreRecovery(page, url, button, fits) {
   await page.getByText(/Paused for playback/).waitFor();
   assert.ok(await retry.isDisabled());
   status.playing = false;
+  status.quietSeconds = 95;
+  await page.clock.fastForward(2200);
+  await page.getByText(/Playback stopped.*1m 35s/).waitFor();
+  assert.equal(await page.getByText(/Paused for playback/).count(), 0);
+  status.quietSeconds = 0;
   Object.assign(status.job, {
     state: "complete",
     done: 5,
