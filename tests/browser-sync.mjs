@@ -42,6 +42,8 @@ export async function testSync(browser, local, year) {
     const json = await response.json();
     if (live) {
       json.mode = "live";
+      for (const [i, play] of (json.plays ?? []).entries())
+        play.albumId = "demo/" + (i + 1);
       if (json.ranked?.trackId?.length)
         json.ranked.trackId[0].image = "api:sample";
     }
@@ -139,6 +141,18 @@ export async function testSync(browser, local, year) {
       page.waitForResponse(/\/api\/report\?/),
       visibility("visible"),
     ]);
+    await button("Listening Console").click();
+    const first = page.locator("tr[data-genre-album]").first();
+    await first.scrollIntoViewIfNeeded();
+    const [hint] = await Promise.all([
+      next("heartbeat", "history"),
+      page.clock.fastForward(10000),
+    ]);
+    assert.ok(
+      hint
+        .postDataJSON()
+        .visibleAlbums.includes(await first.getAttribute("data-genre-album")),
+    );
     await Promise.all([
       next("close"),
       page.evaluate(() => window.dispatchEvent(new Event("pagehide"))),

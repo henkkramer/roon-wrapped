@@ -7,6 +7,7 @@ import {
   songMapper,
 } from "./track-review.mjs";
 import { listGenres, genreChange, withGenres } from "./genre-review.mjs";
+import { genreScanRequest } from "./genre-scan.mjs";
 import { randomUUID } from "node:crypto";
 import { albumKey } from "./core.mjs";
 import { submission, SubmissionError } from "./submission.mjs";
@@ -363,7 +364,18 @@ function changeFor(rows, people, change) {
 
 export function createAdmin({ pool, report, invalidate, demo }) {
   const db = demo ? null : pool;
+  let lastProgress;
   async function run(input) {
+    if (input?.action === "genreStatus" || input?.action === "genreScan") {
+      // Status polling reads only a few metadata rows, never the full report.
+      const status = await genreScanRequest(db, input);
+      if (status.job) {
+        const progress = status.job.id + "/" + status.job.done;
+        if (progress !== lastProgress && status.job.done) invalidate();
+        lastProgress = progress;
+      }
+      return status;
+    }
     requireValid(
       [
         "overview",

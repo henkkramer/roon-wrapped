@@ -37,24 +37,18 @@ async function updateLibrary(reader, shouldYield) {
   return 1;
 }
 
-function openReader(consume, { shouldYield }) {
+export function openReader(consume, { shouldYield }) {
   return withReader(null, (p) => readLoom(p, consume), { shouldYield });
 }
 
 export async function enrich(options, open = openReader) {
-  const { albums, genres, shouldYield, limit } = options;
-  if (
-    !process.env.LOOM_BIN ||
-    (!albums && !genres) ||
-    limit <= 0 ||
-    shouldYield()
-  )
-    return 0;
+  const { albums, shouldYield, limit } = options;
+  if (!process.env.LOOM_BIN || !albums || limit <= 0 || shouldYield()) return 0;
   const provider = (await getMeta("historyProvider")) ?? "Loom";
   if (provider !== "Loom") return 0;
   // Consult the local cache first. A due index can add new editions to the
   // workload, so in that case select them after the scan using the same reader.
-  const due = albums && (await libraryDue());
+  const due = await libraryDue();
   const work = due ? null : await albumWork(pool, options);
   if ((work && !work.length) || shouldYield()) return 0;
 

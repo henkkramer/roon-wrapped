@@ -3,6 +3,7 @@ import { rememberSong } from "./track-review.mjs";
 import { relinkArchived } from "./edition-links.mjs";
 import { adminSchema, readCorrections, applyCorrections } from "./admin.mjs";
 import { catalogFor } from "./catalog.mjs";
+import { knownGenre } from "./genre-review.mjs";
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   connectionTimeoutMillis: 5000,
@@ -31,6 +32,7 @@ export async function schema() {
  CREATE TABLE IF NOT EXISTS import_stage(scope text NOT NULL,id text NOT NULL,body jsonb NOT NULL,PRIMARY KEY(scope,id));
  CREATE TABLE IF NOT EXISTS album_info(key text PRIMARY KEY,genres jsonb NOT NULL,checked timestamptz NOT NULL DEFAULT now());
  ALTER TABLE album_info ADD COLUMN IF NOT EXISTS genre_status text;
+ ALTER TABLE album_info ADD COLUMN IF NOT EXISTS genre_scan_id uuid;
  CREATE TABLE IF NOT EXISTS album_tracklists(
    key text PRIMARY KEY, tracks jsonb, expected integer,
    status text NOT NULL CHECK (status IN ('verified','incomplete','unavailable')),
@@ -71,7 +73,7 @@ export async function getMeta(k) {
   return (await pool.query("SELECT body FROM metadata WHERE key=$1", [k]))
     .rows[0]?.body;
 }
-export async function dataset() {
+export async function dataset({ forGenreScan = false } = {}) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -85,9 +87,9 @@ export async function dataset() {
     const info = new Map(
       (
         await client.query(
-          "SELECT key, genres, genre_status, checked FROM album_info",
+          "SELECT key, genres, genre_status, checked, genre_scan_id FROM album_info",
         )
-      ).rows.map((r) => [r.key, r]),
+      ).rows.map((r) => [r.key, { ...r, genres: r.genres.filter(knownGenre) }]),
     );
     const corrections = await readCorrections(client);
     const s = await client.query("SELECT body FROM segments");
@@ -167,6 +169,7 @@ export async function dataset() {
     // Transport segments provide continuity evidence without adding plays.
     return {
       rows: history,
+      ...(forGenreScan && { genreAttempts: info }),
       correctionVersion: corrections.version,
       genreChecks,
       genreStatus,

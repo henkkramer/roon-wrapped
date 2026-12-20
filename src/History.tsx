@@ -355,7 +355,7 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
             </thead>
             <tbody>
               {d.plays.map((p) => (
-                <tr key={p.id}>
+                <tr key={p.id} data-genre-album={p.albumId}>
                   <td>{stamp(p.at)}</td>
                   <td>
                     {track(p)}
@@ -381,7 +381,7 @@ export function History({ data: d, filters: f, go, change, detail }: Props) {
         </div>
         <ol className="mobile-history">
           {d.plays.map((p) => (
-            <li key={p.id}>
+            <li key={p.id} data-genre-album={p.albumId}>
               <div>
                 {track(p)}
                 <br />

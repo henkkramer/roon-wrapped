@@ -72,46 +72,38 @@ export function orderedTracks(core, key, album) {
   return disc === album.discs ? tracks : null;
 }
 
-// One row per edition. Interleave work types within each priority so a long
-// tracklist backlog cannot hide pending genre or library lookups.
-export async function albumWork(
-  db,
-  { albums = false, genres = false, artwork = [] } = {},
-) {
-  if (!albums && !genres) return [];
+// A visible album view can request tracklists and catalog details. Genre
+// checks run separately, even when the tracklist response contains tags.
+export async function albumWork(db, { albums = false, artwork = [] } = {}) {
+  if (!albums) return [];
   const { rows } = await db.query(
     `
     WITH editions AS (
       SELECT body->>'albumId' AS key, count(*) AS plays, count(DISTINCT body->>'trackId') AS heard,
-        bool_or(body->>'image'=ANY($3::text[])) AS visible
+        bool_or(body->>'image'=ANY($1::text[])) AS visible
       FROM plays
       WHERE body->>'source'='Loom' AND body->>'albumId' ~ '^[^/]+/[1-9][0-9]*$'
       GROUP BY 1
     ), library AS (
       SELECT jsonb_array_elements_text(body->'albums') AS key
-      FROM metadata WHERE key='libraryIndex' AND $1::boolean
+      FROM metadata WHERE key='libraryIndex'
     ), candidates AS (
       SELECT key, e.heard, e.plays, l.key IS NOT NULL AS owned,
-        coalesce(e.visible,false) OR coalesce(t.details->>'image'=ANY($3::text[]),false) AS visible,
-        t.key IS NULL OR (t.status='verified' AND e.key IS NOT NULL AND a.key IS NULL) AS fresh,
-        $2::boolean AND e.key IS NOT NULL AND (a.key IS NULL OR
-          (a.genres='[]' AND a.checked < now()-interval '1 day')) AS genres,
-        $1::boolean AND (t.key IS NULL OR t.checked < now() - CASE
+        coalesce(e.visible,false) OR coalesce(t.details->>'image'=ANY($1::text[]),false) AS visible,
+        t.key IS NULL AS fresh, t.checked AS last_check,
+        t.key IS NULL OR t.checked < now() - CASE
           WHEN t.status='verified' AND (t.details IS NOT NULL OR NOT EXISTS (SELECT 1 FROM library))
-          THEN interval '30 days' ELSE interval '1 day' END) AS tracks,
-        greatest(a.checked,t.checked) AS last_check
+          THEN interval '30 days' ELSE interval '1 day' END AS tracks
       FROM editions e FULL JOIN library l USING (key)
-      LEFT JOIN album_info a USING (key)
       LEFT JOIN album_tracklists t USING (key)
       WHERE coalesce((SELECT body #>> '{}' FROM metadata WHERE key='historyProvider'),'Loom')='Loom'
-        AND (t.status IS DISTINCT FROM 'unavailable' OR t.checked < now()-interval '1 day')
     )
-    SELECT key, genres, tracks FROM candidates WHERE genres OR tracks
+    SELECT key, tracks FROM candidates WHERE tracks
     ORDER BY visible DESC, fresh DESC, row_number() OVER (
-      PARTITION BY fresh, owned, genres, tracks
+      PARTITION BY visible, fresh, owned
       ORDER BY last_check NULLS FIRST, plays DESC, heard DESC, key
-    ), genres DESC, tracks DESC, owned DESC LIMIT 40`,
-    [albums, genres, artwork],
+    ), owned DESC LIMIT 40`,
+    [artwork],
   );
   return rows;
 }
@@ -151,53 +143,25 @@ export async function enrichAlbums(
 ) {
   const stop = Date.now() + 12000;
   const requested = new Set();
-  for (const { key, genres, tracks } of work) {
+  for (const { key, tracks } of work) {
+    if (!tracks) continue;
     const [core, album] = key.split("/");
     if (core !== reader.core || !validKey(album) || requested.has(album))
       continue;
     if (requested.size >= limit || shouldYield()) break;
     // Reserve the reader's full timeout before starting another request.
-    if (Date.now() + (tracks ? 10000 : 3500) > stop) continue;
+    if (Date.now() + 10000 > stop) break;
     requested.add(album);
     let result;
     try {
-      result = await reader.albumDetails(album, tracks);
+      result = await reader.albumDetails(album, true);
     } catch (error) {
-      if (error.code === "SYNC_PAUSED") throw error;
-      if (tracks) await saveTracks(db, key, null, null);
-      if (genres)
-        await db.query(
-          "INSERT INTO album_info(key,genres,genre_status) VALUES($1,'[]','failed') ON CONFLICT(key) DO UPDATE SET checked=now(),genre_status='failed' WHERE album_info.genres='[]'",
-          [key],
-        );
+      if (error.code === "SYNC_PAUSED" || shouldYield()) throw error;
+      await saveTracks(db, key, null, null);
       throw error;
     }
-    if (tracks)
-      await saveTracks(db, key, result, orderedTracks(core, album, result));
-    // Tracklist lookups can also fill missing tags without another request.
-    // Preserve the established primary genre on subsequent reads.
-    const loaded =
-      result?.key === album &&
-      result.status === "Loaded" &&
-      !result._incomplete &&
-      Array.isArray(result.genres);
-    const tags = loaded
-      ? result.genres
-          .filter((g) => typeof g === "string" && g.trim())
-          .map((g) => g.trim())
-      : [];
-    if (genres || tags.length) {
-      await db.query(
-        `INSERT INTO album_info(key,genres,genre_status) VALUES($1,$2,$3)
-         ON CONFLICT(key) DO UPDATE SET genres=excluded.genres,checked=now(),genre_status=excluded.genre_status
-         WHERE album_info.genres='[]'`,
-        [
-          key,
-          JSON.stringify(tags),
-          tags.length ? "tagged" : loaded ? "empty" : "failed",
-        ],
-      );
-    }
+    if (shouldYield()) break;
+    await saveTracks(db, key, result, orderedTracks(core, album, result));
   }
   return requested.size;
 }

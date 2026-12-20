@@ -254,7 +254,11 @@ export async function testReview(browser, local, year) {
     assert.equal(kept.album, "Early Takes");
     await undo();
 
-    await page.goto(local + "/?admin=1&panel=genres");
+    const genres = local + "/?admin=1&panel=genres";
+    await testGenreRecovery(page, genres, button, fits);
+    await page.goto(genres);
+    await page.getByText(/This demo uses sample data/).waitFor();
+    assert.equal(await button("Rescan all albums").count(), 0);
     await page
       .getByRole("combobox", { name: "Missing genre reason" })
       .selectOption("empty");
@@ -283,4 +287,117 @@ export async function testReview(browser, local, year) {
   } finally {
     await page.close();
   }
+}
+
+// Simulate collector progress independently of the in-memory genre editor.
+async function testGenreRecovery(page, url, button, fits) {
+  const status = {
+    enabled: true,
+    nightlyStart: "03:00",
+    timeZone: "Europe/Berlin",
+    connected: true,
+    playing: false,
+    job: {
+      id: "night",
+      source: "nightly",
+      mode: "unknown",
+      state: "paused",
+      done: 3,
+      total: 5,
+      tagged: 1,
+      empty: 1,
+      failed: 1,
+      finishedAt: null,
+    },
+  };
+  const scans = [];
+  let reads = 0;
+  const recovery = async (route) => {
+    const input = route.request().postDataJSON();
+    if (input.action === "genreStatus") reads++;
+    else if (input.action === "genreScan") {
+      scans.push(input);
+      status.job = {
+        ...status.job,
+        id: "manual",
+        source: "manual",
+        mode: input.mode,
+        state: "queued",
+        done: 0,
+        tagged: 0,
+        empty: 0,
+        failed: 0,
+        finishedAt: null,
+      };
+    } else return route.fallback();
+    await route.fulfill({ json: status });
+  };
+  await page.route("**/api/admin", recovery);
+  await page.clock.install();
+  await page.goto(url);
+  await page.getByText("03:00").waitFor();
+  const progress = page.getByRole("progressbar", { name: "Albums checked" });
+  await progress.waitFor();
+  assert.equal(await progress.getAttribute("value"), "3");
+  await page.getByText(/2 remaining/).waitFor();
+  await page.getByText(/1 with tags · 1 without tags · 1 failed/).waitFor();
+  await page.getByRole("radio", { name: /Late Sessions/ }).check();
+  const genre = page.getByLabel("Primary genre");
+  await genre.fill("Pop");
+  await fits();
+  const retry = button("Retry missing genres"),
+    rescan = button("Rescan all albums");
+  await rescan.tap();
+  await page
+    .getByRole("dialog", { name: "Rescan all played albums?" })
+    .waitFor();
+  await fits();
+  await button("Cancel").tap();
+  assert.deepEqual(scans, []);
+  await retry.tap();
+  await page.getByText(/· Queued/).waitFor();
+  assert.deepEqual(scans, [
+    { action: "genreScan", mode: "unknown", visibleAlbums: ["core/20"] },
+  ]);
+  assert.ok(await retry.isDisabled());
+  assert.ok(await rescan.isDisabled());
+
+  const visible = (value) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+  await visible("hidden");
+  const previous = reads;
+  await page.clock.fastForward(65000);
+  assert.equal(reads, previous);
+  status.job.state = "paused";
+  status.playing = true;
+  await visible("visible");
+  await page.getByText(/Paused for playback/).waitFor();
+  assert.ok(await retry.isDisabled());
+  status.playing = false;
+  Object.assign(status.job, {
+    state: "complete",
+    done: 5,
+    tagged: 5,
+    finishedAt: Date.now(),
+  });
+  await page.clock.fastForward(6000);
+  await button("Reload album list").waitFor();
+  assert.equal(await genre.inputValue(), "Pop");
+  await rescan.tap();
+  await button("Confirm rescan").tap();
+  await page.getByText(/· Queued/).waitFor();
+  assert.equal(scans.length, 2);
+  assert.deepEqual(scans[1], {
+    action: "genreScan",
+    mode: "all",
+    confirmAll: true,
+    visibleAlbums: ["core/20"],
+  });
+  await page.unroute("**/api/admin", recovery);
 }

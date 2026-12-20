@@ -5,7 +5,14 @@ import { submission, SubmissionError } from "./submission.mjs";
 const leaseMs = 35_000;
 const maxViews = 64;
 export function updateViews(views, input, now) {
-  const { id, seq, action, need = "history", artwork = [] } = input ?? {};
+  const {
+    id,
+    seq,
+    action,
+    need = "history",
+    artwork = [],
+    visibleAlbums = [],
+  } = input ?? {};
   if (
     typeof id !== "string" ||
     !/^[a-f0-9]{32}$/.test(id) ||
@@ -13,6 +20,12 @@ export function updateViews(views, input, now) {
     seq < 1 ||
     !["open", "heartbeat", "refresh", "close"].includes(action) ||
     !["history", "albums", "genres"].includes(need) ||
+    !Array.isArray(visibleAlbums) ||
+    visibleAlbums.length > 24 ||
+    visibleAlbums.some(
+      (id) =>
+        typeof id !== "string" || !/^[^/]{1,128}\/[1-9]\d{0,31}$/.test(id),
+    ) ||
     !Array.isArray(artwork) ||
     artwork.length > 32 ||
     !artwork.every(
@@ -79,6 +92,24 @@ export async function registerView(db, input) {
       "SELECT body FROM metadata WHERE key='syncViews' FOR UPDATE",
     );
     const next = updateViews(body, input, Date.now());
+    // Keep only the most recent visible history rows for the next scan.
+    // These local hints never initiate a lookup or extend a dashboard lease.
+    if (
+      next !== body &&
+      input.action !== "close" &&
+      input.visibleAlbums?.length
+    ) {
+      await c.query(
+        `INSERT INTO metadata AS old(key,body) VALUES('genreHints',$1)
+           ON CONFLICT(key) DO UPDATE SET body=excluded.body
+           WHERE old.body->'albums' IS DISTINCT FROM excluded.body->'albums'
+              OR (old.body->>'at')::bigint < $2`,
+        [
+          { albums: [...new Set(input.visibleAlbums)], at: Date.now() },
+          Date.now() - 3600000,
+        ],
+      );
+    }
     await c.query("UPDATE metadata SET body=$1 WHERE key='syncViews'", [next]);
     await c.query("NOTIFY wrapped_sync");
     await c.query("COMMIT");

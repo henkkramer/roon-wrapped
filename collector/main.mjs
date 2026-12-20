@@ -7,12 +7,18 @@ import { observer } from "./observe.mjs";
 import { digest } from "./loom.mjs";
 import { collectorSettings, scheduleReads } from "./schedule.mjs";
 import { enrich, cacheArt } from "./enrich.mjs";
+import {
+  pauseInterruptedScan,
+  pendingManual,
+  recoverGenres,
+} from "./genre-recovery.mjs";
 const settings = collectorSettings();
 await schema();
 const lock = await pool.connect();
 const leader = await lock.query("SELECT pg_try_advisory_lock(28476212) AS ok");
 if (!leader.rows[0].ok)
   throw Error("A collector is already active for this database");
+await pauseInterruptedScan();
 let core = null,
   subscribed = false,
   generation = 0;
@@ -29,6 +35,9 @@ const reads = scheduleReads(settings, {
   save: (snapshot) => putMeta("syncState", snapshot),
   history: updateHistory,
   metadata: enrich,
+  recover: process.env.LOOM_BIN
+    ? (options) => recoverGenres({ ...options, core: core?.core_id })
+    : undefined,
   artwork: (options) => cacheArt(core?.services.RoonApiImage, options),
 });
 
@@ -43,7 +52,14 @@ async function pollDemand() {
   try {
     do {
       queued = false;
-      reads.setViews(await getMeta("syncViews"));
+      const { rows } = await pool.query(
+        "SELECT key,body FROM metadata WHERE key IN ('syncViews','genreJob')",
+      );
+      const { syncViews, genreJob } = Object.fromEntries(
+        rows.map(({ key, body }) => [key, body]),
+      );
+      reads.setViews(syncViews);
+      reads.setManualScan(pendingManual(genreJob));
       void reads.tick().catch((e) => console.error("Sync:", e.message));
     } while (queued);
   } catch (e) {

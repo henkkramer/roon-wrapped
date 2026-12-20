@@ -57,6 +57,9 @@ test("reject malformed tab data, unbounded payloads and non-keys before admittin
     { artwork: ["/image/a"] },
     { artwork: ["../a"] },
     { artwork: Array(33).fill("a") },
+    { visibleAlbums: ["/bad/id"] },
+    { visibleAlbums: ["room/0"] },
+    { visibleAlbums: Array(25).fill("room/1") },
   ]) {
     assert.throws(
       () => updateViews({}, { ...tab, ...bad }, 1000),

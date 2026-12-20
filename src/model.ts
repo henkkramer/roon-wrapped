@@ -28,6 +28,7 @@ export interface Play {
   track: string;
   trackId: string;
   album: string;
+  albumId?: string | null;
   artist: string;
   genre: string;
   profile: string;
