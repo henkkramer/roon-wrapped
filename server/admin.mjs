@@ -19,6 +19,12 @@ import {
   toggle,
   impactPreview,
 } from "./change-history.mjs";
+import {
+  albumAssignments,
+  albumMatchCount,
+  listAlbumMatches,
+  suggestedAlbum,
+} from "./album-suggestions.mjs";
 import { matchChange, matchSuggestions } from "./track-links.mjs";
 import { artworkRequest, artworkChange } from "./artwork.mjs";
 export { applyCorrections } from "./corrections.mjs";
@@ -116,12 +122,15 @@ function overview(data, state, people) {
       tracks: new Set(rows.map((r) => r.trackId)).size,
       release: meta?.release ?? first.release ?? null,
     };
-  }).sort((a, b) => b.count - a.count || a.album.localeCompare(b.album));
+  }).sort(
+    (a, b) => b.count - a.count || (a.album || "").localeCompare(b.album || ""),
+  );
   return {
     version: state.version,
     revision: data.revision,
     timeZone: data.timeZone,
     review: reviewSummary(data),
+    albumMatches: albumMatchCount(data),
     profiles: [...people.keys()].sort(),
     albums,
     changes: changeLog(data, state.history),
@@ -270,6 +279,7 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         "plays",
         "tracks",
         "destinations",
+        "albumMatches",
         "genres",
         "artAlbums",
         "artSources",
@@ -293,7 +303,15 @@ export function createAdmin({ pool, report, invalidate, demo }) {
       return artworkRequest(db, data, input);
     if (action === "genres") return listGenres(data, input);
     if (action === "tracks") return listSongs(data, input);
-    if (action === "destinations") return listDestinations(data, input);
+    if (action === "albumMatches") return listAlbumMatches(data, input);
+    if (action === "destinations")
+      return listDestinations(
+        data,
+        input,
+        input.suggestFor === undefined
+          ? undefined
+          : suggestedAlbum(data, input.suggestFor),
+      );
     const inputChange =
       action === "undo"
         ? { kind: "toggle", id: state.changes[0]?.id, active: false }
@@ -315,6 +333,9 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         case "track":
           item = songChange(data, inputChange);
           break;
+        case "assignments":
+          item = albumAssignments(data, inputChange);
+          break;
         case "matches":
           item = matchChange(data, inputChange);
           break;
@@ -326,18 +347,26 @@ export function createAdmin({ pool, report, invalidate, demo }) {
       }
       // Artwork rules are independent. Never copy a manually chosen or
       // borrowed cover into an unrelated album or song correction.
-      if (
-        (item.kind === "albums" || item.kind === "track") &&
-        item.target &&
-        data[basis]
-      ) {
-        const ctx = data[basis];
-        item.image =
-          ctx.editions.get(item.target)?.details?.image ??
-          ctx.catalog?.get(item.target)?.image ??
-          ctx.original.rows.find((r) => albumKey(r) === item.target && r.image)
-            ?.image ??
-          null;
+      const ctx = data[basis];
+      if (ctx && ["albums", "track", "assignments"].includes(item.kind)) {
+        const edits = item.decisions ?? [item];
+        const images = new Map();
+        for (const { target } of edits)
+          if (target)
+            images.set(
+              target,
+              ctx.editions.get(target)?.details?.image ??
+                ctx.catalog?.get(target)?.image ??
+                null,
+            );
+        if ([...images.values()].includes(null))
+          for (const row of ctx.original.rows) {
+            if (!row.image) continue;
+            const key = albumKey(row);
+            if (images.get(key) === null) images.set(key, row.image);
+          }
+        for (const edit of edits)
+          if (edit.target) edit.image = images.get(edit.target);
       }
       item = { ...item, id: randomUUID(), at: new Date().toISOString() };
       history = [item, ...state.history];

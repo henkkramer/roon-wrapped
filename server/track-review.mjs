@@ -5,12 +5,14 @@ import { SubmissionError } from "./submission.mjs";
 // relinking. Keep its original identity for review without serialising that
 // extra copy in dashboard responses. The key never includes a listener.
 const sourceSong = Symbol("source song");
+export const originalSong = (row) => row[sourceSong] ?? row;
+export const albumAssigned = Symbol("album assignment");
 export function rememberSong(before, after) {
   if (before === after) return after;
   return { ...after, [sourceSong]: before[sourceSong] ?? before };
 }
 export function songKey(r) {
-  const source = r[sourceSong] ?? r;
+  const source = originalSong(r);
   return JSON.stringify([albumKey(source), source.trackId || source.track]);
 }
 
@@ -50,10 +52,10 @@ function paginate(items, page, key) {
 }
 const byCount = (a, b) =>
   b.count - a.count ||
-  a.album.localeCompare(b.album) ||
+  (a.album || "").localeCompare(b.album || "") ||
   a.id.localeCompare(b.id);
 const songCache = new WeakMap();
-function songs(data) {
+export function songs(data) {
   if (songCache.has(data)) return songCache.get(data);
   const verified = new Map();
   for (const [id, list] of data.tracklists || [])
@@ -159,7 +161,7 @@ export function listSongs(data, input) {
 }
 
 const albumCache = new WeakMap();
-function destinations(data) {
+export function destinations(data) {
   if (albumCache.has(data)) return albumCache.get(data);
   const groups = Map.groupBy(data.rows, albumKey);
   for (const [id, meta] of data.catalog || [])
@@ -207,7 +209,7 @@ function destinations(data) {
   return albums;
 }
 
-export function listDestinations(data, input) {
+export function listDestinations(data, input, suggested) {
   const { page, q } = params(input);
   const albums = [...destinations(data).values()].filter((a) =>
     matches(q, [
@@ -217,6 +219,14 @@ export function listDestinations(data, input) {
     ]),
   );
   albums.sort((a, b) => Number(b.library) - Number(a.library) || byCount(a, b));
+  if (suggested) {
+    const index = albums.findIndex((a) => a.id === suggested.id);
+    if (index >= 0) albums.splice(index, 1);
+    albums.unshift({
+      ...destinations(data).get(suggested.id),
+      reason: suggested.reason,
+    });
+  }
   return paginate(albums, page, "albums");
 }
 
@@ -230,9 +240,13 @@ function text(value) {
     fail("Enter a valid song artist and album title.");
   return value.trim();
 }
-export function songChange(data, change) {
-  const item = songs(data).find((t) => t.id === change.source);
-  if (!item) fail("Choose a song from your listening history.");
+export function songChange(
+  data,
+  change,
+  item = songs(data).find((t) => t.id === change.source),
+) {
+  if (!item || item.id !== change.source)
+    fail("Choose a song from your listening history.");
   const base = { kind: "track", source: item.id, count: item.count };
   if (change.keep === true) {
     if (
@@ -265,6 +279,7 @@ export function songChange(data, change) {
     album,
     target: dest?.id ?? "wrapped:" + JSON.stringify([artist, album]),
     image: dest?.image ?? null,
+    ...(dest && !track && { albumOnly: true }),
     ...(track && { trackId: track.id, track: track.title }),
     label:
       item.track +
@@ -280,15 +295,22 @@ export function songChange(data, change) {
 
 export function songMapper(changes) {
   const rules = new Map();
-  for (const change of changes)
+  // Single corrections and batches share one newest-first priority order.
+  for (const change of changes) {
     if (change.kind === "track" && !rules.has(change.source))
       rules.set(change.source, change);
+    if (change.kind === "assignments")
+      for (const decision of change.decisions)
+        if (!rules.has(decision.source))
+          rules.set(decision.source, { ...decision, id: change.id });
+  }
   return (row) => {
     if (!rules.size) return row;
     const rule = rules.get(songKey(row));
     if (!rule) return row;
     if (rule.keep) return { ...row, reviewed: true };
-    const sameAlbum = albumKey(row) === rule.target;
+    const assigned =
+      !rule.trackId && (rule.albumOnly || !rule.target.startsWith("wrapped:"));
     const next = {
       ...row,
       artist: rule.artist,
@@ -297,10 +319,21 @@ export function songMapper(changes) {
       image: rule.image,
       reviewed: true,
       remapped: true,
-      unmatchedEdition: !rule.trackId && (!sameAlbum || !!row.unmatchedEdition),
+      // An album choice alone cannot certify track order or supply evidence
+      // for another match. Existing album-only rules enter the same queue.
+      unmatchedEdition:
+        !rule.trackId &&
+        (assigned || albumKey(row) !== rule.target || !!row.unmatchedEdition),
+      ...(assigned && { [albumAssigned]: rule.id || "legacy" }),
     };
+    if (assigned && row.relinked) {
+      // A late automated relink must not silently approve a different
+      // recording while the listener is still reviewing this assignment.
+      next.trackId = originalSong(row).trackId;
+      delete next.relinked;
+    }
     if (rule.trackId) {
-      next.recordingId = (row[sourceSong] ?? row).trackId;
+      next.recordingId = originalSong(row).trackId;
       next.trackId = rule.trackId;
       next.track = rule.track;
     }

@@ -17,6 +17,14 @@ function fixture(year) {
       { album: "Early Takes", artist: "Moon Trio", inLibrary: false },
     ],
     [
+      "core/30",
+      {
+        album: "Early Takes (2024 Remaster)",
+        artist: "Moon Trio",
+        inLibrary: true,
+      },
+    ],
+    [
       "core/20",
       { album: "Late Sessions", artist: "Night Choir", inLibrary: true },
     ],
@@ -138,7 +146,7 @@ export async function testReview(browser, local, year) {
     );
   };
   const undo = async () => {
-    await button("View change log").click();
+    await button("Change log").click();
     await button("Undo latest").click();
     await button("Confirm undo").click();
     await page.getByText("No active changes.", { exact: true }).waitFor();
@@ -163,8 +171,8 @@ export async function testReview(browser, local, year) {
 
     await song("Undertow").tap();
     assert.equal(await albumSearch.inputValue(), "Undertow");
-    await albums.filter({ hasText: "Early Takes" }).waitFor();
-    assert.equal(await albums.count(), 1);
+    await albums.getByText("Early Takes", { exact: true }).waitFor();
+    assert.equal(await albums.count(), 2);
     assert.equal(await button("Preview correction").count(), 0);
     assert.deepEqual((await report()).rows, original);
     await albumSearch.fill("Late Sessions");
@@ -172,7 +180,7 @@ export async function testReview(browser, local, year) {
     await albums.filter({ hasText: "Late Sessions" }).waitFor();
     await song("Undertow").tap();
     assert.equal(await albumSearch.inputValue(), "Undertow");
-    await albums.filter({ hasText: "Early Takes" }).waitFor();
+    await albums.getByText("Early Takes", { exact: true }).waitFor();
 
     await show.selectOption("archive");
     await search.fill("north");
@@ -182,8 +190,16 @@ export async function testReview(browser, local, year) {
     await song("North Window").tap();
     await page.getByText("Why check this song?").waitFor();
     assert.equal(await albumSearch.inputValue(), "North Window");
-    assert.match(await albums.first().innerText(), /Late Sessions/);
+    assert.match(
+      await albums.first().innerText(),
+      /Suggested album.*Same album and artist/,
+    );
     await albums.first().tap();
+    await page
+      .getByText("No tracklist available yet.", { exact: false })
+      .waitFor();
+    await button("Change album").tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
     const track = page.getByRole("combobox", { name: "Match a track" });
     assert.equal(await track.inputValue(), "");
     await track.selectOption("core/201");
@@ -253,6 +269,96 @@ export async function testReview(browser, local, year) {
     assert.equal(kept.reviewed, true);
     assert.equal(kept.artist, "Moon Trio");
     assert.equal(kept.album, "Early Takes");
+    await undo();
+
+    // A single album-only link must reach Match songs without an edition group.
+    await page.goto(songs);
+    await song("North Window").tap();
+    await button("Search by album title · Early Takes").tap();
+    assert.equal(await albumSearch.inputValue(), "Early Takes");
+    await albums.filter({ hasText: "2024 Remaster" }).waitFor();
+    await song("North Window").tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    assert.equal(await track.inputValue(), "");
+    await button("Preview correction").click();
+    assert.match(await dialog.innerText(), /Match songs/);
+    await button("Confirm correction").click();
+    await button("Go to Match songs").click();
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Album", exact: true })
+        .inputValue(),
+      "core/20",
+    );
+    const cards = page.locator(".wa-suggestion");
+    await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
+    assert.equal(await cards.count(), 1);
+    assert.equal((await play("1")).trackId, "core/101");
+    await fits();
+    await undo();
+
+    // Once an album is chosen, several songs can be reviewed together.
+    await page.goto(songs);
+    await button("Match albums").tap();
+    const group = page.getByRole("group", { name: "Early Takes by Moon Trio" });
+    await group.getByText("Same album and artist").waitFor();
+    assert.match(await group.innerText(), /2024 Remaster/);
+    await group.locator("summary").tap();
+    const subset = group.getByRole("checkbox", { name: /Undertow/ });
+    await subset.uncheck();
+    await button("Use album").tap();
+    await fits();
+    await button("Preview albums").tap();
+    assert.match(await dialog.innerText(), /North Window/);
+    assert.doesNotMatch(await dialog.innerText(), /Undertow/);
+    await button("Cancel").tap();
+    await subset.check();
+    await button("Search albums").tap();
+    const findAlbum = group.getByRole("searchbox", {
+      name: "Album, artist or song",
+    });
+    assert.equal(await findAlbum.inputValue(), "Early Takes");
+    await findAlbum.fill("Late Sessions");
+    await button("Search").tap();
+    await albums.filter({ hasText: "Late Sessions" }).tap();
+    await button("Use album").tap();
+    await button("Preview albums").tap();
+    assert.match(await dialog.innerText(), /3 plays affected/);
+    await fits();
+    assert.deepEqual((await report()).rows, original);
+    await button("Confirm albums").tap();
+    await page.getByText("No unconfirmed albums to review.").waitFor();
+    await button("Go to Match songs").tap();
+    await page.reload();
+    await cards.filter({ hasText: "North Window [Edit]" }).waitFor();
+    assert.equal(await cards.count(), 2);
+    const skipped = cards.filter({ hasText: "Undertow" });
+    assert.match(await skipped.innerText(), /No suggested track/);
+    assert.ok(
+      await skipped
+        .getByRole("button", { name: "Match", exact: true })
+        .isDisabled(),
+    );
+    await button("Match remaining on page").tap();
+    await button("Keep remaining separate").tap();
+    await button("Preview decisions").tap();
+    assert.match(await dialog.innerText(), /Keep separate/);
+    await fits();
+    await button("Save decisions").tap();
+    await page.getByText("Song decisions saved.").waitFor();
+    for (const id of ["1", "2"]) {
+      assert.equal((await play(id)).trackId, "core/201");
+      assert.equal((await play(id)).approvedMatch, true);
+    }
+    assert.equal((await play("3")).albumId, "core/20");
+    assert.equal((await play("3")).trackId, "core/102");
+    await button("View change log").click();
+    await button("Undo latest").click();
+    await button("Confirm undo").click();
+    await button("Review songs").click();
+    await button("Match songs").click();
+    await cards.filter({ hasText: "Undertow" }).waitFor();
+    assert.equal(await cards.count(), 2);
     await undo();
 
     const genres = local + "/?admin=1&panel=genres";
