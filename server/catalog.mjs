@@ -11,7 +11,7 @@ export function catalogFor(editions, owned) {
     compilations = [];
   for (const { key, details, verified } of editions) {
     if (!details?.album) continue;
-    const { recordings = [], ...meta } = details;
+    const { recordings = [], partialTracks, ...meta } = details;
     if (!owned.has(key)) {
       delete meta.added;
       meta.inLibrary = false;

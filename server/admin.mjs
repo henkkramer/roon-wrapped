@@ -1,3 +1,4 @@
+import { listSongAlbums, songAlbumChanges } from "./song-albums.mjs";
 import {
   listSongs,
   listDestinations,
@@ -25,7 +26,7 @@ import {
   listAlbumMatches,
   suggestedAlbum,
 } from "./album-suggestions.mjs";
-import { matchChange, matchSuggestions } from "./track-links.mjs";
+import { matchChange, matchSuggestions, matchTracks } from "./track-links.mjs";
 import { artworkRequest, artworkChange } from "./artwork.mjs";
 export { applyCorrections } from "./corrections.mjs";
 
@@ -280,6 +281,8 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         "tracks",
         "destinations",
         "albumMatches",
+        "songAlbums",
+        "matchTracks",
         "genres",
         "artAlbums",
         "artSources",
@@ -303,6 +306,8 @@ export function createAdmin({ pool, report, invalidate, demo }) {
       return artworkRequest(db, data, input);
     if (action === "genres") return listGenres(data, input);
     if (action === "tracks") return listSongs(data, input);
+    if (action === "matchTracks") return matchTracks(data, input);
+    if (action === "songAlbums") return listSongAlbums(data, input);
     if (action === "albumMatches") return listAlbumMatches(data, input);
     if (action === "destinations")
       return listDestinations(
@@ -330,6 +335,9 @@ export function createAdmin({ pool, report, invalidate, demo }) {
         case "artwork":
           item = artworkChange(data, inputChange);
           break;
+        case "songAlbums":
+          item = songAlbumChanges(data, inputChange);
+          break;
         case "track":
           item = songChange(data, inputChange);
           break;
@@ -354,8 +362,8 @@ export function createAdmin({ pool, report, invalidate, demo }) {
       // Artwork rules are independent. Never copy a manually chosen or
       // borrowed cover into an unrelated album or song correction.
       const ctx = data[basis];
-      if (ctx && ["albums", "track"].includes(item.kind)) {
-        const edits = batch ?? [item];
+      if (ctx && ["albums", "track", "songAlbums"].includes(item.kind)) {
+        const edits = item.decisions ?? batch ?? [item];
         const images = new Map();
         for (const { target } of edits)
           if (target)

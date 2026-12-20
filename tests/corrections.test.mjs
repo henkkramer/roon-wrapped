@@ -537,3 +537,56 @@ test("Match albums accepts an unplayed main edition without moving an individual
   await send(toggle(changes[0].id));
   assert.deepEqual((await report()).rows, before);
 });
+
+test("Album finder previews, undo and redo respect individual song corrections and never create groups", async (t) => {
+  const { overview, admin, report, base, send } = fixture();
+  t.after(async () => {
+    for (const c of (await overview()).changes.filter((c) => c.active))
+      await send(toggle(c.id));
+  });
+  const original = structuredClone(base.rows);
+  const { version, revision } = await overview();
+  const queue = await submit(admin, {
+    version,
+    revision,
+    action: "songAlbums",
+    search: "Open Water",
+  });
+  assert.equal(queue.total, 1);
+  assert.equal(queue.songs[0].id, songKey(original[1]));
+  const change = {
+    kind: "songAlbums",
+    decisions: original
+      .slice(0, 2)
+      .map((row) => ({ source: songKey(row), target: "CD" })),
+  };
+  const preview = await send(change, "preview");
+  assert.equal(preview.count, 2);
+  assert.equal(preview.impact.albums, 2);
+  assert.equal((await overview()).version, version);
+  await send(change);
+  const after = await overview();
+  const entry = after.changes[0];
+  assert.equal(entry.kind, "songAlbums");
+  assert.equal(after.suggestions.filter((s) => s.assigned).length, 2);
+  assert.deepEqual(after.groups, []);
+  await submit(admin, { version, revision, action: "apply", change }, 409);
+  await send({
+    kind: "track",
+    source: change.decisions[0].source,
+    artist: original[0].artist,
+    target: "Other",
+    trackId: "Other0",
+  });
+  await send(toggle(entry.id));
+  assert.deepEqual(
+    (await report()).rows.slice(0, 3).map((r) => r.albumId),
+    ["Other", "LP", "LP"],
+  );
+  await send(toggle(entry.id, true));
+  assert.deepEqual(
+    (await report()).rows.slice(0, 3).map((r) => r.albumId),
+    ["Other", "CD", "LP"],
+  );
+  assert.deepEqual(base.rows, original);
+});

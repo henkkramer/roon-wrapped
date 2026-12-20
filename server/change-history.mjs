@@ -50,6 +50,7 @@ function editionsOf(c) {
       return [];
     case "track":
       return [sourceAlbum(c.source), c.target];
+    case "songAlbums":
     case "assignments":
     case "matches":
       return c.decisions.flatMap((d) => [sourceAlbum(d.source), d.target]);
@@ -134,7 +135,10 @@ function relatedEdits(item, changes, affected) {
     if (c.kind === "profile") return c.ids.some((id) => affected.has(id));
     if (item.kind === "profile") return false;
     if (sources.size && c.kind === "track") return sources.has(c.source);
-    if (sources.size && (c.kind === "matches" || c.kind === "assignments"))
+    if (
+      sources.size &&
+      ["matches", "assignments", "songAlbums"].includes(c.kind)
+    )
       return c.decisions.some((d) => sources.has(d.source));
     return editionsOf(c).some((id) => id && keys.has(id));
   });
@@ -223,7 +227,9 @@ export function impactPreview(data, history, item, operation, batch) {
   if (groupEdit(item)) {
     const edits = related.filter(
       (c) =>
-        (c.kind === "track" && !c.keep) || (!batch && c.kind === "assignments"),
+        (c.kind === "track" && !c.keep) ||
+        c.kind === "songAlbums" ||
+        (!batch && c.kind === "assignments"),
     ).length;
     if (edits)
       impact.warnings.push(

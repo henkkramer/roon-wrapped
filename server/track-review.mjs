@@ -1,4 +1,5 @@
-import { albumKey } from "./core.mjs";
+import { reviewTracks } from "./edition-tracks.mjs";
+import { albumKey, basis } from "./core.mjs";
 import { SubmissionError } from "./submission.mjs";
 
 // A play can be displayed under a different album after grouping or automatic
@@ -175,32 +176,41 @@ export function destinations(data) {
     const artist = meta?.artist || first?.artist || "Unknown artist";
     const album = meta?.album || first?.album;
     if (!album) continue;
-    const list = data.tracklists?.get(id);
+    const context = data[basis];
+    const group = context?.plan.groups.get(id);
     const heard = new Map();
     for (const r of rows)
-      if (r.trackId && !r.unmatchedEdition && !heard.has(r.trackId))
-        heard.set(r.trackId, {
-          id: r.trackId,
-          title: r.track,
-          artist: r.artist,
-        });
-    // Only the verified positions belong to this edition. In their absence
-    // allow an explicit link to a track already heard on this album.
-    const tracks =
-      list?.verified && list.tracks?.length === list.expected
-        ? list.tracks.map((t) => ({
-            id: t.trackId,
-            title: t.title,
-            disc: t.disc,
-            number: t.number,
-            artist: heard.get(t.trackId)?.artist || t.artist || artist,
-          }))
-        : [...heard.values()];
+      if (
+        r.trackId &&
+        !r.grouped &&
+        !r.unmatchedEdition &&
+        !heard.has(r.trackId) &&
+        (!r.remapped || songKey(r) === JSON.stringify([id, r.trackId]))
+      )
+        heard.set(r.trackId, r);
+    const { complete, items } = reviewTracks(
+      context?.editions.get(id) ?? data.tracklists?.get(id),
+      heard,
+      group,
+      context?.editions,
+    );
+    const tracks = items.map((t) => ({
+      id: t.trackId,
+      title: t.track,
+      artist: t.artist === "Unknown artist" ? artist : t.artist,
+      disc: t.disc,
+      number: t.number,
+      otherAlbum: t.otherAlbum,
+      partial: t.partial,
+      ...(t.concert && { isLive: true }),
+    }));
     albums.set(id, {
       id,
       artist,
       album,
       library: !!meta?.inLibrary,
+      grouped: !!group,
+      verified: complete,
       image: meta?.image || first?.image || null,
       release: meta?.release ?? first?.release ?? null,
       count: rows.length,
@@ -283,6 +293,8 @@ export function songChange(
     image: dest?.image ?? null,
     ...(dest && !track && { albumOnly: true }),
     ...(track && { trackId: track.id, track: track.title }),
+    ...(track?.otherAlbum && { otherAlbum: track.otherAlbum }),
+    ...(track?.partial && { partial: true }),
     label:
       item.track +
       " · " +
@@ -304,6 +316,10 @@ export function songMapper(changes) {
       rules.set(change.source, change);
     if (change.kind === "albums" && change.replaces)
       for (const key of change.replaces) replaced.add(key);
+    if (change.kind === "songAlbums")
+      for (const decision of change.decisions)
+        if (!rules.has(decision.source))
+          rules.set(decision.source, { ...decision, id: change.id });
     if (change.kind === "assignments")
       for (const decision of change.decisions)
         if (!rules.has(decision.source))
@@ -336,8 +352,12 @@ export function songMapper(changes) {
       // An album choice alone cannot certify track order or supply evidence
       // for another match. Existing album-only rules enter the same queue.
       unmatchedEdition:
-        !rule.trackId &&
-        (assigned || albumKey(row) !== rule.target || !!row.unmatchedEdition),
+        !!rule.otherAlbum ||
+        !!rule.partial ||
+        (!rule.trackId &&
+          (assigned ||
+            albumKey(row) !== rule.target ||
+            !!row.unmatchedEdition)),
       ...(assigned && { [albumAssigned]: rule.id || "legacy" }),
       ...(rule[batchAssignment] && { [batchAssignment]: rule.target }),
     };

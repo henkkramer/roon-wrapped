@@ -5,7 +5,7 @@ import type { AdminRequest } from "./useScanStatus";
 import "./album-matches.css";
 
 type Credits = { album: string; artist: string; image: string | null };
-type Destination = Credits & {
+export type Destination = Credits & {
   id: string;
   library: boolean;
   release: number | null;
@@ -21,7 +21,7 @@ type Group = Credits & {
   candidates: Destination[];
 };
 type Choice = { group: Group; target: Destination };
-type Reader = {
+export type Reader = {
   overview: { version: number; revision: string };
   request: AdminRequest;
   stale: () => void;
@@ -47,7 +47,7 @@ function edition(a: Destination) {
 
 type Page = { page: number; pages: number; total: number };
 
-function Search<T>({
+export function Search<T>({
   overview: { version, revision },
   request,
   stale,
@@ -55,11 +55,12 @@ function Search<T>({
   initial = "",
   children,
 }: Reader & {
-  action: "albumMatches" | "destinations";
+  action: "albumMatches" | "songAlbums" | "destinations";
   initial?: string;
   children: (data: Page & T, search: string) => ReactNode;
 }) {
-  const queue = action === "albumMatches";
+  const queue = action !== "destinations";
+  const finder = action === "songAlbums";
   const [term, setTerm] = useState(initial);
   const [query, setQuery] = useState({ search: initial, page: 1 });
   const [data, setData] = useState<(Page & T) | null>();
@@ -101,7 +102,11 @@ function Search<T>({
         }}
       >
         <label className="wa-label">
-          {queue ? "Search album matches" : "Album, artist or song"}
+          {finder
+            ? "Search flagged songs"
+            : queue
+              ? "Search album matches"
+              : "Album, artist or song"}
           <input
             type="search"
             maxLength={256}
@@ -110,7 +115,9 @@ function Search<T>({
             onChange={(event) => setTerm(event.target.value)}
           />
         </label>
-        <button className="wa-btn">{queue ? "Find albums" : "Search"}</button>
+        <button className="wa-btn">
+          {finder ? "Find songs" : queue ? "Find albums" : "Search"}
+        </button>
       </form>
       {data === undefined ? (
         <p role="status">Looking for albums…</p>
@@ -122,7 +129,9 @@ function Search<T>({
         <>
           {queue && (
             <div className="wa-row">
-              <b role="status">{count(data.total, "edition")} to review</b>
+              <b role="status">
+                {count(data.total, finder ? "song" : "edition")} to review
+              </b>
               {query.search && (
                 <button className="wa-link" onClick={() => load("", 1)}>
                   Clear search
@@ -142,7 +151,7 @@ function Search<T>({
   );
 }
 
-function AlbumLabel({ album }: { album: Destination }) {
+export function AlbumLabel({ album }: { album: Destination }) {
   return (
     <>
       <Cover item={album} />

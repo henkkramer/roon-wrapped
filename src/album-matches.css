@@ -21,6 +21,14 @@
   gap: 9px;
 }
 
+.wa-album-matches select {
+  text-overflow: ellipsis;
+}
+
+.wa-album-matches .wa-position {
+  white-space: nowrap;
+}
+
 .wa-album-search {
   grid-column: 1 / -1;
 }

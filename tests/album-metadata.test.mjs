@@ -78,6 +78,68 @@ test("the verifier rejects partial, ambiguous and mismatched editions", () => {
     assert.equal(listed(override), null, JSON.stringify(override));
 });
 
+test("manual choices include only unambiguous rows of the requested incomplete edition", async () => {
+  const partial = {
+    ...album,
+    title: "Two discs",
+    missingTracks: true,
+    discs: 2,
+    tracks: [
+      { ...row("201", 1, 2), artist: " Guest ", isLive: true },
+      {
+        ...row("101", 1, 1),
+        mainPerformers: [{ name: "Group" }],
+        isLive: false,
+      },
+      row("102", 2, 1),
+      row("102", 3, 1),
+      row("104", 4, 1),
+      row("105", 4, 1),
+      row("106", 0, 1),
+      row("107", 7),
+      row("108", 1, 3),
+      row("bad", 9, 1),
+      { ...row("110", 10, 1), albumKey: "13" },
+      { ...row("111", 11, 1), _incomplete: true },
+      null,
+    ],
+  };
+  const saved = [];
+  for (const change of [
+    {},
+    { key: "13" },
+    { _incomplete: true },
+    { status: "InProgress" },
+  ]) {
+    await enrichAlbums(
+      { query: async (_, params) => saved.push(params) },
+      { core: "core", albumDetails: async () => ({ ...partial, ...change }) },
+      [{ key: "core/12", tracks: true }],
+    );
+  }
+  assert.deepEqual(JSON.parse(saved[0][4]).partialTracks, [
+    {
+      trackId: "core/101",
+      title: "Track 101",
+      disc: 1,
+      number: 1,
+      artist: "Group",
+      isLive: false,
+    },
+    {
+      trackId: "core/201",
+      title: "Track 201",
+      disc: 2,
+      number: 1,
+      artist: "Guest",
+      isLive: true,
+    },
+  ]);
+  for (const params of saved)
+    assert.deepEqual(params.slice(0, 4), ["core/12", "incomplete", null, null]);
+  assert.ok(saved.slice(1).every((params) => params.length === 4));
+});
+
 test("a private album reader issues only hello and openAlbum and waits for the matching loaded edition", async (t) => {
   const commands = [];
   const cover = { key: "14", status: "Loaded", image: "new-reference" };
