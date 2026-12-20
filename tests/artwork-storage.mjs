@@ -140,7 +140,12 @@ export async function checkArtwork({
     1,
   );
   assert.equal((await status()).job.state, "paused");
+  const queue = await getMeta("artQueue");
+  assert.equal(queue.offset, 0);
+  assert.equal(queue.items.length, 4);
+  assert.ok(queue.items.every((a) => !("album" in a) && !("artist" in a)));
   assert.equal(await recoverArtwork(manual, mocks), 3);
+  assert.deepEqual(await getMeta("artQueue"), queue);
   const { job } = await status();
   assert.equal(job.state, "complete");
   assert.equal(job.done, 4);
@@ -161,6 +166,24 @@ export async function checkArtwork({
       .sort((a, b) => a.id.localeCompare(b.id)),
     rows,
   );
+  // A new manual cover invalidates the paused queue before any further read.
+  const pending = await scan("missing");
+  const resume = { ...manual, manualId: pending.job.id };
+  details.length = 0;
+  await recoverArtwork(
+    { ...resume, shouldYield: () => details.length > 0 },
+    mocks,
+  );
+  assert.deepEqual(details, ["3"]);
+  assert.equal((await status()).job.state, "paused");
+  await pool.query(
+    "UPDATE wrapped_corrections SET version=version+1, changes=$1",
+    [JSON.stringify([{ ...changes[0], target: "covers/3" }, ...changes])],
+  );
+  assert.equal(await recoverArtwork(resume, mocks), 0);
+  assert.deepEqual(details, ["3"]);
+  assert.deepEqual((await getMeta("artQueue")).items, []);
+  assert.equal((await status()).job.state, "complete");
   console.log(
     "Passed missing and full artwork scans, archived image recovery, pause, resume and manual cover safety",
   );

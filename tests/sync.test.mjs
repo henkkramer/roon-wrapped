@@ -151,8 +151,7 @@ test("the history and both recovery panels distinguish playback from the two qui
   await check(false, 0, "waiting");
 });
 test("reading sync status never schedules work, demo is inert and invalid requests never register", async () => {
-  let updates = 0,
-    queries = 0;
+  let queries = 0;
   const db = {
     async query() {
       queries++;
@@ -170,7 +169,7 @@ test("reading sync status never schedules work, demo is inert and invalid reques
       };
     },
   };
-  const handler = handleSync(db, () => updates++);
+  const handler = handleSync(db);
   async function send(method, headers = {}, value = tab, run = handler) {
     const req = Object.assign(
       Readable.from([Buffer.from(JSON.stringify(value))]),
@@ -197,7 +196,6 @@ test("reading sync status never schedules work, demo is inert and invalid reques
   }
   assert.equal((await send("GET")).body.connected, true);
   assert.equal((await send("GET")).statusCode, 200);
-  assert.equal(updates, 1);
   assert.equal(
     (await send("POST", { origin: "https://other.test:123" })).statusCode,
     403,
@@ -209,16 +207,6 @@ test("reading sync status never schedules work, demo is inert and invalid reques
   );
   assert.equal((await send("POST", {}, "a".repeat(13000))).statusCode, 413);
   assert.equal((await send("DELETE")).statusCode, 405);
-  assert.equal(
-    (
-      await send(
-        "POST",
-        {},
-        tab,
-        handleSync(null, () => {}),
-      )
-    ).statusCode,
-    404,
-  );
+  assert.equal((await send("POST", {}, tab, handleSync(null))).statusCode, 404);
   assert.equal(queries, 2);
 });

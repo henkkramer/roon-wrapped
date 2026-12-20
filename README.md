@@ -158,9 +158,11 @@ In **Rhythm Atlas → Deep dives**, select any of the 168 hours of the week. The
 
 **When do you tune in?** Compare hours of the day by time and play count.
 
-In **Listening over time**, select a period to zoom in or a colored bar to focus on one weekday in that period. Use the dates above the wheels to zoom back out. Select an hour in **When you tune in** to see the plays in Listening Console.
+In **Listening over time**, select a period to zoom in or a colored bar to focus on one weekday in that period. Use the dates above the wheels to zoom back out. Select an hour in **When you tune in** to filter Rhythm Atlas in place. Select the × beside the hour or weekday to clear that filter. **View plays** opens the matching tracks in Listening Console.
 
 ![Listening time by month and hour, with 13:00 at the top and 01:00 at the bottom](docs/wheels-demo.png)
+
+![Rhythm Atlas filtered to 19:00, with listening by month and weekday for that hour](docs/hour-filter-demo.png)
 
 **What comes after Indie?** Follow the ribbons between consecutive songs in the same session.
 
@@ -185,6 +187,8 @@ The collector reads Roon’s Browse, Image and Transport services through the [R
 
 When Browse lacks complete, timestamped per-profile events, the collector uses the bundled [Loom history reader](https://github.com/noas-slopware/loom/releases/tag/v1.0.0-beta.5). The build checks its download against an architecture-specific SHA-256 digest. The collector runs isolated reader processes in dry-run mode with the public extension link and automatic approval disabled. The dashboard opens from its local cache. While visible, it can request a history update, check missing metadata for the active view and fetch visible covers. **Refresh** requests a new history check. Playback takes priority. Leave the tab visible to try again after two quiet minutes. **Status overdue** means Wrapped hasn’t heard from its collector recently. The dashboard still shows saved history. The collector also allows one nightly reconciliation by default. Use one collector per Roon Server and [adjust its workload](INSTALL.md#reduce-roon-server-load) if needed.
 
+Visible dashboards receive updates as they happen. Pausing music updates the sync indicator and starts a local countdown. Hidden tabs close their event stream. All listeners share the prepared report until the data or listening date changes.
+
 The browser reads from the dashboard’s own web service and PostgreSQL database. A [full backup](INSTALL.md#back-up-before-upgrading) preserves the archive, Admin changes, pairing state and `.env`. Keep it private. Posters are generated locally in the browser with profile names hidden by default.
 
 Votes, scrapbook memories and five-record challenges are saved in Wrapped’s database. Anyone with dashboard access can contribute as any profile. Use a trusted private network. The demo keeps contributions in memory until its service restarts.
@@ -207,9 +211,9 @@ npm run build
 npm run test:browser
 ```
 
-- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, genre and cover recovery, interruption and rescan safeguards in a temporary database.
+- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, scan recovery, live updates and reconnection in a temporary database. The test uses a simulated Roon Server on loopback. On Linux, run `WRAPPED_IDLE_TEST=1 node tests/album-metadata-storage.mjs` to include a 60-second idle CPU sample and dashboard lease renewal check.
 - With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
 - Run `node tests/round-two.mjs` to exercise the 37 new panels against a running dashboard. This read-only check accepts the same `DASHBOARD_URL`.
-- The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. `GET /api/sync` reads collector status. The live dashboard sends same-origin POST requests to `/api/sync` for visible views and refresh requests. `/api/household` accepts contributions to Wrapped. Neither endpoint can change Roon.
+- The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. `GET /api/sync` reads collector status. `GET /api/events` streams sync and scan status and the current report revision. Compare it with the `X-Wrapped-Revision` response header on reports and insights. The live dashboard sends same-origin POST requests to `/api/sync` for visible views and refresh requests. `/api/household` accepts contributions to Wrapped. Neither endpoint can change Roon.
 
 Roon Wrapped is an independent community project. It is not affiliated with Roon Labs.

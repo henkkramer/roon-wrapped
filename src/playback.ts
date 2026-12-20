@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { elapsed } from "./format";
 
 export type Playback = {
@@ -6,12 +7,29 @@ export type Playback = {
   quietSeconds: number;
 };
 
-// Check transitions promptly while a scan waits. Progress remains a slower
-// read, so checking an active scan does not churn the report cache.
-export function scanInterval(status: Playback, active: boolean) {
-  if (!status.connected) return 2000;
-  if (!active) return 60000;
-  return status.playing || status.quietSeconds > 0 ? 2000 : 5000;
+// The server sends a duration, so even devices with inaccurate clocks can
+// count down locally. Derive time left from a deadline after skipped frames.
+export function useCountdown<T extends Playback>(snapshot?: T): T | undefined {
+  const [tick, setTick] = useState<{ snapshot: T; remaining: number }>();
+  useEffect(() => {
+    if (!snapshot?.quietSeconds) return;
+    const end = performance.now() + snapshot.quietSeconds * 1000;
+    let timer: number;
+    const update = () => {
+      if (document.visibilityState !== "visible") return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((end - performance.now()) / 1000),
+      );
+      setTick({ snapshot, remaining });
+      if (remaining) timer = window.setTimeout(update, 1000);
+    };
+    timer = window.setTimeout(update, 1000);
+    return () => window.clearTimeout(timer);
+  }, [snapshot]);
+  return snapshot && tick?.snapshot === snapshot
+    ? { ...snapshot, quietSeconds: tick.remaining }
+    : snapshot;
 }
 
 export function scanDelay({ connected, playing, quietSeconds }: Playback) {

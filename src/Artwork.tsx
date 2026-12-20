@@ -1,13 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { count, playCount } from "./format";
-import { scanDelay, scanInterval, type Playback } from "./playback";
-import type { AdminRequest } from "./GenreRecovery";
+import { scanDelay } from "./playback";
+import { useScanStatus, type AdminRequest } from "./useScanStatus";
 import "./artwork.css";
 
 export type ArtworkChange = {
@@ -41,85 +35,16 @@ const filters = {
   all: "All played albums",
 };
 const title = (a: Album) => a.album + (a.release ? " · " + a.release : "");
-type Scan = {
-  state: "queued" | "running" | "paused" | "complete" | "error";
-  source: "manual" | "nightly";
-  total: number;
-  done: number;
-  saved: number;
-  missing: number;
-};
-type Status = Playback & {
-  enabled: boolean;
-  reason?: string;
-  nightlyStart: string | null;
-  timeZone: string;
-  job: Scan | null;
-};
 
 function Recovery({ request }: { request: AdminRequest }) {
-  const [status, setStatus] = useState<Status>();
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
+  const { status, error, sending, send } = useScanStatus("artwork", request);
   const dialog = useRef<HTMLDialogElement>(null);
-  const pending = useRef<AbortController | null>(null);
   const job = status?.job;
   const active = !!job && job.state !== "complete" && job.state !== "error";
   const disabled =
     sending ||
     !!error ||
     (active && !(job.state === "paused" && job.source === "nightly"));
-  const load = useCallback(
-    async (mode?: "missing" | "all") => {
-      if (!mode && (document.visibilityState !== "visible" || pending.current))
-        return;
-      if (mode) setSending(true);
-      pending.current?.abort();
-      const ctrl = new AbortController();
-      pending.current = ctrl;
-      try {
-        const data = await request<Status>(
-          mode
-            ? { action: "artScan", mode, confirmAll: mode === "all" }
-            : { action: "artStatus" },
-          AbortSignal.any([ctrl.signal, AbortSignal.timeout(15000)]),
-        );
-        if (ctrl.signal.aborted) return;
-        setStatus(data);
-        setError("");
-      } catch {
-        if (!ctrl.signal.aborted)
-          setError(
-            mode
-              ? "Couldn’t confirm the request. Check the scan status before trying again."
-              : "Couldn’t check the artwork scan.",
-          );
-      } finally {
-        if (pending.current === ctrl) {
-          pending.current = null;
-          setSending(false);
-        }
-      }
-    },
-    [request],
-  );
-  useEffect(() => {
-    const refresh = () => void load();
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [load]);
-  const interval = status?.enabled && scanInterval(status, active);
-  useEffect(() => {
-    if (!interval) return;
-    const id = window.setInterval(() => void load(), interval);
-    return () => window.clearInterval(id);
-  }, [load, interval]);
-
   return (
     <section className="wa-recovery" aria-label="Cover recovery">
       <div className="wa-recovery-head">
@@ -147,7 +72,7 @@ function Recovery({ request }: { request: AdminRequest }) {
               type="button"
               className="wa-primary"
               disabled={disabled}
-              onClick={() => void load("missing")}
+              onClick={() => void send("missing")}
             >
               Retry missing covers
             </button>
@@ -165,7 +90,7 @@ function Recovery({ request }: { request: AdminRequest }) {
       {error && (
         <div className="wa-row">
           <span role="alert">{error}</span>
-          <button type="button" className="wa-btn" onClick={() => void load()}>
+          <button type="button" className="wa-btn" onClick={() => void send()}>
             Check status
           </button>
         </div>
@@ -237,7 +162,7 @@ function Recovery({ request }: { request: AdminRequest }) {
             disabled={disabled}
             onClick={() => {
               dialog.current?.close();
-              void load("all");
+              void send("all");
             }}
           >
             Confirm cover rescan

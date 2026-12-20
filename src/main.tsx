@@ -81,11 +81,12 @@ function Sleeve({
 }
 function App() {
   const targetChart = useRef<string | null>(null);
-  const reload = useRef<() => void>(() => {});
+  const reload = useRef<(revision: string) => void>(() => {});
   const [showTrend, setShowTrend] = useState(false);
   const [params, setParams] = useState<Filters>(read),
     [report, setReport] = useState<{
       data: Summary | Analysis;
+      revision: string | null;
       filters: Filters;
     }>(),
     [error, setError] = useState(""),
@@ -217,13 +218,19 @@ function App() {
     let pending = false;
     let loaded = false;
     let keepGame = false;
+    let loadedRevision: string | null = null;
+    let queuedRevision: string | undefined;
     const filters = { ...params, year, tab };
     const query = new URLSearchParams(filters);
     if (!view) query.set("format", "dashboard");
     setLoading(true);
     setError("");
-    async function load() {
-      if (pending || keepGame) return;
+    async function load(revision?: string) {
+      if (keepGame || revision === loadedRevision) return;
+      if (pending) {
+        queuedRevision = revision;
+        return;
+      }
       pending = true;
       try {
         const res = await fetch(
@@ -249,7 +256,8 @@ function App() {
               "rounds" in json.result &&
               json.result.rounds.length > 0) ||
               (json.plugin === "stories" && json.result.quiz.length > 0));
-          setReport({ data: json, filters });
+          loadedRevision = res.headers.get("X-Wrapped-Revision");
+          setReport({ data: json, filters, revision: loadedRevision });
           setError("");
         }
       } catch (e) {
@@ -258,6 +266,13 @@ function App() {
       } finally {
         pending = false;
         if (current) setLoading(false);
+        // Keep only the newest change during a slow load. The response may
+        // already contain that revision, in which case load() skips the fetch.
+        if (current && queuedRevision !== undefined) {
+          const next = queuedRevision;
+          queuedRevision = undefined;
+          if (document.visibilityState === "visible") void load(next);
+        }
       }
     }
     reload.current = load;
@@ -462,7 +477,12 @@ function App() {
             </a>
           </nav>
           {report?.data.mode === "live" ? (
-            <SyncStatus filters={report.filters} rank={rank} reload={reload} />
+            <SyncStatus
+              filters={report.filters}
+              rank={rank}
+              reload={reload}
+              revision={report.revision}
+            />
           ) : (
             <span className="source">
               <i />
@@ -926,7 +946,6 @@ function App() {
                     weekly={data.weekly}
                     filters={report.filters}
                     change={change}
-                    detail={detail}
                     loading={loading}
                   />
                 )}

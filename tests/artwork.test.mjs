@@ -204,6 +204,36 @@ test("cover lookup paces requests, resolves stale IDs, and ignores other album a
   assert.equal(records.length, 1);
 });
 
+test("cover request failures slow down, recover after a success and respect playback during backoff", async () => {
+  const waits = [],
+    attempts = [];
+  const albums = Array.from({ length: 5 }, (_, i) => ({
+    references: ["img" + i],
+  }));
+  let playing = false;
+  const options = {
+    mode: "missing",
+    cached: new Set(),
+    shouldYield: () => playing,
+    record: async () => {},
+    pause: async (ms) => waits.push(ms),
+    download: async (key) => {
+      attempts.push(key);
+      return key === "img3" ? "saved" : "failed";
+    },
+  };
+  await scanCovers(albums, options);
+  assert.deepEqual(waits, [1200, 1200, 6000, 1200]);
+  attempts.length = 0;
+  await scanCovers(albums, {
+    ...options,
+    pause: async (ms) => {
+      if (ms === 6000) playing = true;
+    },
+  });
+  assert.deepEqual(attempts, ["img0", "img1", "img2"]);
+});
+
 test("only valid local cover keys may be requested, and SDK failures are classified", async () => {
   for (const key of [
     "..",

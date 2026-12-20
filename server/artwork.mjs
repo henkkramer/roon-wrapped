@@ -280,16 +280,8 @@ export async function artworkRequest(db, data, input) {
         ).rows.map((r) => [r.key, r.body]),
       )
     : {};
-  const schedule = meta.syncState?.artSchedule;
-  const reason = !db
-    ? "The demo uses sample covers. Scanning needs a Roon Server."
-    : !schedule
-      ? "Waiting for the collector’s artwork schedule."
-      : !schedule.enabled
-        ? "Artwork scans are off. Check the collector’s metadata settings."
-        : null;
-  let job = meta.artJob;
   if (input.action === "artScan") {
+    const { reason } = artworkStatus(meta, !!db);
     if (reason) throw new SubmissionError(409, reason);
     if (
       !["missing", "all"].includes(input.mode) ||
@@ -299,10 +291,24 @@ export async function artworkRequest(db, data, input) {
         400,
         "Choose a scan and confirm a full cover rescan.",
       );
-    job = await queueArtwork(db, input.mode);
+    const job = await queueArtwork(db, input.mode);
     if (!job)
       throw new SubmissionError(409, "An artwork scan is already in progress.");
+    meta.artJob = job;
   }
+  return artworkStatus(meta, !!db);
+}
+
+export function artworkStatus(meta, live) {
+  const schedule = meta.syncState?.artSchedule;
+  const reason = !live
+    ? "The demo uses sample covers. Scanning needs a Roon Server."
+    : !schedule
+      ? "Waiting for the collector’s artwork schedule."
+      : !schedule.enabled
+        ? "Artwork scans are off. Check the collector’s metadata settings."
+        : null;
+  const job = meta.artJob;
   const { connected, playing, quietSeconds } = syncStatus(meta.syncState);
   return {
     enabled: !reason,

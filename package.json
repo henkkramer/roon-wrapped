@@ -29,7 +29,8 @@
     "playwright-core": "^1.66.0",
     "prettier": "^3.10.2",
     "typescript": "^5.8.0",
-    "vite": "^7.0.0"
+    "vite": "^7.0.0",
+    "ws": "^8.23.2"
   },
   "description": "A self-hosted, read-only listening dashboard for Roon",
   "engines": {

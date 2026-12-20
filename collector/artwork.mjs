@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pool, getMeta, dataset } from "../server/db.mjs";
 import { activeArtwork, queueArtwork, validCover } from "../server/artwork.mjs";
 import { fetchCover, saveCover, openReader } from "./enrich.mjs";
+import { scanQueue } from "./scan-queue.mjs";
 
 const day = 86400000;
 export function artworkCandidates(data, job, { core, now = Date.now() }) {
@@ -82,10 +83,11 @@ export async function scanCovers(
   albums,
   { core, mode, shouldYield, record, download, cached, open, pause = delay },
 ) {
-  let requests = 0;
+  let requests = 0,
+    failures = 0;
   const pace = async () => {
     if (shouldYield()) return false;
-    if (requests++) await pause(1200);
+    if (requests++) await pause(failures >= 3 ? 6000 : 1200);
     return !shouldYield();
   };
   const seen = new Map();
@@ -94,6 +96,7 @@ export async function scanCovers(
     if (seen.has(key)) return seen.get(key);
     if (!(await pace())) return;
     const status = await download(key, sdk);
+    failures = status === "failed" ? failures + 1 : 0;
     seen.set(key, status);
     return status;
   }
@@ -143,6 +146,7 @@ export async function scanCovers(
         if (shouldYield()) return;
         const loaded =
           album?.key === key && album.status === "Loaded" && !album._incomplete;
+        failures = loaded ? 0 : failures + 1;
         if (!loaded && status === "missing") status = "failed";
         const fresh = loaded ? album.image : null;
         if (
@@ -169,8 +173,20 @@ export async function recoverArtwork(
   if (!job) return 0;
   const before = job.done;
   try {
-    const data = await dataset();
-    const albums = artworkCandidates(data, job, { core });
+    let cached;
+    const albums = await scanQueue("artQueue", job, core, async () => {
+      const data = await dataset();
+      cached = data.artKeys;
+      return artworkCandidates(data, job, { core }).map(
+        ({ id, references, loom, sdk }) => ({ id, references, loom, sdk }),
+      );
+    });
+    // Image bytes may have committed just before an interrupted attempt.
+    // On resume only read the cache keys, never image bytes or play history.
+    if (!cached && albums.length)
+      cached = new Set(
+        (await pool.query("SELECT key FROM art")).rows.map((r) => r.key),
+      );
     job.state = "running";
     job.total = job.done + albums.length;
     await save(job);
@@ -180,7 +196,7 @@ export async function recoverArtwork(
       core,
       mode: job.mode,
       shouldYield,
-      cached: data.artKeys,
+      cached,
       open,
       pause,
       download: async (key, sdk) => {

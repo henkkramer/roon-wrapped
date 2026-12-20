@@ -1,3 +1,4 @@
+import { notificationSchema } from "./notifications.mjs";
 import pg from "pg";
 import { adminSchema, readCorrections } from "./admin.mjs";
 import { projectLibrary } from "./corrections.mjs";
@@ -6,6 +7,9 @@ import { knownGenre } from "./genre-review.mjs";
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   connectionTimeoutMillis: 5000,
+  // Reuse a connection across the 20s liveness writes instead of opening
+  // a fresh PostgreSQL session for every quiet checkpoint.
+  idleTimeoutMillis: 45000,
 });
 export async function schema() {
   const c = await pool.connect();
@@ -45,6 +49,7 @@ export async function schema() {
  ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS details jsonb;
  CREATE TABLE IF NOT EXISTS art(key text PRIMARY KEY, bytes bytea NOT NULL, mime text NOT NULL);
  ${artworkSchema}
+ ${notificationSchema}
  `);
     await c.query("COMMIT");
   } catch (e) {

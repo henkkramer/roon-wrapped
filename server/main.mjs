@@ -10,20 +10,19 @@ import { insights, InvalidSelection, validateDates } from "./insights.mjs";
 import { dataset, pool, schema } from "./db.mjs";
 import { configureHtml } from "./timezone.mjs";
 import { householdStore, handleHousehold } from "./household.mjs";
+import { liveUpdates } from "./events.mjs";
 import { handleSync } from "./sync.mjs";
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
 const demo = process.env.DATA_MODE === "demo";
-if (!demo) await schema();
-let cached,
-  until = 0,
-  pending;
-let generation = 0;
-function invalidate() {
-  generation++;
-  until = 0;
-  pending = undefined;
+if (!demo) {
+  pool.on("error", (e) =>
+    console.error("Idle database connection:", e.message),
+  );
+  await schema();
 }
-const sync = handleSync(demo ? null : pool, invalidate);
+const events = liveUpdates(demo ? null : pool, loadReport);
+const { get: report, invalidate, revision } = events.reports;
+const sync = handleSync(demo ? null : pool);
 const admin = createAdmin({ pool, report, invalidate, demo });
 async function loadReport() {
   if (!demo) return prepare(await dataset());
@@ -33,21 +32,6 @@ async function loadReport() {
     ...projectLibrary(data, corrections.changes),
     correctionVersion: corrections.version,
   });
-}
-async function report() {
-  if (cached && Date.now() < until) return cached;
-  const started = generation;
-  pending ??= loadReport()
-    .then((data) => {
-      if (started !== generation) return report();
-      cached = data;
-      until = Date.now() + 15000;
-      return cached;
-    })
-    .finally(() => {
-      if (started === generation) pending = undefined;
-    });
-  return pending;
 }
 const store = householdStore(demo ? null : pool);
 if (demo) {
@@ -94,11 +78,13 @@ http
         res.writeHead(405, { Allow: "GET" });
         return res.end();
       }
+      if (url.pathname === "/api/events") return events.open(req, res, url);
       if (url.pathname === "/api/report" || url.pathname === "/api/insights") {
         const run = url.pathname === "/api/report" ? query : insights;
         const params = Object.fromEntries(url.searchParams);
         if (run === query) validateDates(params);
         const value = run(await report(), params);
+        res.setHeader("X-Wrapped-Revision", revision());
         res.writeHead(200, {
           "content-type": "application/json",
           "cache-control": "no-store",

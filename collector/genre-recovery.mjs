@@ -2,6 +2,7 @@ import { dataset, getMeta, pool } from "../server/db.mjs";
 import { activeScan, queueScan } from "../server/genre-scan.mjs";
 import { genreReason, knownGenre } from "../server/genre-review.mjs";
 import { readGenres } from "./genre-worker.mjs";
+import { scanQueue } from "./scan-queue.mjs";
 
 const day = 86400000;
 
@@ -141,11 +142,13 @@ export async function recoverGenres(
   try {
     if (!core || provider !== "Loom")
       throw Error("Genre scan needs a paired Loom history");
-    const keys = genreCandidates(await dataset({ forGenreScan: true }), job, {
-      core,
-      artwork,
-      hints: await getMeta("genreHints"),
-    });
+    const keys = await scanQueue("genreQueue", job, core, async () =>
+      genreCandidates(await dataset({ forGenreScan: true }), job, {
+        core,
+        artwork,
+        hints: await getMeta("genreHints"),
+      }),
+    );
     job.startedAt ??= Date.now();
     job.total = job.done + keys.length;
     job.state = "running";

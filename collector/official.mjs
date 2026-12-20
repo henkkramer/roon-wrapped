@@ -60,7 +60,7 @@ export async function inspectBrowse(service, check = () => {}) {
 }
 // The SDK reports an error without its close callback if the TCP connection
 // fails before opening. Always release discovery's slot or schedule one retry.
-export function readOnlyConnection(connect, opts, status) {
+export function readOnlyConnection(connect, opts, status, subscribed) {
   let closed = false,
     deadline;
   const finish = () => {
@@ -106,8 +106,10 @@ export function readOnlyConnection(connect, opts, status) {
       const receive = args.pop();
       args.push((message, body) => {
         if (closed) return;
-        if (message?.name === "Subscribed") clearTimeout(deadline);
-        else if (message?.name !== "Changed") queueMicrotask(abort);
+        if (message?.name === "Subscribed") {
+          clearTimeout(deadline);
+          subscribed?.();
+        } else if (message?.name !== "Changed") queueMicrotask(abort);
         receive(message, body);
       });
     }
@@ -150,7 +152,12 @@ export function official({ stateDir, status, connected, disconnected }) {
   });
   // Wrap each connection before the socket opens, including discovery and reconnects.
   const connect = sdk.ws_connect.bind(sdk);
-  sdk.ws_connect = (opts) => readOnlyConnection(connect, opts, status);
+  // TCP success alone does not mean the zone subscription recovered.
+  let retryMs = 5000;
+  sdk.ws_connect = (opts) =>
+    readOnlyConnection(connect, opts, status, () => {
+      retryMs = 5000;
+    });
   if (process.env.ROON_HOST) {
     const dial = () =>
       sdk.ws_connect({
@@ -158,7 +165,8 @@ export function official({ stateDir, status, connected, disconnected }) {
         port: Number(process.env.ROON_PORT || 9330),
         onclose: () => {
           lost();
-          setTimeout(dial, 10000);
+          setTimeout(dial, retryMs);
+          retryMs = Math.min(60000, retryMs * 2);
         },
       });
     dial();

@@ -106,25 +106,37 @@ test("a server restart followed by refused connections recovers the saved pairin
   sockets[0].pair("playing");
   sockets[0].onclose();
   await Promise.resolve();
-  tick(10000);
-  for (const index of [1, 2]) {
+  tick(5000);
+  for (const [index, delay] of [
+    [1, 10000],
+    [2, 20000],
+    [3, 40000],
+    [4, 60000],
+    [5, 60000],
+  ]) {
     assert.equal(sockets.length, index + 1);
     // The SDK omits its own onclose callback if the socket never opened.
     sockets[index].onerror(new Error("ECONNREFUSED"));
     sockets[index].onclose();
     await Promise.resolve();
-    tick(9999);
+    tick(delay - 1);
     assert.equal(sockets.length, index + 1);
     tick(1);
   }
-  assert.equal(sockets.length, 4);
-  sockets[3].register();
-  assert.equal(sockets[3].requests[1].body.token, "fixture");
-  sockets[3].pair("paused");
+  assert.equal(sockets.length, 7);
+  sockets[6].register();
+  assert.equal(sockets[6].requests[1].body.token, "fixture");
+  sockets[6].pair("paused");
   assert.deepEqual(states, ["playing", "offline", "paused"]);
   tick(30000);
-  assert.equal(sockets.length, 4);
-  assert.equal(sockets[3].closed, false);
+  assert.equal(sockets.length, 7);
+  assert.equal(sockets[6].closed, false);
+  sockets[6].onclose();
+  await Promise.resolve();
+  tick(4999);
+  assert.equal(sockets.length, 7);
+  tick(1);
+  assert.equal(sockets.length, 8);
 });
 
 for (const stage of ["stalled", "ended"])
