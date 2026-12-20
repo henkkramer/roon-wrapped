@@ -166,8 +166,11 @@ export async function testAdmin(browser, local, year) {
       .locator(".wa-pages span")
       .filter({ hasText: /^2 \/ / })
       .waitFor();
-    await rows.nth(1).check();
+    // Cross-page ranges fetch the preceding page before checking either
+    // endpoint. Wait for the selection to finish before asserting its state.
+    await rows.nth(1).click();
     await page.getByText("3 plays selected", { exact: true }).waitFor();
+    assert.ok(await rows.nth(1).isChecked());
     await page
       .getByRole("combobox", { name: "Move to", exact: true })
       .selectOption("Sam");
@@ -258,7 +261,7 @@ async function testSuggestions(page, url, grouped, button, dialog, fits) {
   await button("Review 3 suggestions →").tap();
   assert.equal(
     await page
-      .getByRole("combobox", { name: "Album group", exact: true })
+      .getByRole("combobox", { name: "Album", exact: true })
       .inputValue(),
     grouped.groups[0].target,
   );

@@ -50,6 +50,7 @@ function editionsOf(c) {
       return [];
     case "track":
       return [sourceAlbum(c.source), c.target];
+    case "assignments":
     case "matches":
       return c.decisions.flatMap((d) => [sourceAlbum(d.source), d.target]);
     case "regroup":
@@ -84,6 +85,7 @@ export function changeLog(data, history) {
     for (const decision of c.decisions ?? []) {
       add(decision);
       terms.add(decision.track);
+      terms.add(decision.label);
       terms.add(decision.sourceTrack);
     }
     for (const key of new Set(editionsOf(c)))
@@ -132,7 +134,7 @@ function relatedEdits(item, changes, affected) {
     if (c.kind === "profile") return c.ids.some((id) => affected.has(id));
     if (item.kind === "profile") return false;
     if (sources.size && c.kind === "track") return sources.has(c.source);
-    if (sources.size && c.kind === "matches")
+    if (sources.size && (c.kind === "matches" || c.kind === "assignments"))
       return c.decisions.some((d) => sources.has(d.source));
     return editionsOf(c).some((id) => id && keys.has(id));
   });
@@ -183,6 +185,7 @@ export function impactPreview(data, history, item, operation) {
       !!old.reviewed !== !!row.reviewed ||
       !!old.grouped !== !!row.grouped ||
       !!old.unmatchedEdition !== !!row.unmatchedEdition ||
+      needsMatch(old) !== needsMatch(row) ||
       !!old.approvedMatch !== !!row.approvedMatch ||
       !!old.autoMatched !== !!row.autoMatched
     )
@@ -199,7 +202,9 @@ export function impactPreview(data, history, item, operation) {
   const related = relatedEdits(item, active, affected);
   impact.related = related.map((c) => c.label);
   if (groupEdit(item)) {
-    const edits = related.filter((c) => c.kind === "track" && !c.keep).length;
+    const edits = related.filter(
+      (c) => (c.kind === "track" && !c.keep) || c.kind === "assignments",
+    ).length;
     if (edits)
       impact.warnings.push(
         edits +
@@ -209,7 +214,7 @@ export function impactPreview(data, history, item, operation) {
       );
     if (related.some((c) => c.kind === "matches"))
       impact.warnings.push(
-        "Approved or declined matches apply only while their original editions share the same main edition.",
+        "Approved and declined song matches apply only while the same album link or main edition is in use.",
       );
   }
   if (operation && !affected.size)

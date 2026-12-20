@@ -1,0 +1,40 @@
+.wa .wa-album-caption,
+.wa .wa-album-search button.wa-choice {
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+}
+
+.wa .wa-album-matches .wa-album-caption .wa-item {
+  padding: 0;
+  border: none;
+}
+
+.wa .wa-album-matches .wa-album-caption small {
+  color: var(--quiet);
+}
+
+.wa .wa-album-matches .wa-suggestion > .wa-item {
+  gap: 9px;
+}
+
+.wa-album-search {
+  grid-column: 1 / -1;
+}
+
+.wa-album-search .wa-destinations {
+  margin-top: 12px;
+}
+
+.wa-album-matches :is(button, input, select, summary) {
+  scroll-margin-bottom: 150px;
+}
+
+@media (min-width: 821px) {
+  .wa-album-matches .wa-suggestion > .wa-inline button:first-child {
+    min-width: 134px;
+  }
+}

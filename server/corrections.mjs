@@ -79,9 +79,7 @@ function correctSongs(rows, changes) {
 }
 
 function combine(mapped, changes, editions, info, aliases) {
-  const grouped = aliases.size
-    ? linkGroupedSongs(mapped, aliases, editions, changes)
-    : mapped;
+  const grouped = linkGroupedSongs(mapped, aliases, editions, changes);
   return withGenres(grouped, changes, info);
 }
 

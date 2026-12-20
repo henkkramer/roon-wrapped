@@ -70,9 +70,24 @@ Group the editions under **Admin → Album editions**. Wrapped combines clear so
 
 </details>
 
+### Did a moved album leave a dozen songs to fix?
+
+Open **Admin → Review songs → Match albums**. Wrapped groups the songs that lost their album link and suggests an edition using the artist, album name and shared song titles. Pick the whole album or just a few songs. You can search for another edition and preview several choices together.
+
+![Three fictional albums with suggested editions and one selection ready to preview](docs/album-links-demo.png)
+
+Save the album links now and open **Match songs** whenever you're ready. The original titles stay in place until you approve a track. A song without a close match stays visible with an explanation.
+
+<details>
+<summary>See what happens after linking an album</summary>
+
+![Songs from Glass Houses awaiting track confirmation on the remastered edition](docs/linked-songs-demo.png)
+
+</details>
+
 ### Which songs need a second look?
 
-**Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Select a song to search for albums by its title. You can edit the search or select the same song again to start over. Choose an album and optionally a track, then preview the correction before saving. If the credits are already right, choose **Keep as is**.
+**Admin → Review songs → Check credits** shows missing credits, unmatched album editions and tracklist mismatches. Selecting a song searches by title and shows a suggested album when available. Choose **Search by album title** to look up other editions. You can select a track immediately or save **Album only** and review the track later. If the credits are already right, choose **Keep as is**.
 
 **Admin → Missing genres** explains each gap. Wrapped checks unknown genres after the nightly 03:00 history sync, even with the dashboard closed. You can [track progress, retry missing genres or confirm a full rescan](INSTALL.md#recover-missing-genres) after editing tags in Roon. Scans pause during playback.
 

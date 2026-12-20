@@ -42,12 +42,15 @@ type Suggestion = {
   artist: string;
   track: string;
   count: number;
+  assigned?: boolean;
+  noMatchReason?: string;
   candidates: Candidate[];
 };
 const kinds = {
   albums: "Group editions",
   regroup: "Edit group",
   track: "Song credits",
+  assignments: "Album links",
   matches: "Song matches",
   genre: "Genre",
   artwork: "Artwork",
@@ -65,7 +68,19 @@ type ChangeEntry = {
   blocked?: string;
 };
 
+export type Edition = {
+  id: string;
+  album: string;
+  artist: string;
+  count: number;
+  image?: string | null;
+  first: string;
+  last: string;
+  tracks: number;
+  release?: number | null;
+};
 export type AdminTools = {
+  albums: Edition[];
   groups: Group[];
   suggestions: Suggestion[];
   changes: ChangeEntry[];
@@ -401,6 +416,9 @@ export function MatchSongs({
   const [page, go] = useState(1);
   const [choices, setChoices] = useState(new Map<string, string>());
   const [decisions, setDecisions] = useState(new Map<string, string | null>());
+  const albumIds = new Set(overview.suggestions.map((s) => s.target));
+  if (group) albumIds.add(group);
+  const albums = overview.albums.filter((a) => albumIds.has(a.id));
   const matches = overview.suggestions.filter(
     (s) =>
       (!group || s.target === group) &&
@@ -418,7 +436,7 @@ export function MatchSongs({
       ? s.candidates[0]
       : s.candidates.find((c) => c.trackId === choices.get(s.source));
   const selected = overview.suggestions.filter((s) => decisions.has(s.source));
-  const ties = shown.filter((s) => !choice(s));
+  const ties = shown.filter((s) => s.candidates.length > 1 && !choice(s));
   const addPage = (approve: boolean) => {
     const next = new Map(decisions);
     for (const s of shown) {
@@ -478,9 +496,9 @@ export function MatchSongs({
     <section className="wa-sheet">
       <h2>Match songs</h2>
       <p>
-        Wrapped combines clear matches in grouped albums, including remasters
-        and Dolby mixes. Live performances stay separate from studio recordings.
-        These songs need your help.
+        Songs you linked to an album wait here for your approval. Match a track
+        or keep the song separate on that album. Wrapped also shows uncertain
+        matches from grouped editions. Live and studio recordings stay separate.
       </p>
       <div className="wa-match-filters">
         <label className="wa-label">
@@ -496,7 +514,7 @@ export function MatchSongs({
           />
         </label>
         <label className="wa-label">
-          Album group
+          Album
           <select
             value={group}
             onChange={(e) => {
@@ -504,10 +522,10 @@ export function MatchSongs({
               go(1);
             }}
           >
-            <option value="">All groups</option>
-            {overview.groups.map((g) => (
-              <option key={g.target} value={g.target}>
-                {g.album} · {g.artist}
+            <option value="">All albums</option>
+            {albums.map((a) => (
+              <option key={a.id} value={a.id}>
+                {title(a)} · {a.artist}
               </option>
             ))}
           </select>
@@ -522,7 +540,7 @@ export function MatchSongs({
       ) : (
         <>
           <div className="wa-row">
-            <b role="status">{count(matches.length, "suggestion")}</b>
+            <b role="status">{count(matches.length, "song")} to review</b>
             <div className="wa-inline">
               <button
                 className="wa-btn"
@@ -542,6 +560,13 @@ export function MatchSongs({
               </button>
             </div>
           </div>
+          {shown.some((s) => !s.candidates.length) && (
+            <p>
+              Match remaining on page skips songs without a suggestion. To
+              choose another track, open Check credits and select Already
+              reviewed.
+            </p>
+          )}
           {ties.length > 0 && (
             <p>
               Some songs have more than one possible match. Pick a track for
@@ -568,7 +593,9 @@ export function MatchSongs({
                   <small>{playCount(s.count)}</small>
                 </span>
                 <div className="wa-item">
-                  {s.candidates.length === 1 ? (
+                  {!s.candidates.length ? (
+                    <b>No suggested track</b>
+                  ) : s.candidates.length === 1 ? (
                     <b>{candidateLabel(s.candidates[0])}</b>
                   ) : (
                     <label className="wa-label">
@@ -593,9 +620,13 @@ export function MatchSongs({
                       </select>
                     </label>
                   )}
-                  <span>Main edition · {s.album}</span>
+                  <span>
+                    {s.assigned ? "Linked album" : "Main edition"} · {s.album}
+                  </span>
                   <small>
-                    {candidate?.reason ?? "Several tracks have similar titles."}
+                    {s.noMatchReason ??
+                      candidate?.reason ??
+                      "Several tracks have similar titles."}
                   </small>
                 </div>
                 <div className="wa-inline">

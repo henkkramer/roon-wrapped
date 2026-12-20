@@ -1,3 +1,4 @@
+import { pendingAssigned } from "./track-links.mjs";
 import { albumKey } from "./core.mjs";
 import { SubmissionError } from "./submission.mjs";
 
@@ -103,6 +104,7 @@ export function groupSummary(data, context) {
 }
 
 export const needsMatch = (r) =>
+  pendingAssigned(r) ||
   !!(
     r.grouped &&
     r.unmatchedEdition &&

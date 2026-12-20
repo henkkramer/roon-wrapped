@@ -316,3 +316,69 @@ test("hidden edition refresh invalidates previews, main plays count in impact an
   for (const c of (await overview()).changes.filter((c) => c.active))
     await send(toggle(c.id));
 });
+
+test("album batches preview the queue and preserve independent song decisions and covers", async (t) => {
+  const { base, report, overview, send, admin } = fixture();
+  t.after(async () => {
+    for (const c of (await overview()).changes.filter((c) => c.active))
+      await send(toggle(c.id));
+  });
+  const raw = structuredClone(base.rows);
+  await send({
+    kind: "artwork",
+    target: "CD",
+    source: "Other",
+    image: "art-Other",
+  });
+  const before = await overview();
+  const cover = before.changes[0].id;
+  const list = {
+    action: "albumMatches",
+    version: before.version,
+    revision: before.revision,
+  };
+  const page = await submit(admin, list);
+  assert.equal(page.total, before.albumMatches);
+  assert.equal(page.total, 1);
+  assert.doesNotMatch(JSON.stringify(page), /private-scope|user-Alex/);
+  const [album] = page.groups;
+  assert.equal(album.songs.length, 3);
+  assert.equal(album.candidates[0].id, "CD");
+  const change = {
+    kind: "assignments",
+    decisions: album.songs.map((s) => ({ source: s.id, target: "CD" })),
+  };
+  const preview = await send(change, "preview");
+  assert.equal(preview.count, 3);
+  assert.equal(preview.impact.albums, 3);
+  assert.equal(preview.impact.unmatched, 3);
+  assert.equal(preview.impact.tracks, 0);
+  assert.deepEqual(await overview(), before);
+  await send(change);
+  await submit(admin, list, 409);
+  await send(change, "apply", 400);
+  const linked = await overview();
+  const batch = linked.changes[0];
+  assert.match(batch.keywords, /Open Water/);
+  assert.equal(linked.albumMatches, 0);
+  assert.equal(linked.suggestions.length, 3);
+  assert.equal((await report()).rows[0].image, "art-Other");
+  await send(toggle(cover));
+  assert.equal((await report()).rows[0].image, "art-CD");
+  const decisions = linked.suggestions.map((s, i) => ({
+    source: s.source,
+    trackId: i ? s.candidates[0].trackId : null,
+  }));
+  await send({ kind: "matches", decisions });
+  assert.equal((await overview()).suggestions.length, 0);
+  const approved = (await report()).rows;
+  assert.equal(approved.filter((r) => r.approvedMatch).length, 2);
+  assert.equal(approved.length, raw.length);
+  assert.equal((await send(toggle(batch.id), "preview")).count, 3);
+  await send(toggle(batch.id));
+  assert.equal((await overview()).albumMatches, 1);
+  assert.equal((await overview()).suggestions.length, 0);
+  await send(toggle(batch.id, true));
+  assert.deepEqual((await report()).rows, approved);
+  assert.deepEqual(base.rows, raw);
+});

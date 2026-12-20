@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { projectLibrary } from "../server/corrections.mjs";
+import { songKey } from "../server/track-review.mjs";
+import { matchSuggestions, matchChange } from "../server/track-links.mjs";
 import { relinkArchived } from "../server/edition-links.mjs";
 import { prepare, ranking } from "../server/core.mjs";
 import { insights } from "../server/insights.mjs";
@@ -169,4 +172,30 @@ test("a missing or conflicting check on either tracklist rules out a link", () =
       );
     }
   }
+});
+
+test("an album-only correction keeps the original song pending when a later scan can relink the edition", () => {
+  const song = play(1);
+  const base = { rows: [song], owned, editions: [original, current] };
+  const rule = {
+    id: "earlier",
+    kind: "track",
+    source: songKey(song),
+    artist: song.artist,
+    album: song.album,
+    target: current.key,
+  };
+  const retry = projectLibrary(base, [rule]);
+  assert.equal(retry.rows[0].trackId, song.trackId);
+  assert.ok(!retry.rows[0].relinked);
+  const [suggestion] = matchSuggestions(retry);
+  assert.equal(suggestion.candidates[0].trackId, current.tracks[1].trackId);
+  const approval = matchChange(retry, {
+    decisions: [{ source: rule.source, trackId: current.tracks[1].trackId }],
+  });
+  const result = projectLibrary(base, [approval, rule]);
+  assert.equal(result.rows[0].trackId, current.tracks[1].trackId);
+  assert.equal(result.rows[0].recordingId, song.trackId);
+  assert.equal(matchSuggestions(result).length, 0);
+  assert.ok(projectLibrary(base, []).rows[0].relinked);
 });
