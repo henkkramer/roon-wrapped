@@ -80,6 +80,7 @@ test("the verifier rejects partial, ambiguous and mismatched editions", () => {
 
 test("a private album reader issues only hello and openAlbum and waits for the matching loaded edition", async (t) => {
   const commands = [];
+  const cover = { key: "14", status: "Loaded", image: "new-reference" };
   t.mock.method(
     net,
     "createConnection",
@@ -114,7 +115,10 @@ test("a private album reader issues only hello and openAlbum and waits for the m
                 album: { key: "12", status: "InProgress", genres: [] },
               },
             });
-            send({ event: "props", changes: { album } });
+            send({
+              event: "props",
+              changes: { album: request.args.key === "14" ? cover : album },
+            });
           }
           done();
         },
@@ -126,6 +130,10 @@ test("a private album reader issues only hello and openAlbum and waits for the m
     // Both paths must ignore the placeholder empty genre list.
     assert.deepEqual(await reader.albumDetails("12", false), album);
     assert.deepEqual(await reader.albumDetails("12", true), album);
+    assert.deepEqual(
+      await reader.albumDetails("14", false, { artworkOnly: true }),
+      cover,
+    );
   });
   assert.deepEqual(commands, [
     {
@@ -137,6 +145,7 @@ test("a private album reader issues only hello and openAlbum and waits for the m
     },
     { cmd: "call", method: "openAlbum", args: { key: "12" } },
     { cmd: "call", method: "openAlbum", args: { key: "12" } },
+    { cmd: "call", method: "openAlbum", args: { key: "14" } },
   ]);
 });
 

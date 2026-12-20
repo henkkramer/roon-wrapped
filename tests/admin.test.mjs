@@ -196,9 +196,12 @@ test("previews, assignment, grouping future plays and undo keep source events in
   const state = await overview();
   assert.equal(state.changes.length, 3);
   assert.deepEqual(Object.keys(state.changes[0]).sort(), [
+    "active",
     "at",
     "count",
     "id",
+    "keywords",
+    "kind",
     "label",
   ]);
   assert.deepEqual(state.profiles, ["Alex", "Sam"]);
@@ -227,7 +230,8 @@ test("previews, assignment, grouping future plays and undo keep source events in
   assert.equal((await report()).rows[0].albumId, "A");
   const final = await overview();
   assert.equal(final.version, begin.version + 8);
-  assert.deepEqual(final.changes, []);
+  assert.equal(final.changes.length, 4);
+  assert.ok(final.changes.every((c) => !c.active));
   await request({ action: "undo", ...current(final) }, 400);
 });
 

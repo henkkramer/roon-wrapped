@@ -1,4 +1,5 @@
-import { createAdmin, readCorrections, applyCorrections } from "./admin.mjs";
+import { createAdmin, readCorrections } from "./admin.mjs";
+import { projectLibrary } from "./corrections.mjs";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -29,8 +30,7 @@ async function loadReport() {
   const data = demoData(),
     corrections = await readCorrections(null);
   return prepare({
-    ...data,
-    rows: applyCorrections(data.rows, corrections, data.tracklists),
+    ...projectLibrary(data, corrections.changes),
     correctionVersion: corrections.version,
   });
 }

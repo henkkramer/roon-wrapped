@@ -11,6 +11,8 @@ const formatter = new Intl.DateTimeFormat("sv-SE", {
   hourCycle: "h23",
 });
 export const dayMs = 86400000;
+// Carries the ungrouped snapshot through prepare() without serialising it.
+export const basis = Symbol("original editions");
 export function calendar(at) {
   const [day, h] = formatter.format(new Date(at)).split(" ");
   return { ...calendarDay(day), hour: Number(h) };
@@ -38,6 +40,34 @@ export function prepare(data) {
     .sort((a, b) => a.ms - b.ms || a.id.localeCompare(b.id));
   const revision = createHash("sha256").update(timeZone).update(asOf);
   for (const r of rows) revision.update(JSON.stringify(r));
+  // A hidden edition can become the main one, even if a refresh to that
+  // edition left every visible title and count unchanged.
+  const context = data[basis];
+  if (context?.plan.aliases.size) {
+    for (const id of [...context.plan.aliases.keys()].sort())
+      revision.update(
+        JSON.stringify([
+          id,
+          context.editions.get(id),
+          context.owned?.has(id),
+          context.catalog?.get(id),
+        ]),
+      );
+    for (const r of context.rows)
+      if (context.plan.aliases.has(albumKey(r)))
+        revision.update(
+          JSON.stringify([
+            r.id,
+            albumKey(r),
+            r.album,
+            r.artist,
+            r.track,
+            r.trackId,
+            r.image,
+            r.genre,
+          ]),
+        );
+  }
   // A corrected track can point to an album with no plays yet. Expire
   // previews if its cached track positions or credits change.
   if (data.mode === "live") {

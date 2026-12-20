@@ -35,7 +35,9 @@ export async function readGenres(
           if (!key.startsWith(core + "/") || !/^[1-9]\d*$/.test(id))
             throw Error("Invalid genre lookup edition");
           if (index) {
-            await pause(1200);
+            // Stale album IDs can fail in clusters. Give the reader more
+            // breathing room without starving the rest of the queue.
+            await pause(failures >= 3 ? 6000 : 1200);
             if (shouldYield()) return;
           }
           const album = await reader.albumDetails(id, false);
@@ -44,8 +46,6 @@ export async function readGenres(
           const status = !tags ? "failed" : tags.length ? "tagged" : "empty";
           await record(key, tags ?? [], status);
           failures = tags ? 0 : failures + 1;
-          if (failures >= 3)
-            throw Error("Paused after three consecutive genre lookup failures");
         }
       },
       { shouldYield },

@@ -9,7 +9,7 @@ export function rememberSong(before, after) {
   if (before === after) return after;
   return { ...after, [sourceSong]: before[sourceSong] ?? before };
 }
-function songKey(r) {
+export function songKey(r) {
   const source = r[sourceSong] ?? r;
   return JSON.stringify([albumKey(source), source.trackId || source.track]);
 }
@@ -81,8 +81,9 @@ function songs(data) {
       if (
         rows.some(
           (r) =>
-            r.unmatchedEdition ||
-            verified.get(albumKey(r))?.has(r.trackId) === false,
+            !r.autoMatched &&
+            (r.unmatchedEdition ||
+              verified.get(albumKey(r))?.has(r.trackId) === false),
         )
       )
         reasons.push("mismatch");
@@ -299,6 +300,7 @@ export function songMapper(changes) {
       unmatchedEdition: !rule.trackId && (!sameAlbum || !!row.unmatchedEdition),
     };
     if (rule.trackId) {
+      next.recordingId = (row[sourceSong] ?? row).trackId;
       next.trackId = rule.trackId;
       next.track = rule.track;
     }

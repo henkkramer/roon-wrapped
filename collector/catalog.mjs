@@ -67,6 +67,20 @@ export function catalogDetail(core, key, a, ordered) {
       a.isCompilation === false &&
       a.compilation !== true,
   };
+  // Album and track flags are independent. A studio reissue can include
+  // concert bonus tracks whose titles don't mention the performance.
+  if (a.isLive === true) info.live = true;
+  if (Array.isArray(a.tracks)) {
+    const live = a.tracks
+      .filter(
+        (t) =>
+          t?.isLive === true &&
+          /^[1-9]\d*$/.test(t.key) &&
+          (ordered || t.albumKey === key),
+      )
+      .map((t) => core + "/" + t.key);
+    if (live.length) info.liveTrackIds = live;
+  }
   if (ordered) {
     if (positive(a.lengthSeconds)) info.seconds = a.lengthSeconds;
     info.recordings = a.tracks

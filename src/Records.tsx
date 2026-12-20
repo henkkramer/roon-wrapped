@@ -947,8 +947,8 @@ function JourneyView({
           <Proof id={album.unmatchedEvidence} inspect={inspect}>
             {plays(album.unmatched)}
           </Proof>{" "}
-          from other editions. Only tracks we can match to the main edition
-          count toward an ordered run.
+          from other editions. These plays can count toward song totals. An
+          ordered run also needs verified track positions.
         </p>
       )}
       {!j ? (

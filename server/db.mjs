@@ -1,8 +1,7 @@
 import pg from "pg";
-import { rememberSong } from "./track-review.mjs";
-import { relinkArchived } from "./edition-links.mjs";
-import { adminSchema, readCorrections, applyCorrections } from "./admin.mjs";
-import { catalogFor } from "./catalog.mjs";
+import { adminSchema, readCorrections } from "./admin.mjs";
+import { projectLibrary } from "./corrections.mjs";
+import { artworkSchema, readArtwork } from "./artwork.mjs";
 import { knownGenre } from "./genre-review.mjs";
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
@@ -45,6 +44,7 @@ export async function schema() {
  CREATE TABLE IF NOT EXISTS art_misses(key text PRIMARY KEY,checked timestamptz NOT NULL DEFAULT now());
  ALTER TABLE album_tracklists ADD COLUMN IF NOT EXISTS details jsonb;
  CREATE TABLE IF NOT EXISTS art(key text PRIMARY KEY, bytes bytea NOT NULL, mime text NOT NULL);
+ ${artworkSchema}
  `);
     await c.query("COMMIT");
   } catch (e) {
@@ -97,6 +97,7 @@ export async function dataset({ forGenreScan = false } = {}) {
       "SELECT key,tracks,expected,verified,source,details FROM album_tracklists WHERE (verified IS NOT NULL AND jsonb_array_length(tracks)=expected) OR details IS NOT NULL",
     );
     const art = await client.query("SELECT key FROM art");
+    const artwork = await readArtwork(client);
     const metadata = await client.query(
       "SELECT key,body FROM metadata WHERE key IN ('official','coverage','loom','libraryIndex','historyProvider','syncState')",
     );
@@ -131,19 +132,19 @@ export async function dataset({ forGenreScan = false } = {}) {
       };
     });
     const owned = new Set(compatible ? libraryIndex?.albums || [] : []);
-    // An explicit choice takes priority if better match evidence arrives later.
-    const manual = new Set(
-      corrections.changes.flatMap((c) =>
-        c.kind === "albums" ? [c.target, ...c.sources] : [],
-      ),
+    const projected = projectLibrary(
+      {
+        rows: raw,
+        editions: editions.rows,
+        owned,
+        info: compatible ? info : undefined,
+        ...artwork,
+        artKeys: new Set(art.rows.map((r) => r.key)),
+        mode: "live",
+      },
+      corrections.changes,
     );
-    const linked = relinkArchived(raw, editions.rows, owned, manual);
-    const history = applyCorrections(
-      linked.map((r, i) => rememberSong(raw[i], r)),
-      corrections,
-      editions.rows,
-      compatible ? info : undefined,
-    );
+    const history = projected.rows;
     const genreChecks = new Map(),
       genreStatus = new Map();
     let tagCheckedAt = 0;
@@ -159,24 +160,15 @@ export async function dataset({ forGenreScan = false } = {}) {
         }
       }
     }
-    const relevant = new Set([...owned, ...history.map((r) => r.albumId)]);
-    // A grouped edition must not reappear as an unplayed record in Rediscover.
-    for (const change of corrections.changes)
-      if (change.kind === "albums") {
-        for (const source of change.sources) relevant.delete(source);
-      }
-    const known = editions.rows.filter((e) => relevant.has(e.key));
     // Transport segments provide continuity evidence without adding plays.
     return {
-      rows: history,
+      ...projected,
       ...(forGenreScan && { genreAttempts: info }),
       correctionVersion: corrections.version,
       genreChecks,
       genreStatus,
       lastSyncedAt: syncState?.lastSyncedAt || null,
       tagCheckedAt: tagCheckedAt || null,
-      artKeys: new Set(art.rows.map((r) => r.key)),
-      catalog: catalogFor(known, owned),
       libraryNotice: !compatible
         ? "This history provider has no compatible library edition IDs."
         : !owned.size
@@ -186,11 +178,6 @@ export async function dataset({ forGenreScan = false } = {}) {
               /history pending:|History sync:/i.test(loom)
             ? "Waiting for the household history import to finish."
             : null,
-      tracklists: new Map(
-        known
-          .filter((e) => e.verified && e.tracks?.length === e.expected)
-          .map(({ key, details, ...edition }) => [key, edition]),
-      ),
       segments,
       status: [state || "Waiting for the read-only collector.", loom]
         .filter(Boolean)

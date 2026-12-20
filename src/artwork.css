@@ -1,0 +1,36 @@
+.wa-cover-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.wa-cover-search .wa-label:has(select) {
+  grid-column: 1 / -1;
+}
+.wa-selection .wa-cover-search .wa-label {
+  margin: 0;
+}
+.wa-artwork .wa-primary {
+  margin-top: 10px;
+}
+.wa-artwork .wa-recovery .wa-primary {
+  margin-top: 0;
+}
+.wa .wa-art-cover {
+  --h: 337;
+}
+.wa-art-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wa-art-preview .wa-art-cover {
+  width: 76px;
+  height: 76px;
+  flex: 0 0 76px;
+}
+@media (max-width: 430px) {
+  .wa-cover-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

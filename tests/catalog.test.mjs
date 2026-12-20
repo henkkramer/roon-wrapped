@@ -102,6 +102,25 @@ const album = {
   ],
 };
 const read = (a, ordered = true) => catalogDetail("core", a.key, a, ordered);
+test("live flags survive catalog refresh for whole concerts and studio albums with live tracks", () => {
+  const live = { ...album.tracks[0], key: "9", albumKey: "20", isLive: true };
+  const mixed = { ...album, tracks: [...album.tracks, live] };
+  const details = read(mixed);
+  assert.equal(details.live, undefined);
+  assert.deepEqual(details.liveTrackIds, ["core/9"]);
+  assert.deepEqual(
+    details.recordings.map((t) => t.trackId),
+    ["core/1"],
+  );
+  assert.deepEqual(read(mixed, false).liveTrackIds, ["core/9"]);
+  assert.equal(read({ ...album, isLive: true }, false).live, true);
+  assert.equal(read(album).liveTrackIds, undefined);
+  assert.equal(
+    read({ ...album, tracks: [{ ...live, albumKey: "99" }] }, false)
+      .liveTrackIds,
+    undefined,
+  );
+});
 test("58, 60 and 63 accept real date formats, verified runtimes and keyed performers only", () => {
   assert.equal(addedDay("2026-02-29"), undefined);
   assert.equal(addedDay("31 April 2020"), undefined);

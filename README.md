@@ -49,15 +49,34 @@ The initial selection is the current year and all profiles. Change a filter and 
 
 ### Played an album under the wrong profile?
 
-Open **Admin** (`/?admin=1`) to select those plays and move them to another listener. If two editions of a record appear separately, you can also group them under one main edition for everyone. Preview each change before saving. **Undo** reverses the most recent household correction. These edits affect Wrapped only. Roon stays read-only.
+Open **Admin → Move plays** (`/?admin=1&panel=plays`) to select those plays and move them to another listener. Preview the changes before saving. **Change log** lets you find, undo or redo a correction without losing later work. These edits affect Wrapped only. Roon stays read-only.
 
 ![Three fictional plays selected in Admin for a move from Alex to Sam](docs/admin-demo.png)
+
+### Have three copies of the same record?
+
+Group the editions under **Admin → Album editions**. Wrapped combines clear song matches across copies, including vinyl track prefixes, remasters and Dolby mixes. Live performances stay separate from studio recordings. Picked the wrong main edition? Open **Manage groups** to switch it, separate a copy or dissolve the group.
+
+![Switching the main edition of Glass Houses to a verified eight-track edition](docs/manage-groups-demo.png)
+
+**Review songs → Match songs** puts close calls side by side. Accept a match, keep a song separate or leave it for later. You can review several decisions together before saving.
+
+<details>
+<summary>See the song suggestions and change log</summary>
+
+![Three possible song matches, with one accepted, one kept separate and one still open](docs/song-matches-demo.png)
+
+![The change log explains which later group edit depends on an earlier one](docs/change-log-demo.png)
+
+</details>
 
 ### Which songs need a second look?
 
 **Admin → Review songs** shows missing credits, unmatched album editions and tracklist mismatches. Select a song to search for albums by its title. You can edit the search or select the same song again to start over. Choose an album and optionally a track, then preview the correction before saving. If the credits are already right, choose **Keep as is**.
 
 **Admin → Missing genres** explains each gap. Wrapped checks unknown genres after the nightly 03:00 history sync, even with the dashboard closed. You can [track progress, retry missing genres or confirm a full rescan](INSTALL.md#recover-missing-genres) after editing tags in Roon. Scans pause during playback.
+
+**Admin → Artwork** explains [why a cover is missing](INSTALL.md#recover-album-covers). Wrapped checks missing covers during the same nightly window. You can also choose a saved cover and keep it through future scans.
 
 <details>
 <summary>See how to correct a track or fill a missing genre</summary>
@@ -188,7 +207,7 @@ npm run build
 npm run test:browser
 ```
 
-- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, genre recovery, interruption and rescan safeguards in a temporary database.
+- With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, genre and cover recovery, interruption and rescan safeguards in a temporary database.
 - With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
 - Run `node tests/round-two.mjs` to exercise the 37 new panels against a running dashboard. This read-only check accepts the same `DASHBOARD_URL`.
 - The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. `GET /api/sync` reads collector status. The live dashboard sends same-origin POST requests to `/api/sync` for visible views and refresh requests. `/api/household` accepts contributions to Wrapped. Neither endpoint can change Roon.
