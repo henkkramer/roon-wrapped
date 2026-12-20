@@ -925,7 +925,8 @@ function App() {
                     atlas={data.atlas}
                     weekly={data.weekly}
                     filters={report.filters}
-                    open={detail}
+                    change={change}
+                    detail={detail}
                     loading={loading}
                   />
                 )}

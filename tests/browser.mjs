@@ -111,6 +111,55 @@ try {
     await wheel.locator(".wheel-summary strong").innerText(),
     duration,
   );
+  const panel = page.locator(".cart-panel");
+  const calendar = panel.locator("#over-time");
+  const firstPeriod = calendar.locator(".cart-sector:has(.cart-hit)").first();
+  const path = panel.getByRole("group", { name: "Listening period" });
+  await panel.getByRole("button", { name: "Plays", exact: true }).click();
+  await firstPeriod.locator(".cart-label").click();
+  await atLevel("month");
+  const month = new URL(page.url()).searchParams;
+  assert.equal(month.get("tab"), "Rhythm Atlas");
+  assert.equal(month.get("profile"), "Taylor");
+  assert.equal(month.get("primaryGenre"), name);
+  assert.ok(
+    month.has("month") && !month.has("weekday") && !month.has("timeline"),
+  );
+  assert.equal(
+    await panel.locator(".cart-toggle [aria-pressed=true]").innerText(),
+    "Plays",
+  );
+  await firstPeriod.locator(".cart-label").press("Enter");
+  await atLevel("week");
+  await calendar.getByText("Show day values").click();
+  await calendar.locator(".chart-list button:enabled").first().click();
+  await atLevel("day");
+  assert.ok(new URL(page.url()).searchParams.has("atlasDay"));
+  assert.equal(await calendar.count(), 0);
+  await path.getByRole("button", { name: year }).click();
+  await atLevel("year");
+  await panel
+    .getByRole("button", { name: "Listening time", exact: true })
+    .click();
+  const bar = firstPeriod.locator(".cart-hit").first();
+  const weekdayName = (await bar.getAttribute("aria-label")).slice(0, 3);
+  await bar.click();
+  await atLevel("month");
+  const byDay = new URL(page.url()).searchParams;
+  assert.equal(byDay.get("tab"), "Rhythm Atlas");
+  assert.equal(byDay.get("month"), month.get("month"));
+  assert.equal(
+    byDay.get("weekday"),
+    String(
+      ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(weekdayName),
+    ),
+  );
+  assert.ok(!byDay.has("timeline"));
+  await panel.getByRole("button", { name: /Clear weekday filter/ }).click();
+  await panel.locator(".cart-days").waitFor();
+  assert.ok(!new URL(page.url()).searchParams.has("weekday"));
+  await path.getByRole("button", { name: year }).click();
+  await atLevel("year");
   const populated = wheel.locator(".wheel-slice:has(.wheel-bar)").first();
   await populated.locator(".wheel-label-bg").click();
   await atLevel("month");
@@ -179,6 +228,18 @@ try {
     await miniatures.nth(2).locator(".cart-sector text").allTextContents(),
     ["01", "04", "07", "10", "13", "16", "19", "22"],
   );
+  const clockAxis = [
+    [1, 152],
+    [13, -152],
+  ];
+  for (const [hour, y] of clockAxis) {
+    const text = miniatures
+      .nth(2)
+      .locator(".cart-sector")
+      .nth(hour)
+      .locator("text");
+    assert.equal(Number(await text.getAttribute("y")), y);
+  }
   await page.setViewportSize({ width: 320, height: 780 });
   await page.evaluate(() => document.fonts.ready);
   assert.ok(
@@ -204,12 +265,8 @@ try {
   }
   await atLevel("month");
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const panel = page.locator(".cart-panel");
   assert.equal(await panel.locator("#tune-in .cart-label").count(), 24);
-  for (const [hour, y] of [
-    [4, 152],
-    [16, -152],
-  ]) {
+  for (const [hour, y] of clockAxis) {
     const sector = panel.locator("#tune-in .cart-sector").nth(hour);
     const text = sector.locator("text").first();
     assert.equal(Number(await text.getAttribute("y")), y);
@@ -222,7 +279,7 @@ try {
     );
     await sector.locator(".cart-label").blur();
   }
-  assert.deepEqual(await panel.locator("h2").allTextContents(), [
+  assert.deepEqual(await panel.locator(".cart-chart h2").allTextContents(), [
     "Listening over time",
     "When you tune in",
   ]);

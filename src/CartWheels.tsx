@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { timeZone } from "./timezone";
+import { PeriodPath } from "./ListeningWheel";
 import type { AtlasReport, Filters, ListeningStats, Summary } from "./model";
 import {
   arc,
@@ -262,8 +263,14 @@ function CartWheel({
                             setPreview({ sector: i, day: d })
                           }
                           onPointerLeave={() => setPreview(undefined)}
-                          onClick={() =>
-                            open({ ...sector.filters, weekday: String(d) })
+                          onClick={
+                            unit === "day"
+                              ? openPeriod
+                              : () =>
+                                  open({
+                                    ...sector.filters,
+                                    weekday: String(d),
+                                  })
                           }
                         />
                       )}
@@ -313,7 +320,9 @@ function CartWheel({
                 disabled={!totals[i].seconds && !totals[i].plays}
               >
                 <span>{sector.name}</span>
-                <b>{format(totals[i], measure)} ↗</b>
+                <b>
+                  {format(totals[i], measure)} {clock ? "↗" : "→"}
+                </b>
               </button>
             ))}
           </div>
@@ -330,16 +339,27 @@ function fixedDay({ filters }: View) {
 }
 
 export function CartWheels({
-  open,
+  change,
+  detail,
   loading,
   ...view
-}: View & { open: Pick; loading: boolean }) {
+}: View & { change: Pick; detail: Pick; loading: boolean }) {
   const [measure, setMeasure] = useState<Measure>("seconds");
   const [chosen, setChosen] = useState<number>();
   const [highlight, setHighlight] = useState<number>();
   const fixed = fixedDay(view);
+  const filteredWeekday = weekdays[Number(view.filters.weekday)];
   const weekday = fixed ?? chosen;
   const charts = buildCharts(view);
+  function drill(filters: Filters) {
+    if ("hour" in filters) {
+      detail({ ...filters, timeline: measure === "seconds" ? "time" : "" });
+      return;
+    }
+    // The chosen weekday now travels with the period in the URL.
+    setChosen(undefined);
+    change(filters);
+  }
   return (
     <section
       className="cart-panel"
@@ -349,6 +369,22 @@ export function CartWheels({
       <div className="cart-tools">
         <div className="cart-eyebrow">
           Listening patterns <span>·</span> {timeZone}
+        </div>
+        <div className="cart-period" aria-live="polite">
+          <PeriodPath
+            atlas={view.atlas}
+            filters={view.filters}
+            change={change}
+          />
+          {filteredWeekday && (
+            <button
+              type="button"
+              onClick={() => change({ weekday: "" })}
+              aria-label={"Clear weekday filter for " + filteredWeekday}
+            >
+              {filteredWeekday} ×
+            </button>
+          )}
         </div>
         <div
           className="cart-toggle"
@@ -377,16 +413,12 @@ export function CartWheels({
           >
             <h2>{chart.title}</h2>
             <CartWheel
+              key={chart.unit}
               chart={chart}
               measure={measure}
               weekday={weekday}
               highlight={weekday === undefined ? highlight : undefined}
-              open={(filters) =>
-                open({
-                  ...filters,
-                  timeline: measure === "seconds" ? "time" : "",
-                })
-              }
+              open={drill}
             />
           </section>
         ))}
@@ -433,9 +465,10 @@ export function CartWheels({
         </div>
       )}
       <p className="cart-hint">
-        Select a label for the whole period or a colored bar for a weekday. Each
-        play counts once when it starts. Listening time is divided across the
-        hours it spans.
+        {view.atlas.level !== "day" && "Select a period to zoom in. "}
+        Select an hour to see its plays. Colored bars narrow the selection to
+        one weekday. Each play counts once when it starts. Listening time is
+        divided across the hours it spans.
       </p>
     </section>
   );
