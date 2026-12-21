@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { matches, measures, selection, dimensions } from "./core.mjs";
+import { matches, measures, selection, dimensions, basis } from "./core.mjs";
 import { ages, counts } from "./foundations.mjs";
 import { firsts, buildSessions } from "./sessions.mjs";
 import { stories } from "./stories.mjs";
@@ -11,9 +11,25 @@ import { family, familyOptions } from "./family.mjs";
 import { crates, crateOptions } from "./crates.mjs";
 import { patterns, patternOptions } from "./patterns.mjs";
 
+import { albumHabits, habitOptions } from "./album-habits.mjs";
+import { wrappedMore, wrappedMoreOptions } from "./wrapped-more.mjs";
+import { atlasMore, atlasMoreOptions } from "./atlas-more.mjs";
+import { consoleMore, consoleMoreOptions } from "./console-more.mjs";
+
 // Only explicitly registered analyses can run. Options live in an opt.
 // namespace so a plugin choice can never silently narrow the base report.
 const plugins = new Map([
+  ["wrappedMore", { run: wrappedMore, options: wrappedMoreOptions }],
+  ["recordMore", { run: albumHabits, options: habitOptions }],
+  ["atlasMore", { run: atlasMore, options: atlasMoreOptions }],
+  [
+    "consoleMore",
+    {
+      run: (ctx, options) =>
+        options.panel === "141" ? { panel: 141 } : consoleMore(ctx, options),
+      options: consoleMoreOptions,
+    },
+  ],
   ["family", { run: family, options: familyOptions }],
   ["crates", { run: crates, options: crateOptions }],
   ["patterns", { run: patterns, options: patternOptions }],
@@ -96,12 +112,17 @@ export function validateDates(filters) {
     throw new InvalidSelection("Choose an end date on or after the start.");
 }
 
-function parameters(params, plugin, data) {
+export function analysisFilters(params, data) {
   const filters = Object.fromEntries(
     filterKeys.filter((k) => params[k]).map((k) => [k, params[k]]),
   );
   filters.year ||= filters.from || filters.to ? "all" : data.asOf.slice(0, 4);
   validateDates(filters);
+  return filters;
+}
+
+function parameters(params, plugin, data) {
+  const filters = analysisFilters(params, data);
   const options = {};
   for (const key of plugin.options || []) {
     const value = params["opt." + key];
@@ -168,7 +189,7 @@ function evidenceFor(ctx, requested, part) {
   };
 }
 
-export function insights(data, params) {
+export function insights(data, params, { ballot } = {}) {
   const view = params.view;
   const plugin = plugins.get(view);
   if (!plugin) throw new InvalidSelection("Unknown analysis.");
@@ -183,6 +204,8 @@ export function insights(data, params) {
   const householdFilters = { ...filters, profile: undefined };
   const ctx = {
     ...selected,
+    ballot,
+    editionRows: data[basis]?.rows,
     tracklists: data.tracklists || new Map(),
     catalog: data.catalog || new Map(),
     libraryNotice: data.libraryNotice,

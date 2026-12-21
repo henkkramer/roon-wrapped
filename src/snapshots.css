@@ -1,0 +1,40 @@
+.sn-item,
+.sn-reasons {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sn-item,
+.sn-row {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.sn-item {
+  justify-content: space-between;
+}
+.sn-row .more-grid {
+  margin-top: 8px;
+}
+.sn-row .more-grid > div {
+  background: #f5ece6;
+  border-radius: 12px;
+  padding: 14px;
+}
+.sn-row .more-grid > div + div {
+  background: #e8f1ed;
+}
+.sn-row strong,
+.sn-item a {
+  color: var(--cranberry);
+}
+.sn-row small,
+.sn-item small {
+  display: block;
+  color: var(--subtle);
+}
+.sn-reasons small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
+}

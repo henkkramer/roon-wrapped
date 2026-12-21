@@ -9,8 +9,9 @@ import { prepare, query } from "./analytics.mjs";
 import { insights, InvalidSelection, validateDates } from "./insights.mjs";
 import { dataset, pool, schema } from "./db.mjs";
 import { configureHtml } from "./timezone.mjs";
-import { householdStore, handleHousehold } from "./household.mjs";
+import { householdStore, handleHousehold, household } from "./household.mjs";
 import { liveUpdates } from "./events.mjs";
+import { handleSnapshots } from "./snapshots.mjs";
 import { handleSync } from "./sync.mjs";
 const root = fileURLToPath(new URL("../dist/", import.meta.url));
 const demo = process.env.DATA_MODE === "demo";
@@ -33,6 +34,7 @@ async function loadReport() {
     correctionVersion: corrections.version,
   });
 }
+const snapshotRequest = handleSnapshots(demo ? null : pool, report);
 const store = householdStore(demo ? null : pool);
 if (demo) {
   const { rows, asOf } = await report();
@@ -70,6 +72,8 @@ http
   .createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost");
+      if (url.pathname === "/api/snapshots")
+        return await snapshotRequest(req, res, url);
       if (url.pathname === "/api/admin") return await admin(req, res);
       if (url.pathname === "/api/sync") return await sync(req, res);
       if (url.pathname === "/api/household")
@@ -83,7 +87,27 @@ http
         const run = url.pathname === "/api/report" ? query : insights;
         const params = Object.fromEntries(url.searchParams);
         if (run === query) validateDates(params);
-        const value = run(await report(), params);
+        let ballot;
+        const data = await report();
+        if (
+          run === insights &&
+          params.view === "wrappedMore" &&
+          params["opt.panel"] === "91"
+        ) {
+          const year = [
+            params["opt.chartYear"],
+            params.year,
+            data.asOf.slice(0, 4),
+          ].find((v) => /^[1-9]\d{3}$/.test(v));
+          // Never give an analysis access to the partial scores in an open ballot.
+          ballot = (
+            await household(store, report, "ballot", year, undefined, true)
+          ).value;
+        }
+        const value =
+          run === query
+            ? query(data, params)
+            : insights(data, params, { ballot });
         res.setHeader("X-Wrapped-Revision", revision());
         res.writeHead(200, {
           "content-type": "application/json",

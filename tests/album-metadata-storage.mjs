@@ -66,6 +66,7 @@ try {
   await checkArtwork(db);
   const { checkTracklists } = await import("./tracklist-storage.mjs");
   await checkTracklists(db.pool);
+  await verifySnapshots(db.pool);
   console.log(
     "Album schema, isolated batches, refresh and retry checks passed",
   );
@@ -623,4 +624,34 @@ async function checkHistory(pool) {
       ["a", "b", "c"],
     );
   }
+}
+
+// Exercise JSONB key reordering, compressed play detail and concurrent saves.
+async function verifySnapshots(pool) {
+  const { snapshotStore, snapshots } = await import("../server/snapshots.mjs");
+  const { prepare } = await import("../server/core.mjs");
+  const { batch } = await import("./crates-fixture.mjs");
+  const view = { profile: "Alex", year: "2024", genre: "Jazz", month: "2" };
+  const make = (rows) => prepare({ rows, asOf: "2024-11-30" });
+  const a = make(batch("River", "2024-02-09", [1]));
+  const b = make(batch("River", "2024-02-09", [1, 2]));
+  const store = snapshotStore(pool);
+  const save = (data) =>
+    snapshots(store, data, view, { action: "save", revision: data.revision });
+  const before = (await save(a)).items[0].id;
+  const after = (await save(b)).items[0].id;
+  const result = await snapshots(snapshotStore(pool), b, view, {
+    action: "compare",
+    before,
+    after,
+  });
+  assert.equal(result.totals.entered, 1);
+  assert.equal(result.rows[0].after.track, "River song 2");
+  const pending = await Promise.allSettled(
+    Array.from({ length: 12 }, () => save(a)),
+  );
+  assert.equal(pending.filter((r) => r.status === "fulfilled").length, 10);
+  assert.equal((await store.list()).length, 12);
+  assert.ok(await store.remove(before));
+  assert.equal((await store.list()).length, 11);
 }
