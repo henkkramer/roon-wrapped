@@ -27,6 +27,11 @@ export async function schema() {
  ${adminSchema}
  CREATE TABLE IF NOT EXISTS segments(id text PRIMARY KEY, body jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS metadata(key text PRIMARY KEY, body jsonb NOT NULL);
+ CREATE TABLE IF NOT EXISTS view_snapshots(
+   slot integer PRIMARY KEY CHECK(slot BETWEEN 1 AND 12),
+   id uuid NOT NULL UNIQUE, saved timestamptz NOT NULL DEFAULT now(),
+   info jsonb NOT NULL, body bytea NOT NULL
+ );
  CREATE TABLE IF NOT EXISTS household(
    kind text NOT NULL CHECK(kind IN ('ballot','challenge','scrapbook')),
    scope text NOT NULL, version integer NOT NULL DEFAULT 1 CHECK(version>0),

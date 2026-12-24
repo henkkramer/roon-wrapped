@@ -25,6 +25,7 @@ const sleeves = new Map(
     "Mirror Lake",
     "After the Last Train",
     "The Slow Road",
+    "Pocket Radio",
   ].map((name, i) => [name, "sleeve-" + i]),
 );
 // Geometric covers are generated only for the fictional demo library.
@@ -172,6 +173,80 @@ function evenings(rows, catalog, now) {
   return editions;
 }
 
+// This record is a team effort. Two profiles cover the whole tracklist,
+// one resumes on another day and one pair recurs away from its album order.
+function sharedRecord(rows, catalog, now) {
+  const album = "Pocket Radio",
+    artist = "The Silhouettes";
+  const albumId = demoKey(album, artist),
+    release = calendar(now).year - 1;
+  const tags = {
+    album,
+    artist,
+    albumId,
+    release,
+    image: sleeves.get(album),
+    genre: "Indie",
+    genres: ["Indie", "Electronic"],
+  };
+  const tracks = [
+    "Runway",
+    "Green Lights",
+    "In Reverse",
+    "Half a Mile",
+    "Lift Off",
+    "Skylight",
+  ].map((title, i) => ({
+    disc: 1,
+    number: i + 1,
+    title,
+    trackId: "radio-" + i,
+  }));
+  for (const year of [release, release + 1]) {
+    for (const [day, profile, order] of [
+      [5, "Taylor", [0, 1]],
+      [6, "Taylor", [2, 3]],
+      [9, "Sam", [4, 5]],
+      [14, "Taylor", [0, 3]],
+      [21, "Taylor", [0, 3]],
+    ]) {
+      order.forEach((index, i) => {
+        const start = Date.UTC(year, 0, day, 10, 0) + i * 180000;
+        if (start + 180000 > now.getTime()) return;
+        rows.push({
+          ...tags,
+          id: "radio-" + start,
+          trackId: tracks[index].trackId,
+          track: tracks[index].title,
+          profile,
+          at: new Date(start).toISOString(),
+          seconds: 180,
+          zone: "Study",
+          interval: true,
+          source: "Demo",
+        });
+      });
+    }
+  }
+  catalog.set(albumId, {
+    ...tags,
+    inLibrary: true,
+    added: release + "-01-03",
+    source: "Demo",
+    seconds: 1080,
+    credits: [],
+  });
+  return [
+    albumId,
+    {
+      verified: now.toISOString(),
+      expected: tracks.length,
+      source: "Demo",
+      tracks,
+    },
+  ];
+}
+
 export function demoData(now = new Date()) {
   let seed = 8123;
   const rand = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
@@ -223,6 +298,7 @@ export function demoData(now = new Date()) {
     artKeys: new Set(sleeves.values()),
     tracklists: new Map([
       ...nights,
+      sharedRecord(rows, catalog, now),
       [
         demoKey("Signals", "Night Arcade"),
         {

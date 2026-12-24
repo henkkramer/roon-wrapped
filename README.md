@@ -2,7 +2,7 @@
 
 Turn a Roon Server’s listening history into an interactive, self-hosted dashboard. Look back at a year of music, compare listeners, follow an album from the first song to the last and open the plays behind a result.
 
-[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [Visual tour](#visual-tour) · [37 new things to try](docs/ROUND-TWO.md) · [How listening is counted](#how-listening-is-counted)
+[Installation guide](INSTALL.md) · [Try the demo](#try-the-demo) · [Visual tour](#visual-tour) · [50 new ways to explore](docs/ROUND-THREE.md) · [How listening is counted](#how-listening-is-counted)
 
 ![Wrapped dashboard with fictional listening data, music age and five most-played tracks](docs/wrapped-demo.png)
 
@@ -138,6 +138,14 @@ For a grouped album, **Check credits** lists every disc of the verified main edi
 
 These screenshots and short clips come from the [fictional demo household](#try-the-demo). The [feature guide](docs/ROUND-TWO.md) covers the games, 15 ways to rediscover records and 15 listening analyses.
 
+### Is your busiest hour a daily habit?
+
+Open **Rhythm Atlas → Listening habits → Peak hours**. Switch from **Listening time** to **Days with music**, then choose an hour. Did one marathon session tip the balance?
+
+![An hourly listening wheel with the six busiest dates at 19:00](docs/peak-hours-demo.png)
+
+Try [all 50 new views and games](docs/ROUND-THREE.md), including a missing-track quiz, a map of songs you play out of album order and saved comparisons that explain a change in totals.
+
 ### Did we play the whole album?
 
 In **Record Room**, search for *After the Last Train* and open **Album journey**. The family has 31 track plays. All 12 tracks show up, but how many times did the record play in order?
@@ -236,7 +244,7 @@ Visible dashboards receive updates as they happen. Pausing music updates the syn
 
 The browser reads from the dashboard’s own web service and PostgreSQL database. A [full backup](INSTALL.md#back-up-before-upgrading) preserves the archive, Admin changes, pairing state and `.env`. Keep it private. Posters are generated locally in the browser with profile names hidden by default.
 
-Votes, scrapbook memories and five-record challenges are saved in Wrapped’s database. Anyone with dashboard access can contribute as any profile. Use a trusted private network. The demo keeps contributions in memory until its service restarts.
+Votes, scrapbook memories, [listening snapshots](INSTALL.md#saved-comparisons) and five-record challenges are saved in Wrapped’s database. Anyone with dashboard access can contribute as any profile. Use a trusted private network. The demo keeps contributions in memory until its service restarts.
 
 ## Development
 
@@ -258,7 +266,7 @@ npm run test:browser
 
 - With Docker and a local `postgres:16-alpine` image, run `node tests/album-metadata-storage.mjs` to check tracklists, scan recovery, live updates and reconnection in a temporary database. The test uses a simulated Roon Server on loopback. On Linux, run `WRAPPED_IDLE_TEST=1 node tests/album-metadata-storage.mjs` to include a 60-second idle CPU sample and dashboard lease renewal check.
 - With a running dashboard, run `node tests/local-release.mjs`. Set `DASHBOARD_URL` to change the default origin of `http://127.0.0.1:3120`. Use `DASHBOARD_URL=http://127.0.0.1:3121 node tests/local-release.mjs` for the demo.
-- Run `node tests/round-two.mjs` to exercise the 37 new panels against a running dashboard. This read-only check accepts the same `DASHBOARD_URL`.
+- Run `node tests/round-two.mjs` to exercise the 37 Round Two panels. Run `node tests/round-three.mjs` to check all 50 Round Three views and open play lists for both the household and one profile. Both read-only checks accept the same `DASHBOARD_URL`.
 - The HTTP interface exposes `GET /api/report`, `GET /api/art/:key` and `GET /api/insights?view=firsts&year=all`. Supported views are `age`, `firsts`, `counts`, `stories`, `records`, `trends`, `studio`, `capsules`, `family`, `crates` and `patterns`. Options use the `opt.` prefix. To inspect evidence, pass its key as `inspect` with the original scope and options. The page number `part` starts at 1. `GET /api/sync` reads collector status. `GET /api/events` streams sync and scan status and the current report revision. Compare it with the `X-Wrapped-Revision` response header on reports and insights. The live dashboard sends same-origin POST requests to `/api/sync` for visible views and refresh requests. `/api/household` accepts contributions to Wrapped. Neither endpoint can change Roon.
 
 Roon Wrapped is an independent community project. It is not affiliated with Roon Labs.

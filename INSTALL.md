@@ -262,6 +262,14 @@ docker compose up -d
 
 Use `docker compose up -d` again after editing `.env` so Compose applies the changes. Keep the same Compose project name. The named volumes `database` and `pairing` hold the dashboard data and extension credentials. **Avoid `docker compose down -v`** because it removes these volumes.
 
+### Saved comparisons
+
+**Listening Console → Chart lab → Behind the numbers → Snapshots** saves a comparison point only when you choose **Save snapshot**. The web service creates an empty `view_snapshots` table on startup. It requires no new Roon permissions, scheduled scans or environment settings.
+
+Each snapshot includes play IDs, times, profiles, room and music credits from the whole history, so a comparison can follow a play that moved outside the filter. All dashboard users share 12 slots and can view or remove saved copies. The service rejects a snapshot larger than 64 MiB before compression or 16 MiB compressed. The maximum compressed payload across all slots is 192 MiB, plus database overhead and backups. Demo copies disappear on restart.
+
+The full database backup below includes snapshots. Protect it like the rest of the listening history. Removing a snapshot leaves the original plays and Admin corrections in place. See [the comparison walkthrough](docs/ROUND-THREE.md#why-did-my-total-change).
+
 ### Back up before upgrading
 
 With all services running, save the entire Wrapped database, pairing data and your settings outside the repository. The database dump includes archived plays, Admin corrections, household submissions and pending votes. These files contain private listening records and credentials. Store a protected copy off the host.

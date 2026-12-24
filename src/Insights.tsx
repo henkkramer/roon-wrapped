@@ -4,6 +4,12 @@ import { Age, Counts, Firsts } from "./Foundations";
 import { elapsed, playCount } from "./format";
 import { timeZone } from "./timezone";
 import "./insights.css";
+import { More } from "./More";
+const WrappedMore = React.lazy(() => import("./WrappedMore"));
+const AlbumHabits = React.lazy(() => import("./AlbumHabits"));
+const AtlasMore = React.lazy(() => import("./AtlasMore"));
+const ConsoleMore = React.lazy(() => import("./ConsoleMore"));
+const Snapshots = React.lazy(() => import("./Snapshots"));
 
 const Stories = React.lazy(() => import("./Stories"));
 const Studio = React.lazy(() => import("./Studio"));
@@ -17,17 +23,26 @@ const Patterns = React.lazy(() => import("./Patterns"));
 export const views = [
   { tab: "Wrapped", key: "stories", title: "Stories & quiz" },
   { tab: "Wrapped", key: "family", title: "Family night" },
+  { tab: "Wrapped", key: "wrappedMore", title: "Charts & games" },
   { tab: "Wrapped", key: "age", title: "Music age" },
   { tab: "Wrapped", key: "firsts", title: "First songs & milestones" },
   { tab: "Wrapped", key: "studio", title: "Poster & gallery" },
   { tab: "Record Room", key: "records", title: "Explore records" },
   { tab: "Record Room", key: "crates", title: "Rediscover" },
+  { tab: "Record Room", key: "recordMore", title: "Album habits" },
   { tab: "Wrapped", key: "capsules", title: "Time capsules" },
   { tab: "Rhythm Atlas", key: "trends", title: "Compare & explore" },
   { tab: "Rhythm Atlas", key: "patterns", title: "Deep dives" },
+  { tab: "Rhythm Atlas", key: "atlasMore", title: "Listening habits" },
+  { tab: "Listening Console", key: "consoleMore", title: "Chart lab" },
   { tab: "Listening Console", key: "counts", title: "Where did my plays go?" },
 ];
 type Results = {
+  wrappedMore: React.ComponentProps<typeof WrappedMore>["data"];
+  recordMore: React.ComponentProps<typeof AlbumHabits>["data"];
+  atlasMore: React.ComponentProps<typeof AtlasMore>["data"];
+  consoleMore:
+    React.ComponentProps<typeof ConsoleMore>["data"] | { panel: 141 };
   family: React.ComponentProps<typeof Family>["data"];
   crates: React.ComponentProps<typeof Crates>["data"];
   patterns: React.ComponentProps<typeof Patterns>["data"];
@@ -217,7 +232,7 @@ export function Insight({
         Object.entries(updates).map(([k, v]) => ["opt." + k, v]),
       ),
     );
-  const props = { options, setOptions, inspect, change };
+  const props = { options, setOptions, inspect, change, params };
   const { scope } = info;
   const period =
     scope.from <= scope.to
@@ -238,6 +253,44 @@ export function Insight({
         </span>
       </div>
       <React.Suspense fallback={<p role="status">Loading this view…</p>}>
+        {(info.plugin === "wrappedMore" ||
+          info.plugin === "recordMore" ||
+          info.plugin === "atlasMore" ||
+          info.plugin === "consoleMore") && (
+          <More view={info.plugin} panel={info.result.panel} {...props}>
+            {info.plugin === "wrappedMore" && (
+              <WrappedMore
+                key={info.result.panel}
+                data={info.result}
+                {...props}
+              />
+            )}
+            {info.plugin === "recordMore" && (
+              <AlbumHabits data={info.result} {...props} />
+            )}
+            {info.plugin === "atlasMore" && (
+              <AtlasMore
+                key={info.result.panel}
+                data={info.result}
+                {...props}
+              />
+            )}
+            {info.plugin === "consoleMore" &&
+              (info.result.panel === 141 ? (
+                <Snapshots
+                  params={params}
+                  revision={info.revision}
+                  mode={info.mode}
+                />
+              ) : (
+                <ConsoleMore
+                  key={info.result.panel}
+                  data={info.result}
+                  {...props}
+                />
+              ))}
+          </More>
+        )}
         {info.plugin === "stories" && <Stories data={info.result} {...props} />}
         {info.plugin === "family" && <Family data={info.result} {...props} />}
         {info.plugin === "crates" && <Crates data={info.result} {...props} />}

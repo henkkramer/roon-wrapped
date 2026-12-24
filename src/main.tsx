@@ -1,3 +1,4 @@
+import { revealSelection } from "./revealSelection";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { days, months } from "./labels";
@@ -201,10 +202,7 @@ function App() {
     return () => window.removeEventListener("popstate", on);
   }, []);
   useEffect(() => {
-    const nav = document.querySelector<HTMLElement>(".views");
-    const selected = nav?.querySelector<HTMLElement>("[aria-pressed=true]");
-    if (nav && selected && nav.scrollWidth > nav.clientWidth)
-      nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - 16;
+    return revealSelection(document.querySelector<HTMLElement>(".views"));
   }, [tab, view]);
   useEffect(() => {
     if (reversed) {
@@ -255,6 +253,7 @@ function App() {
             ((json.plugin === "family" &&
               "rounds" in json.result &&
               json.result.rounds.length > 0) ||
+              (json.plugin === "wrappedMore" && json.result.panel >= 92) ||
               (json.plugin === "stories" && json.result.quiz.length > 0));
           loadedRevision = res.headers.get("X-Wrapped-Revision");
           setReport({ data: json, filters, revision: loadedRevision });
